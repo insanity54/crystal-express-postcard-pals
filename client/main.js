@@ -1124,9 +1124,9 @@ function refreshPostageUI() {
     } else if (isAtPostOffice()) {
       loc.innerHTML = `<b>You are at the Post Office.</b><br><span class="muted">Open the <b>YOU ARE HERE</b> tab to buy postage packs.</span>`;
     } else if (person?.aboard) {
-      loc.innerHTML = `<b>You are riding the train to ${escapeHtml(stationName(person.ridingTo))}.</b><br><span class="muted">Postage packs are sold at the <b>Post Office</b>. Travel there and buy them from the YOU ARE HERE tab.</span>`;
+      loc.innerHTML = `<b>You are riding the train to ${escapeHtml(stationName(person.ridingTo))}.</b><br><span class="muted">Postage packs are sold at the <b>Post Office</b>. Travel there to buy them.</span>`;
     } else {
-      loc.innerHTML = `<b>You are at ${escapeHtml(stationName(person?.stationId))}.</b><br><span class="muted">Postage packs are sold at the <b>Post Office</b>. Travel there and buy them from the YOU ARE HERE tab.</span>`;
+      loc.innerHTML = `<b>You are at ${escapeHtml(stationName(person?.stationId))}.</b><br><span class="muted">Postage packs are sold at the <b>Post Office</b>. Travel there to buy them.</span>`;
     }
   }
   renderPostagePacks();
