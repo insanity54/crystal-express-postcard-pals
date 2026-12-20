@@ -1052,6 +1052,48 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   margin: 0 0 8px;
   line-height: 1.45;
 }
+.gallery-submit-panel { margin: 10px 0 14px; }
+.gallery-submit-info { margin: -4px 0 8px; line-height: 1.45; }
+.gallery-submit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.gallery-submit-slot {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--p-white);
+  border: 2px solid var(--line);
+  border-radius: 8px;
+}
+.gallery-submit-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 296 / 206;
+  object-fit: contain;
+  background: var(--p-white);
+  border: 1px solid var(--p-lt-gray);
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+.gallery-submit-artist {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gallery-submit-slot .btn {
+  width: 100%;
+  padding: 4px 3px;
+  font-size: 10px;
+}
+.gallery-submit-empty { grid-column: 1 / -1; line-height: 1.45; }
 .gallery-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
@@ -1642,6 +1684,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .shop-card,
 .pocket-special-slot,
 .gallery-pedestal:not(.empty),
+.gallery-submit-slot,
 .pocket-slot:not(.empty),
 .postcard-out-of-stock,
 .hint {

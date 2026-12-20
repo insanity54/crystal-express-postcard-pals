@@ -28,6 +28,7 @@ let galleryLoc = null; // { id: -2, name, t, nx, ny }
 let galleryConfig = { slots: 99, submitCostCrystals: 5, pedestalMs: 20 * 24 * 60 * 60 * 1000 };
 let galleryState = null;
 let galleryLoaded = false;
+let gallerySubmittingSlot = null;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
 let inboxLetters = [];
@@ -461,6 +462,7 @@ socket.on("init", (data) => {
   galleryConfig = data.galleryConfig || galleryConfig;
   galleryState = null;
   galleryLoaded = false;
+  gallerySubmittingSlot = null;
   postage = data.postage || postage;
   config = data.config || {};
   pocketSlots = Array.isArray(data.pocket)
@@ -555,8 +557,18 @@ socket.on("gallery:state", (state) => {
   }
 });
 
-socket.on("gallery:contributed", ({ entryId, amount, rating }) => {
-  setMsg($("galleryMsg"), `Contributed ${amount} {crystal} — postcard rating is now ${rating} {crystal}.`, "ok");
+socket.on("gallery:contributed", ({ entryId, amount, rating, slot }) => {
+  const rank = Number.isInteger(slot) ? `, now in slot ${slot}` : "";
+  setMsg($("galleryMsg"), `Contributed ${amount} {crystal} — postcard rating is now ${rating} {crystal}${rank}.`, "ok");
+});
+
+socket.on("gallery:submitted", ({ slot, rating }) => {
+  gallerySubmittingSlot = null;
+  const text = `Postcard submitted to the Art Gallery! On display in slot ${slot} with rating ${rating} {crystal}.`;
+  setMsg($("galleryMsg"), text, "ok");
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+  refreshGalleryUI();
+  refreshPocketUI();
 });
 
 socket.on("pocket:update", (slots) => {
@@ -871,6 +883,10 @@ socket.on("letter:pocketed", ({ letterId, slot }) => {
 socket.on("error:msg", (m) => {
   stampModalBusy = false;
   pocketingPostcard = false;
+  if (gallerySubmittingSlot != null) {
+    gallerySubmittingSlot = null;
+    renderGallerySubmitPanel();
+  }
   updatePocketPostcardButton();
   restoreRecycleAnimation();
   if (stampModalOpen) renderStampModal();
@@ -1196,6 +1212,122 @@ function maybeBrowseGallery() {
   socket.emit("gallery:browse");
 }
 
+function gallerySubmitCost() {
+  const cost = galleryState?.submitCostCrystals ?? galleryConfig?.submitCostCrystals;
+  const n = Number(cost);
+  return Number.isFinite(n) && n >= 0 ? n : 5;
+}
+
+function submitPocketCardToGallery(slot) {
+  if (!isAtGallery()) {
+    setMsg($("galleryMsg"), "You must be at the Art Gallery to submit a postcard.", "error");
+    return;
+  }
+  if (gallerySubmittingSlot != null) return;
+  const card = pocketSlots?.[slot];
+  if (!card) {
+    setMsg($("galleryMsg"), "That pocket slot is empty.", "error");
+    renderGallerySubmitPanel();
+    return;
+  }
+  const cost = gallerySubmitCost();
+  if (!me || (me.crystals || 0) < cost) {
+    setMsg($("galleryMsg"), `Not enough crystals (need ${cost})`, "error");
+    return;
+  }
+  const active = Number(galleryState?.activeCount);
+  if (Number.isFinite(active) && active >= gallerySlotCount()) {
+    setMsg($("galleryMsg"), "The Art Gallery is full (99 pedestals) — try again after a postcard expires.", "error");
+    return;
+  }
+  gallerySubmittingSlot = slot;
+  setMsg($("galleryMsg"), `Submitting postcard for ${cost} {crystal}...`, "");
+  renderGallerySubmitPanel();
+  socket.emit("gallery:submit", { slot });
+}
+
+function renderGallerySubmitPanel() {
+  const panel = $("gallerySubmitPanel");
+  const info = $("gallerySubmitInfo");
+  const grid = $("gallerySubmitGrid");
+  if (!panel || !info || !grid) return;
+  if (!isAtGallery()) {
+    info.textContent = "";
+    grid.innerHTML = "";
+    return;
+  }
+  const cost = gallerySubmitCost();
+  const totalSlots = gallerySlotCount();
+  const activeRaw = Number(galleryState?.activeCount);
+  const active = Number.isFinite(activeRaw) ? activeRaw : null;
+  const full = active != null && active >= totalSlots;
+  const crystals = me?.crystals || 0;
+  info.textContent = "";
+  if (full) {
+    setTextWithIcons(
+      info,
+      `The gallery is full (${active} / ${totalSlots} pedestals) — try again after a postcard expires.`
+    );
+  } else {
+    setTextWithIcons(
+      info,
+      `Submit a pocketed postcard for ${cost} {crystal} — the crystals seed its rating and it stays on display for 20 days. You have ${crystals} {crystal}.`
+    );
+  }
+  grid.innerHTML = "";
+  const pocket = Array.isArray(pocketSlots) ? pocketSlots : [];
+  let shown = 0;
+  for (let slot = 0; slot < pocket.length; slot++) {
+    const card = pocket[slot];
+    if (!card) continue;
+    shown++;
+    const item = document.createElement("div");
+    item.className = "gallery-submit-slot";
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Pocket slot ${slot + 1}`;
+    head.appendChild(num);
+
+    const img = document.createElement("img");
+    img.className = "gallery-submit-img";
+    img.src = card.imageData;
+    img.alt = `Postcard by ${card.fromName || "Unknown"}`;
+    img.draggable = false;
+
+    const artist = document.createElement("div");
+    artist.className = "gallery-submit-artist";
+    artist.textContent = `By ${card.fromName || "Unknown"}`;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary gallery-submit-btn";
+    setTextWithIcons(btn, `Submit (${cost} {crystal})`);
+    const pending = gallerySubmittingSlot != null;
+    const canAfford = crystals >= cost;
+    btn.disabled = pending || full || !canAfford;
+    btn.title = pending
+      ? "Submitting postcard..."
+      : full
+        ? "The Art Gallery is full"
+        : !canAfford
+          ? `Not enough crystals (need ${cost})`
+          : `Submit this postcard to the Art Gallery for ${cost} crystals`;
+    btn.addEventListener("click", () => submitPocketCardToGallery(slot));
+
+    item.append(head, img, artist, btn);
+    grid.appendChild(item);
+  }
+  if (shown === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted small gallery-submit-empty";
+    empty.textContent =
+      "Your pocket is empty. Draw a postcard in the Postcard tab and press Pocket Postcard, or pocket a delivered postcard from a station mailbox.";
+    grid.appendChild(empty);
+  }
+}
+
 function contributeToGallery(entryId, amount) {
   if (!isAtGallery()) {
     setMsg($("galleryMsg"), "You must be at the Art Gallery to contribute crystals.", "error");
@@ -1287,18 +1419,21 @@ function refreshGalleryUI() {
   if (!isAtGallery()) {
     galleryLoaded = false;
     galleryState = null;
+    gallerySubmittingSlot = null;
     const where = person?.aboard
       ? `riding the train to ${escapeHtml(stationName(person.ridingTo))}`
       : `at ${escapeHtml(stationName(person?.stationId))}`;
-    loc.innerHTML = `<b>You are ${where}.</b><br><span class="muted">Travel to the <b>${escapeHtml(galleryLoc.name || "Art Gallery")}</b> (YOU ARE HERE tab → destination) to browse the 99 display pedestals and contribute crystals to postcards.</span>`;
+    loc.innerHTML = `<b>You are ${where}.</b><br><span class="muted">Travel to the <b>${escapeHtml(galleryLoc.name || "Art Gallery")}</b> (YOU ARE HERE tab → destination) to browse the 99 display pedestals, submit postcards, and contribute crystals to influence their rank.</span>`;
     if (info) info.textContent = "";
     if (grid) grid.innerHTML = "";
+    renderGallerySubmitPanel();
     return;
   }
   const totalSlots = gallerySlotCount();
-  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Each postcard stays for 20 days, then is sent to a random station.</span>`;
+  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Submit a pocketed postcard or contribute crystals to any artwork to move it up the pedestals. Each postcard stays for 20 days, then is sent to a random station.</span>`;
   if (!galleryState) {
     if (info) info.textContent = "Loading display pedestals...";
+    renderGallerySubmitPanel();
     if (grid) grid.innerHTML = "";
     return;
   }
@@ -1306,6 +1441,7 @@ function refreshGalleryUI() {
     const occupied = (galleryState.slots || []).filter(Boolean).length;
     info.textContent = `${occupied} / ${totalSlots} pedestals occupied · Postcards stay for 20 days, then are sent to a random station.`;
   }
+  renderGallerySubmitPanel();
   renderGallerySlots();
 }
 
@@ -1580,13 +1716,15 @@ function refreshPocketUI() {
   if (!info || !grid) return;
   const occupied = (pocketSlots || []).filter(Boolean).length;
   const capacity = pocketCapacity();
-  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Click a postcard artwork to flip between its art and postage sides. Edit opens the postcard in the Postcard editor to draw over it, lift stamps (100 RP each), affix a new stamp, and send it again. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
+  const galleryCost = gallerySubmitCost();
+  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Click a postcard artwork to flip between its art and postage sides. Edit opens the postcard in the Postcard editor to draw over it, lift stamps (100 RP each), affix a new stamp, and send it again. Recycle turns it into RP. At the Art Gallery (YOU ARE HERE tab), pay ${galleryCost} crystals to submit a pocketed postcard for display.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
   const postcardCount = $("pocketPostcardsCount");
   if (postcardCount) postcardCount.textContent = String(me?.postcards || 0);
   const postcardSlot = $("pocketPostcardsSlot");
   if (postcardSlot) postcardSlot.setAttribute("aria-label", `Blank postcards owned: ${me?.postcards || 0}`);
   if (activeRecycleAnimation?.kind === "pocket") return;
   renderPocketGrid(grid);
+  renderGallerySubmitPanel();
 }
 
 // ---------- Postage, stamps & 3D postcard ----------
