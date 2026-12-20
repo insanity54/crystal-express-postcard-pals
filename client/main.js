@@ -36,6 +36,7 @@ let affixedStampId = null;
 let postcardStampStack = [];
 let postcardCancel = null;
 let reusedPocketCard = null;
+let activeRecycleAnimation = null;
 const POSTCARD_FRAME = new Image();
 POSTCARD_FRAME.src = "/assets/postcard-art-side.png";
 const CANCELLED_LINES_SRC = "/assets/cancelled-lines-3-distress.png";
@@ -528,6 +529,12 @@ socket.on("pocket:recycled", ({ slot, rp }) => {
   const text = `Postcard recycled. RP: ${rp}`;
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), text, "ok");
+  if (activeRecycleAnimation?.kind === "pocket") {
+    const slotEl = activeRecycleAnimation.slotEl;
+    slotEl?.classList.remove("recycling-slot");
+    activeRecycleAnimation = null;
+    refreshPocketUI();
+  }
 });
 
 socket.on("pocket:stamp-lifted", ({ stampName }) => {
@@ -601,16 +608,69 @@ socket.on("letter:incoming", ({ fromName, toStationId }) => {
   setMsg($("letterMsg"), `New postcard incoming for ${stationName(toStationId)} from ${fromName}!`, "ok");
 });
 
+function setLetterRecycleBusy(busy) {
+  for (const id of ["btnPocket", "btnRecycle", "btnCloseLetter"]) {
+    const btn = $(id);
+    if (!btn) continue;
+    if (busy) btn.disabled = true;
+    else if (id === "btnCloseLetter") btn.disabled = false;
+  }
+}
+
+function playRecycleAnimation(targetEl, duration = 500) {
+  return new Promise((resolve) => {
+    if (!targetEl) return resolve();
+    const rect = targetEl.getBoundingClientRect();
+    const fx = document.createElement("div");
+    fx.className = "recycle-particles";
+    fx.style.left = `${Math.round(rect.left + rect.width / 2 - 128)}px`;
+    fx.style.top = `${Math.round(rect.top + rect.height / 2 - 128)}px`;
+    document.body.appendChild(fx);
+    targetEl.classList.add("recycling-postcard");
+    let ended = 0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      fx.remove();
+      resolve();
+    };
+    const onEnd = () => {
+      ended++;
+      if (ended >= 2) finish();
+    };
+    fx.addEventListener("animationend", onEnd, { once: true });
+    targetEl.addEventListener("animationend", onEnd, { once: true });
+    setTimeout(finish, duration + 180);
+  });
+}
+
+function restoreRecycleAnimation() {
+  if (!activeRecycleAnimation) return;
+  const { kind, slotEl } = activeRecycleAnimation;
+  document.querySelectorAll(".recycling-postcard").forEach((el) => el.classList.remove("recycling-postcard"));
+  slotEl?.classList.remove("recycling-slot");
+  activeRecycleAnimation = null;
+  setLetterRecycleBusy(false);
+  if (kind === "pocket") refreshPocketUI();
+}
+
 function closeLetterViewer() {
   const modal = $("letterViewer");
   if (modal) modal.style.display = "none";
   selectedLetterId = null;
+  const img = $("letterImage");
+  if (img) img.classList.remove("recycling-postcard");
+  if (activeRecycleAnimation?.kind === "letter") activeRecycleAnimation = null;
+  setLetterRecycleBusy(false);
 }
 
 socket.on("letter:content", (letter) => {
   selectedLetterId = letter.id;
   $("letterViewerMeta").textContent = `Postcard from ${letter.fromName} → ${stationName(letter.toStationId)} (${letter.status})`;
-  $("letterImage").src = letter.imageData;
+  const img = $("letterImage");
+  img.classList.remove("recycling-postcard");
+  img.src = letter.imageData;
   const recycleBtn = $("btnRecycle");
   if (recycleBtn) {
     recycleBtn.disabled =
@@ -629,14 +689,17 @@ socket.on("letter:content", (letter) => {
         ? `Your pocket is full (${occupied}/${capacity})`
         : "Put this postcard in your pocket";
   }
+  const closeBtn = $("btnCloseLetter");
+  if (closeBtn) closeBtn.disabled = false;
   $("letterViewer").style.display = "flex";
-  $("btnCloseLetter")?.focus();
+  closeBtn?.focus();
 });
 
 socket.on("letter:recycled", ({ letterId, rp }) => {
   setMsg($("letterMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if (selectedLetterId === letterId) {
+    if (activeRecycleAnimation?.kind === "letter") activeRecycleAnimation = null;
     closeLetterViewer();
   }
   // refresh inbox at the station the player is physically at
@@ -657,6 +720,7 @@ socket.on("letter:pocketed", ({ letterId, slot }) => {
 });
 
 socket.on("error:msg", (m) => {
+  restoreRecycleAnimation();
   // show in most relevant place
   setMsg($("letterMsg"), m, "error");
   setMsg($("exchangeMsg"), m, "error");
@@ -702,9 +766,21 @@ $("btnHerePostage")?.addEventListener("click", () => {
 
 $("btnWhistle")?.addEventListener("click", playTrainWhistle);
 
-$("btnRecycle").addEventListener("click", () => {
-  if (!selectedLetterId) return;
-  socket.emit("letter:recycle", { letterId: selectedLetterId });
+$("btnRecycle").addEventListener("click", async () => {
+  if (!selectedLetterId || activeRecycleAnimation) return;
+  const letterId = selectedLetterId;
+  const target = $("letterImage");
+  activeRecycleAnimation = { kind: "letter", letterId, target };
+  setLetterRecycleBusy(true);
+  await playRecycleAnimation(target);
+  if (
+    !activeRecycleAnimation ||
+    activeRecycleAnimation.kind !== "letter" ||
+    activeRecycleAnimation.letterId !== letterId
+  ) {
+    return;
+  }
+  socket.emit("letter:recycle", { letterId });
 });
 
 $("btnPocket").addEventListener("click", () => {
@@ -715,11 +791,17 @@ $("btnPocket").addEventListener("click", () => {
 $("btnCloseLetter").addEventListener("click", closeLetterViewer);
 
 $("letterViewer").addEventListener("click", (e) => {
-  if (e.target === $("letterViewer")) closeLetterViewer();
+  if (e.target === $("letterViewer") && activeRecycleAnimation?.kind !== "letter") closeLetterViewer();
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("letterViewer")?.style.display === "flex") closeLetterViewer();
+  if (
+    e.key === "Escape" &&
+    $("letterViewer")?.style.display === "flex" &&
+    activeRecycleAnimation?.kind !== "letter"
+  ) {
+    closeLetterViewer();
+  }
 });
 
 $("btnExchange").addEventListener("click", () => {
@@ -1073,7 +1155,10 @@ function makePocketSlotElement(slot, card) {
   sendBtn.className = "btn small primary pocket-send-btn";
   sendBtn.textContent = "Send";
   sendBtn.title = "Move this postcard to the Postcard tab to draw over it, affix a new stamp, and send it";
-  sendBtn.addEventListener("click", () => socket.emit("pocket:edit", { slot }));
+  sendBtn.addEventListener("click", () => {
+    if (activeRecycleAnimation) return;
+    socket.emit("pocket:edit", { slot });
+  });
 
   const stampCount = Array.isArray(card.stamps)
     ? card.stamps.length
@@ -1087,7 +1172,10 @@ function makePocketSlotElement(slot, card) {
     liftBtn.className = "btn small pocket-lift-btn";
     liftBtn.textContent = "Lift Stamp";
     liftBtn.title = "Lift the cancelled stamp off this postcard into your cancelled stamp collection";
-    liftBtn.addEventListener("click", () => socket.emit("pocket:lift-stamp", { slot }));
+    liftBtn.addEventListener("click", () => {
+      if (activeRecycleAnimation) return;
+      socket.emit("pocket:lift-stamp", { slot });
+    });
   }
 
   const recycleBtn = document.createElement("button");
@@ -1095,7 +1183,21 @@ function makePocketSlotElement(slot, card) {
   recycleBtn.className = "btn small pocket-recycle-btn";
   recycleBtn.textContent = "Recycle (+10 RP)";
   recycleBtn.title = "Recycle this postcard for 10 RP";
-  recycleBtn.addEventListener("click", () => socket.emit("pocket:recycle", { slot }));
+  recycleBtn.addEventListener("click", async () => {
+    if (activeRecycleAnimation) return;
+    const target = el.querySelector(".pocket-postcard-img");
+    activeRecycleAnimation = { kind: "pocket", slot, target, slotEl: el };
+    el.classList.add("recycling-slot");
+    await playRecycleAnimation(target);
+    if (
+      !activeRecycleAnimation ||
+      activeRecycleAnimation.kind !== "pocket" ||
+      activeRecycleAnimation.slot !== slot
+    ) {
+      return;
+    }
+    socket.emit("pocket:recycle", { slot });
+  });
 
   actions.append(sendBtn);
   if (liftBtn) actions.append(liftBtn);
@@ -1120,6 +1222,7 @@ function refreshPocketUI() {
   const occupied = (pocketSlots || []).filter(Boolean).length;
   const capacity = pocketCapacity();
   info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Send puts a postcard into the Postcard tab so you can draw over the existing art, affix a new stamp, and send it again. Lift Stamp moves the stamp off a postcard into your collectible cancelled stamp collection. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
+  if (activeRecycleAnimation?.kind === "pocket") return;
   renderPocketGrid(grid);
 }
 

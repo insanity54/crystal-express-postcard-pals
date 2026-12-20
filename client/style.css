@@ -977,6 +977,40 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   opacity: 0.65;
 }
 
+/* Recycle postcard animation: fade/scale out while 5-frame particles play at 256x256 (nearest-neighbor crisp) */
+.recycling-slot { pointer-events: none; }
+.recycling-postcard {
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: postcard-pulverise 0.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+@keyframes postcard-pulverise {
+  0% { opacity: 1; transform: scale(1); }
+  65% { opacity: 0.35; transform: scale(0.3); }
+  100% { opacity: 0; transform: scale(0); }
+}
+.recycle-particles {
+  position: fixed;
+  width: 256px;
+  height: 256px;
+  z-index: 6000;
+  display: block;
+  pointer-events: none;
+  background-image: url('/assets/pulverise-particles-sheet.png');
+  background-repeat: no-repeat;
+  background-size: 1280px 256px;
+  background-position: 0 0;
+  image-rendering: pixelated;
+  animation: recycle-particles 0.5s linear forwards;
+}
+@keyframes recycle-particles {
+  0%, 19.999% { background-position: 0 0; }
+  20%, 39.999% { background-position: -256px 0; }
+  40%, 59.999% { background-position: -512px 0; }
+  60%, 79.999% { background-position: -768px 0; }
+  80%, 100% { background-position: -1024px 0; }
+}
+
 /* Pocket card actions & cancelled used stamps */
 .pocket-image-wrap { position: relative; }
 .pocket-actions {
