@@ -5,9 +5,7 @@
       "name": "Common",
       "weight": 80,
       "color": "#29adff",
-      "stars": [
-        "blue"
-      ]
+      "stars": []
     },
     {
       "id": "prime",
@@ -15,8 +13,8 @@
       "weight": 12,
       "color": "#ffa300",
       "stars": [
-        "bronze",
-        "bronze"
+        "blue",
+        "blue"
       ]
     },
     {
@@ -25,9 +23,9 @@
       "weight": 8,
       "color": "#ffec27",
       "stars": [
-        "gold",
-        "gold",
-        "gold"
+        "blue",
+        "blue",
+        "blue"
       ]
     }
   ],

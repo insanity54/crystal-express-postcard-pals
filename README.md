@@ -86,11 +86,11 @@ Third-party pixel art used by the game (RAILYARD tracks/vehicles, villagers, pos
 
   | Internal rarity | Criterion (stamp number) | Pack tier weight | Stamps | Per-stamp pack chance | Star display |
   |---|---|---:|---:|---:|---|
-  | `common` | not prime | 80% | 54 | 1.48% | 1 blue star |
-  | `prime` | prime ≤ 37 (2,3,5,7,11,13,17,19,23,29,31,37) | 12% (12 stamps) | 12 | 1.00% | 2 bronze stars |
-  | `rare-prime` | prime ≥ 41 (41,43,47,53,59,61,67,71,73) | 8% (9 stamps) | 9 | 0.89% | 3 gold stars |
+  | `common` | not prime | 80% | 54 | 1.48% | no stars |
+  | `prime` | prime ≤ 37 (2,3,5,7,11,13,17,19,23,29,31,37) | 12% (12 stamps) | 12 | 1.00% | 2 blue stars |
+  | `rare-prime` | prime ≥ 41 (41,43,47,53,59,61,67,71,73) | 8% (9 stamps) | 9 | 0.89% | 3 blue stars |
 
-  Rarity names are internal/accessibility only — the UI shows **stars** instead of Common/Uncommon/Rare text. Star images live in `assets/stars/` and are palette-mapped into `client/assets/stars/` (blue-star = 1 star, bronze-star = 2 stars, gold-star = 3 stars).
+  Rarity names are internal/accessibility only — the UI shows **blue stars** instead of Common/Uncommon/Rare text; more blue stars means rarer, and common stamps show no stars. All displayed stars use `client/assets/stars/blue-star.png` (palette-mapped from `assets/stars/`).
 - **Postage tab stamp appearance:** each owned stamp uses `stamp2.png` as its outline (no outline/border on the stamp or card). The stamp name is overlaid above stamp2.png and below the art near the bottom; the star rarity row is overlaid on the bottom-right; the owned count is in a blue circular badge on the top-left. The pack odds line uses the same star icons with percentages/counts instead of rarity text, and the stamp picker modal uses the same stamp rendering.
 
 - **Postage packs (bought at the Post Office only, with crystals):**
