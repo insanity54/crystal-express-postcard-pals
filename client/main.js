@@ -32,6 +32,7 @@ let galleryState = null;
 let galleryLoaded = false;
 let gallerySubmittingSlot = null;
 let selectedGalleryEntryId = null;
+let postageReorderDrag = null;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
 let inboxLetters = [];
@@ -2903,7 +2904,144 @@ function renderPostagePacks() {
   }
 }
 
+function sortByPersistedOrder(items, orderIds, getId) {
+  const order = Array.isArray(orderIds) ? orderIds : [];
+  if (order.length === 0) return items.slice();
+  const rank = new Map();
+  order.forEach((id, idx) => { if (!rank.has(id)) rank.set(id, idx); });
+  return items.slice().sort((a, b) => {
+    const ra = rank.has(getId(a)) ? rank.get(getId(a)) : Infinity;
+    const rb = rank.has(getId(b)) ? rank.get(getId(b)) : Infinity;
+    if (ra === rb) return 0;
+    return ra - rb;
+  });
+}
+
+function cancelPostageReorder() {
+  if (!postageReorderDrag) return;
+  const d = postageReorderDrag;
+  postageReorderDrag = null;
+  window.removeEventListener("pointermove", onPostageReorderMove);
+  window.removeEventListener("pointerup", endPostageReorder);
+  window.removeEventListener("pointercancel", endPostageReorder);
+  if (d.card) d.card.classList.remove("postage-dragging");
+  if (d.grid) d.grid.classList.remove("postage-reordering");
+  try { d.card?.releasePointerCapture?.(d.pointerId); } catch {}
+}
+
+function applyLocalPostageOrder(kind, ids) {
+  if (!me || !Array.isArray(ids)) return;
+  const visible = new Set(ids);
+  if (kind === "stamps") {
+    const rest = (Array.isArray(me.stampOrder) ? me.stampOrder : []).filter((id) => !visible.has(id));
+    me.stampOrder = [...ids, ...rest];
+    socket.emit("postage:reorder", { kind: "stamps", ids: me.stampOrder });
+  } else if (kind === "cancelled") {
+    const rest = (Array.isArray(me.cancelledOrder) ? me.cancelledOrder : []).filter((id) => !visible.has(id));
+    me.cancelledOrder = [...ids, ...rest];
+    socket.emit("postage:reorder", { kind: "cancelled", ids: me.cancelledOrder });
+  }
+}
+
+function onPostageReorderMove(e) {
+  const d = postageReorderDrag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  if (!d.active) {
+    if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) return;
+    d.active = true;
+    d.card.classList.add("postage-dragging");
+    d.grid.classList.add("postage-reordering");
+  }
+  if (!d.grid.contains(d.card)) return;
+  const siblings = [...d.grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")].filter(
+    (el) => el !== d.card
+  );
+  if (siblings.length === 0) return;
+  let target = null;
+  let after = false;
+  let bestDist = Infinity;
+  for (const sib of siblings) {
+    const r = sib.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    const dist = dx * dx + dy * dy;
+    if (dist < bestDist) {
+      bestDist = dist;
+      target = sib;
+      after = dx > 0;
+    }
+  }
+  if (!target) return;
+  if (after) {
+    if (target.nextElementSibling === d.card) return;
+    d.grid.insertBefore(d.card, target.nextElementSibling);
+  } else {
+    if (d.card.nextElementSibling === target) return;
+    d.grid.insertBefore(d.card, target);
+  }
+}
+
+function endPostageReorder(e) {
+  const d = postageReorderDrag;
+  if (!d) return;
+  if (e && e.pointerId !== undefined && e.pointerId !== d.pointerId) return;
+  const wasActive = d.active;
+  const card = d.card;
+  const grid = d.grid;
+  const kind = d.kind;
+  const pointerId = d.pointerId;
+  postageReorderDrag = null;
+  window.removeEventListener("pointermove", onPostageReorderMove);
+  window.removeEventListener("pointerup", endPostageReorder);
+  window.removeEventListener("pointercancel", endPostageReorder);
+  card.classList.remove("postage-dragging");
+  grid.classList.remove("postage-reordering");
+  try { card.releasePointerCapture?.(pointerId); } catch {}
+  if (!wasActive) return;
+  const ids = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")]
+    .map((el) => el.dataset.reorderId)
+    .filter((id) => typeof id === "string" && id.length > 0);
+  if (ids.length > 1) applyLocalPostageOrder(kind, ids);
+}
+
+function startPostageCardReorder(e, card, grid, kind) {
+  if (postageReorderDrag) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  if (e.pointerType !== "mouse" && e.button !== 0 && e.pointerType !== "touch" && e.pointerType !== "pen") return;
+  const onHandle = !!(e.target.closest && e.target.closest(".postage-drag-handle"));
+  if (e.pointerType !== "mouse" && !onHandle) return;
+  if (e.target.closest && e.target.closest("button")) return;
+  e.preventDefault();
+  postageReorderDrag = {
+    card,
+    grid,
+    kind,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    active: false,
+  };
+  try { card.setPointerCapture?.(e.pointerId); } catch {}
+  window.addEventListener("pointermove", onPostageReorderMove);
+  window.addEventListener("pointerup", endPostageReorder);
+  window.addEventListener("pointercancel", endPostageReorder);
+}
+
+function decoratePostageReorderCard(card, id, kind, grid) {
+  card.classList.add("reorderable-stamp-card");
+  card.dataset.reorderId = id;
+  card.dataset.reorderKind = kind;
+  const handle = document.createElement("span");
+  handle.className = "postage-drag-handle";
+  handle.title = "Drag to reorder";
+  handle.setAttribute("aria-label", "Drag to reorder");
+  card.appendChild(handle);
+  card.addEventListener("pointerdown", (e) => startPostageCardReorder(e, card, grid, kind));
+  return card;
+}
+
 function refreshPostageUI() {
+  cancelPostageReorder();
   const loc = $("postageLocation");
   if (loc) {
     const person = currentPerson();
@@ -2946,14 +3084,18 @@ function refreshPostageUI() {
   const grid = $("stampInventory");
   if (grid && me) {
     grid.innerHTML = "";
-    const entries = postage.stamps
-      .filter((s) => (me.stamps?.[s.id] || 0) > 0)
-      .sort((a, b) => {
-        const ra = RARITY_ORDER.indexOf(a.rarity);
-        const rb = RARITY_ORDER.indexOf(b.rarity);
-        if (ra !== rb) return ra - rb;
-        return a.id.localeCompare(b.id);
-      });
+    const entries = sortByPersistedOrder(
+      postage.stamps
+        .filter((s) => (me.stamps?.[s.id] || 0) > 0)
+        .sort((a, b) => {
+          const ra = RARITY_ORDER.indexOf(a.rarity);
+          const rb = RARITY_ORDER.indexOf(b.rarity);
+          if (ra !== rb) return ra - rb;
+          return a.id.localeCompare(b.id);
+        }),
+      me.stampOrder,
+      (s) => s.id
+    );
     if (entries.length === 0) {
       const empty = document.createElement("div");
       empty.className = "muted small";
@@ -2967,6 +3109,7 @@ function refreshPostageUI() {
         card.appendChild(makeStampElement(stamp, { count, showName: true, showStars: true }));
         const stars = rarityStars(stamp.rarity);
         card.setAttribute("aria-label", `${stamp.name}, ${stars.length} star rarity, ${count} owned`);
+        decoratePostageReorderCard(card, stamp.id, "stamps", grid);
         grid.appendChild(card);
       }
     }
@@ -2976,7 +3119,11 @@ function refreshPostageUI() {
   if (cancelledGrid && me) {
     cancelledGrid.innerHTML = "";
     const collectibles = Array.isArray(me.cancelledStamps) ? me.cancelledStamps : [];
-    const valid = collectibles.filter((item) => stampMeta(item.stampId));
+    const valid = sortByPersistedOrder(
+      collectibles.filter((item) => stampMeta(item.stampId)),
+      me.cancelledOrder,
+      (item) => item.id
+    );
     if (valid.length === 0) {
       const empty = document.createElement("div");
       empty.className = "muted small";
@@ -2984,7 +3131,9 @@ function refreshPostageUI() {
       cancelledGrid.appendChild(empty);
     } else {
       for (const item of valid) {
-        cancelledGrid.appendChild(makeCancelledStampCard(item));
+        const card = makeCancelledStampCard(item);
+        decoratePostageReorderCard(card, item.id, "cancelled", cancelledGrid);
+        cancelledGrid.appendChild(card);
       }
     }
   }

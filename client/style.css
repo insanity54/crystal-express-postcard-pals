@@ -994,6 +994,39 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   outline: none;
 }
 .stamp-card .stamp { width: 100%; }
+.postage-reorder-hint { margin: -4px 0 6px; font-weight: 700; }
+.stamp-card.reorderable-stamp-card {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.postage-drag-handle {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 8;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid var(--p-dk-brown);
+  border-radius: 3px;
+  background-color: var(--p-white);
+  background-image: radial-gradient(var(--p-dk-brown) 1px, transparent 1.15px);
+  background-size: 5px 5px;
+  background-position: 1px 1px;
+  box-shadow: 0 1px 0 var(--p-dk-brown);
+  cursor: grab;
+  touch-action: none;
+  opacity: 0.85;
+}
+.postage-drag-handle:hover { opacity: 1; background-color: var(--p-yellow); }
+.stamp-card.postage-dragging {
+  opacity: 0.45;
+  z-index: 5;
+}
+.stamp-card.postage-dragging .postage-drag-handle { cursor: grabbing; }
+.stamp-grid.postage-reordering { user-select: none; -webkit-user-select: none; }
 .rarity-odds-group {
   display: inline-flex;
   align-items: center;

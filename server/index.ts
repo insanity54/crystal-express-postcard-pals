@@ -162,6 +162,8 @@ type Player = {
   cancelledStamps: CancelledStamp[]; // lifted collectible cancelled stamps
   soldDesigns: number; // postage designs sold under the current identity (max 999)
   lastNameChangeAt: number; // timestamp of last ID Office name change (0 = never)
+  stampOrder: string[]; // persisted Postage-tab stamp ordering
+  cancelledOrder: string[]; // persisted cancelled-stamp collectible ordering
 };
 
 type TrainState = {
@@ -825,6 +827,8 @@ db.exec(`
     aboard INTEGER NOT NULL DEFAULT 0,
     sold_designs INTEGER NOT NULL DEFAULT 0,
     last_name_change_at INTEGER NOT NULL DEFAULT 0,
+    stamp_order_json TEXT NOT NULL DEFAULT '[]',
+    cancelled_order_json TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL
   );
@@ -923,6 +927,8 @@ for (const [col, def] of [
   ["postcards", "INTEGER NOT NULL DEFAULT 0"],
   ["sold_designs", "INTEGER NOT NULL DEFAULT 0"],
   ["last_name_change_at", "INTEGER NOT NULL DEFAULT 0"],
+  ["stamp_order_json", "TEXT NOT NULL DEFAULT '[]'"],
+  ["cancelled_order_json", "TEXT NOT NULL DEFAULT '[]'"],
 ] as const) {
   if (!playerCols.some((c) => c.name === col)) {
     db.exec(`ALTER TABLE players ADD COLUMN ${col} ${def}`);
@@ -944,6 +950,8 @@ type PlayerRow = {
   aboard: number;
   sold_designs: number;
   last_name_change_at: number;
+  stamp_order_json: string;
+  cancelled_order_json: string;
 };
 type StationRow = {
   id: number;
@@ -996,11 +1004,11 @@ type CancelledStampRow = {
 
 const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
 const insertPlayerStmt = db.query(
-  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, col, row, station_id, riding_to, aboard, sold_designs, last_name_change_at, created_at, last_seen_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, col, row, station_id, riding_to, aboard, sold_designs, last_name_change_at, stamp_order_json, cancelled_order_json, created_at, last_seen_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 );
 const updatePlayerStmt = db.query(
-  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, sold_designs = ?, last_name_change_at = ?, last_seen_at = ?
+  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, sold_designs = ?, last_name_change_at = ?, stamp_order_json = ?, cancelled_order_json = ?, last_seen_at = ?
    WHERE id = ?`
 );
 const upsertStationStmt = db.query(
@@ -1200,6 +1208,11 @@ function liftStampFromLetter(
     collectible.liftedAt
   );
   p.cancelledStamps = cancelledStampsFor(p.id);
+  if (!Array.isArray(p.cancelledOrder)) p.cancelledOrder = [];
+  if (p.cancelledOrder.length > 0 && !p.cancelledOrder.includes(collectible.id)) {
+    p.cancelledOrder.push(collectible.id);
+  }
+  savePlayer(p);
   return { collectible, stampName: meta.name, stampsLeft: letterStampsOf(letter).length };
 }
 
@@ -1275,6 +1288,8 @@ function savePlayer(p: Player) {
     p.aboard ? 1 : 0,
     Math.max(0, Math.floor(Number(p.soldDesigns) || 0)),
     Math.max(0, Number(p.lastNameChangeAt) || 0),
+    JSON.stringify(Array.isArray(p.stampOrder) ? p.stampOrder : []),
+    JSON.stringify(Array.isArray(p.cancelledOrder) ? p.cancelledOrder : []),
     Date.now(),
     p.id
   );
@@ -1521,6 +1536,24 @@ function persistPerson(person: Person) {
   savePlayer(p);
 }
 
+function parseIdList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const val = JSON.parse(raw);
+    if (!Array.isArray(val)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of val) {
+      if (typeof item !== "string" || !item || seen.has(item)) continue;
+      seen.add(item);
+      out.push(item);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function playerFromRow(row: PlayerRow): Player {
   const gmStations = stations.filter((s) => s.status === "gm");
   const fallback = gmStations[0] ?? stations[0];
@@ -1552,6 +1585,8 @@ function playerFromRow(row: PlayerRow): Player {
     cancelledStamps: cancelledStampsFor(row.id),
     soldDesigns: Math.max(0, Math.floor(Number(row.sold_designs) || 0)),
     lastNameChangeAt: Math.max(0, Number(row.last_name_change_at) || 0),
+    stampOrder: parseIdList(row.stamp_order_json),
+    cancelledOrder: parseIdList(row.cancelled_order_json),
   };
 }
 
@@ -1587,6 +1622,8 @@ function createPlayer(sessionId: string | null): Player {
     cancelledStamps: [],
     soldDesigns: 0,
     lastNameChangeAt: 0,
+    stampOrder: [],
+    cancelledOrder: [],
   };
   const now = Date.now();
   insertPlayerStmt.run(
@@ -1604,6 +1641,8 @@ function createPlayer(sessionId: string | null): Player {
     p.aboard ? 1 : 0,
     p.soldDesigns,
     p.lastNameChangeAt,
+    JSON.stringify(p.stampOrder),
+    JSON.stringify(p.cancelledOrder),
     now,
     now
   );
@@ -2069,11 +2108,46 @@ io.on("connection", (socket) => {
       gained.push(stamp.id);
       p.stamps[stamp.id] = (p.stamps[stamp.id] || 0) + 1;
     }
+    if (!Array.isArray(p.stampOrder)) p.stampOrder = [];
+    if (p.stampOrder.length > 0) {
+      for (const sid of new Set(gained)) {
+        if (!p.stampOrder.includes(sid)) p.stampOrder.push(sid);
+      }
+    }
     // persist each stamp count
     for (const sid of new Set(gained)) setStampCount(p.id, sid, p.stamps[sid] || 0);
     savePlayer(p);
     socket.emit("player:update", p);
     socket.emit("postage:result", { packId: pack.id, stamps: gained, crystals: p.crystals });
+  });
+
+  socket.on("postage:reorder", ({ kind, ids }: { kind?: string; ids?: unknown } = {}) => {
+    const p = socketPlayer(socket);
+    if (kind !== "stamps" && kind !== "cancelled") return;
+    const incoming = Array.isArray(ids)
+      ? ids.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 100)
+      : [];
+    const next: string[] = [];
+    const seen = new Set<string>();
+    const push = (id: string) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      next.push(id);
+    };
+    if (kind === "stamps") {
+      for (const id of incoming) if (stampById.has(id)) push(id);
+      for (const id of Array.isArray(p.stampOrder) ? p.stampOrder : []) if (stampById.has(id)) push(id);
+      for (const id of Object.keys(p.stamps)) if (stampById.has(id)) push(id);
+      p.stampOrder = next;
+    } else {
+      const valid = new Set(p.cancelledStamps.map((c) => c.id));
+      for (const id of incoming) if (valid.has(id)) push(id);
+      for (const id of Array.isArray(p.cancelledOrder) ? p.cancelledOrder : []) if (valid.has(id)) push(id);
+      for (const id of p.cancelledStamps.map((c) => c.id)) if (valid.has(id)) push(id);
+      p.cancelledOrder = next;
+    }
+    savePlayer(p);
+    socket.emit("player:update", p);
   });
 
   socket.on("postoffice:offer-design", ({ slot }: { slot?: number } = {}) => {
