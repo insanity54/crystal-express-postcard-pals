@@ -26,7 +26,7 @@
             <div class="stat"><span class="stat-label">You</span> <span id="playerName" class="stat-val">...</span></div>
             <div class="stat crystals"><span class="stat-label">Crystals</span> <span id="crystals" class="stat-val">0</span> <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
             <div class="stat"><span class="stat-label">RP</span> <span id="rp" class="stat-val">0</span> <img src="/assets/paper.png" alt="Recycled Paper" class="rp-icon" /></div>
-            <div class="stat"><span class="stat-label">Tickets</span> <span id="tickets" class="stat-val">0</span> 🎟️</div>
+            <div class="stat"><span class="stat-label">Tickets</span> <span id="tickets" class="stat-val">0</span> <img src="/assets/ticket.png" alt="tickets" class="ticket-icon" /></div>
             <button id="btnRename" class="btn small">Set name</button>
           </div>
         </header>
@@ -94,7 +94,7 @@
             <label>Destination
               <select id="travelSelect"></select>
             </label>
-            <button id="btnTravel" class="btn primary" disabled>Ride train (1 🎟️)</button>
+            <button id="btnTravel" class="btn primary" disabled>Ride train (1 <img src="/assets/ticket.png" alt="" class="ticket-icon" />)</button>
           </div>
           <div id="travelMsg" class="msg"></div>
         </div>
@@ -223,7 +223,7 @@
           </div>
           <div class="hint">Click two adjacent tiles or drag a tile onto its neighbor to swap them and make 3+ in a row/column. Parts: gear, coal, hard hat, red flag, postcard, recycle symbol. Blue crystals are rare (1 in 100 spawns); line up 3+ to explode them, clearing adjacent tiles! No move limit — the round ends when no swaps can make a match; completing a shift earns 1 crystal.</div>
           <div class="exchange-row">
-            <button id="btnExchange" class="btn">Exchange 50 RP → 1 Ticket 🎟️</button>
+            <button id="btnExchange" class="btn">Exchange 50 RP → 1 Ticket <img src="/assets/ticket.png" alt="" class="ticket-icon" /></button>
             <span id="exchangeMsg" class="msg"></span>
           </div>
         </div>
@@ -258,6 +258,22 @@
       <span>Prototype build · 1 loop · 8 stations · Post Office · Art Gallery · real-time train via Socket.IO</span>
       <span id="connStatus" class="pill">connecting...</span>
     </footer>
+  </div>
+
+  <div id="buildingPopupLayer" class="building-popup-layer">
+    <div id="buildingInfoBox" class="building-info-box" role="dialog" aria-labelledby="buildingInfoTitle" style="display:none">
+      <button id="btnCloseBuildingInfo" class="building-popup-close" type="button" title="Close" aria-label="Close building info">×</button>
+      <div id="buildingInfoTitle" class="building-info-title"></div>
+      <div id="buildingInfoMeta" class="building-info-meta"></div>
+      <div id="buildingInfoBody" class="building-info-body"></div>
+    </div>
+    <div id="buildingContextMenu" class="building-context-menu" role="menu" aria-label="Building options" style="display:none">
+      <div class="building-menu-title">Options</div>
+      <button id="btnRideTrainHere" class="btn small primary building-menu-option" type="button" role="menuitem" title="Use 1 ticket to ride the train here">
+        <img src="/assets/ticket.png" alt="" class="ticket-icon" draggable="false" /> Ride train here
+      </button>
+      <div id="buildingMenuMsg" class="building-menu-msg"></div>
+    </div>
   </div>
 
   <div id="letterViewer" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="letterViewerMeta">

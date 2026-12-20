@@ -72,6 +72,7 @@ let postcardSentRestoring = false;
 let config = {};
 let selectedStationId = null;
 let selectedLetterId = null;
+let buildingPopupRaf = 0;
 let hereLocationKey = null;
 let trainState = { t: 0, stoppedAtStationId: null, carrying: 0 };
 
@@ -84,6 +85,7 @@ function isAnyModalOpen() {
 }
 const CRYSTAL_TOKEN = "{crystal}";
 const CRYSTAL_ICON_HTML = '<img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" />';
+const TICKET_ICON_HTML = '<img src="/assets/ticket.png" alt="" class="ticket-icon" />';
 
 // ---------- Train whistle (one playback at a time) ----------
 const TRAIN_WHISTLE_SOUNDS = [
@@ -261,7 +263,7 @@ function refreshTravelUI() {
   } else {
     status = `You are at ${stationName(person.stationId)}.`;
   }
-  info.innerHTML = `<b>${status}</b><br><span class="muted">Tickets: <b>${me.tickets}</b> 🎟️ · Travel to another station, the Post Office, or the Art Gallery costs 1 ticket (50 RP = 1 ticket).</span>`;
+  info.innerHTML = `<b>${status}</b><br><span class="muted">Tickets: <b>${me.tickets}</b> ${TICKET_ICON_HTML} · Travel to another station, the Post Office, or the Art Gallery costs 1 ticket (50 RP = 1 ticket).</span>`;
 
   const destinations = travelLocations();
   const sig = destinations.map((s) => `${s.id}:${s.name}`).join("|");
@@ -334,6 +336,239 @@ function selectMapLocation(locationId) {
   highlightStation(locationId);
   const tab = document.querySelector('.tab[data-tab="here"]');
   if (tab) tab.click();
+  openBuildingPopup(locationId);
+}
+
+function appendBuildingInfoLine(parent, label, value) {
+  const line = document.createElement("div");
+  line.className = "building-info-line";
+  if (label) {
+    const b = document.createElement("b");
+    b.textContent = `${label}: `;
+    line.appendChild(b);
+  }
+  line.appendChild(document.createTextNode(String(value)));
+  parent.appendChild(line);
+  return line;
+}
+
+function appendBuildingInfoText(parent, text, className = "") {
+  const line = document.createElement("div");
+  if (className) line.className = className;
+  line.textContent = text;
+  parent.appendChild(line);
+  return line;
+}
+
+function renderBuildingInfo() {
+  const title = $("buildingInfoTitle");
+  const meta = $("buildingInfoMeta");
+  const body = $("buildingInfoBody");
+  if (!title || !meta || !body) return;
+  title.textContent = "";
+  meta.textContent = "";
+  body.innerHTML = "";
+  const loc = locationForId(selectedStationId);
+  if (!loc) return;
+  const person = currentPerson();
+  const here = !!person && !person.aboard && person.stationId === selectedStationId;
+  const station = stations.find((s) => s.id === selectedStationId);
+  if (station) {
+    title.textContent = station.name;
+    meta.textContent = `Station #${station.id}`;
+    let statusText = "Active station";
+    if (station.status === "gm") statusText = "Game Master station";
+    else if (station.status === "unclaimed") statusText = "Unclaimed plot";
+    else if (station.status === "building") statusText = "Under construction";
+    else if (station.owner === me?.id) statusText = "Your active station";
+    appendBuildingInfoLine(body, "Status", statusText);
+    const ownerLabel =
+      station.owner === "GM"
+        ? "Game Master"
+        : station.owner === me?.id
+          ? "You"
+          : station.owner
+            ? "Another player"
+            : "Nobody (unclaimed)";
+    appendBuildingInfoLine(body, "Owner", ownerLabel);
+    appendBuildingInfoLine(body, "Track position", `${(station.t * 100).toFixed(1)}%`);
+    if (station.status === "building" && station.buildEndsAt) {
+      const secs = Math.max(0, Math.ceil((station.buildEndsAt - Date.now()) / 1000));
+      appendBuildingInfoLine(body, "Build time left", `${secs}s`);
+    }
+  } else if (postOffice && selectedStationId === postOffice.id) {
+    title.textContent = postOffice.name || "Post Office";
+    meta.textContent = "Post Office";
+    appendBuildingInfoText(body, "Buy postage packs and stamps here.", "building-info-desc");
+  } else if (galleryLoc && selectedStationId === galleryLoc.id) {
+    title.textContent = galleryLoc.name || "Art Gallery";
+    meta.textContent = "Art Gallery";
+    appendBuildingInfoText(
+      body,
+      "Submit pocketed postcards and vote on displayed artwork.",
+      "building-info-desc"
+    );
+    if (galleryState && Number.isFinite(Number(galleryState.activeCount))) {
+      appendBuildingInfoLine(
+        body,
+        "Pedestals",
+        `${galleryState.activeCount} / ${gallerySlotCount()} occupied`
+      );
+    }
+  }
+  if (here) appendBuildingInfoText(body, "You are here.", "building-info-here");
+}
+
+function renderBuildingMenu() {
+  const btn = $("btnRideTrainHere");
+  const msg = $("buildingMenuMsg");
+  if (!btn) return;
+  const person = currentPerson();
+  let disabled = false;
+  let reason = "";
+  if (!person) {
+    disabled = true;
+    reason = "Locating you...";
+  } else if (person.aboard) {
+    disabled = true;
+    reason = "You're already aboard the train.";
+  } else if (person.ridingTo != null) {
+    disabled = true;
+    reason = "You're already waiting for a train.";
+  } else if (person.stationId === selectedStationId) {
+    disabled = true;
+    reason = "You are already here.";
+  } else if ((me?.tickets || 0) < 1) {
+    disabled = true;
+    reason = "You need 1 ticket to travel (50 RP = 1 ticket).";
+  }
+  btn.disabled = disabled;
+  btn.title = disabled ? reason : "Use 1 ticket to ride the train here";
+  if (msg) {
+    msg.textContent = disabled ? reason : "Uses 1 ticket.";
+    msg.className = "building-menu-msg" + (disabled ? " unavailable" : "");
+  }
+}
+
+function refreshBuildingPopup() {
+  const info = $("buildingInfoBox");
+  const menu = $("buildingContextMenu");
+  if (!info || !menu) return;
+  if (selectedStationId == null || info.style.display === "none") return;
+  renderBuildingInfo();
+  renderBuildingMenu();
+  positionBuildingPopup();
+}
+
+function positionBuildingPopup() {
+  const info = $("buildingInfoBox");
+  const menu = $("buildingContextMenu");
+  if (!info || !menu || selectedStationId == null) return;
+  if (info.style.display === "none" || menu.style.display === "none") return;
+  if (!phaserScene || typeof phaserScene.buildingScreenRect !== "function") return;
+  const rect = phaserScene.buildingScreenRect(selectedStationId);
+  if (!rect) return;
+  const margin = 8;
+  const gap = 10;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const gp = document.querySelector(".game-panel")?.getBoundingClientRect();
+  let areaL = margin;
+  let areaT = margin;
+  let areaR = vw - margin;
+  let areaB = vh - margin;
+  if (gp && gp.width > 0 && gp.height > 0) {
+    areaL = Math.max(margin, gp.left);
+    areaT = Math.max(margin, gp.top);
+    areaR = Math.min(vw - margin, gp.right);
+    areaB = Math.min(vh - margin, gp.bottom);
+  }
+  if (areaR <= areaL || areaB <= areaT) return;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const infoW = Math.min(info.offsetWidth, Math.max(120, areaR - areaL));
+  const infoH = info.offsetHeight;
+  const menuW = Math.min(menu.offsetWidth, Math.max(120, areaR - areaL));
+  const menuH = menu.offsetHeight;
+
+  // Context menu sits beside the building (right if possible, otherwise left).
+  let menuLeft = rect.x + rect.halfW + gap;
+  if (menuLeft + menuW > areaR) menuLeft = rect.x - rect.halfW - gap - menuW;
+  menuLeft = clamp(menuLeft, areaL, Math.max(areaL, areaR - menuW));
+  const menuTop = clamp(rect.y - menuH / 2, areaT, Math.max(areaT, areaB - menuH));
+
+  // Info box goes below the building, flipping above if there isn't room.
+  let infoLeft = clamp(rect.x - infoW / 2, areaL, Math.max(areaL, areaR - infoW));
+  let infoTop = rect.y + rect.halfH + gap;
+  if (infoTop + infoH > areaB) infoTop = rect.y - rect.halfH - gap - infoH;
+  infoTop = clamp(infoTop, areaT, Math.max(areaT, areaB - infoH));
+
+  const overlaps = (ax, ay, aw, ah, bx, by, bw, bh) =>
+    ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  if (overlaps(infoLeft, infoTop, infoW, infoH, menuLeft, menuTop, menuW, menuH)) {
+    const candidates = [
+      { l: infoLeft, t: menuTop + menuH + 6 },
+      { l: infoLeft, t: menuTop - 6 - infoH },
+      {
+        l: menuLeft + menuW + 6,
+        t: clamp(rect.y - infoH / 2, areaT, Math.max(areaT, areaB - infoH)),
+      },
+      {
+        l: menuLeft - 6 - infoW,
+        t: clamp(rect.y - infoH / 2, areaT, Math.max(areaT, areaB - infoH)),
+      },
+    ];
+    for (const c of candidates) {
+      const l = clamp(c.l, areaL, Math.max(areaL, areaR - infoW));
+      const top = clamp(c.t, areaT, Math.max(areaT, areaB - infoH));
+      if (!overlaps(l, top, infoW, infoH, menuLeft, menuTop, menuW, menuH)) {
+        infoLeft = l;
+        infoTop = top;
+        break;
+      }
+    }
+  }
+  info.style.left = `${Math.round(infoLeft)}px`;
+  info.style.top = `${Math.round(infoTop)}px`;
+  menu.style.left = `${Math.round(menuLeft)}px`;
+  menu.style.top = `${Math.round(menuTop)}px`;
+}
+
+function scheduleBuildingPopupPosition() {
+  if (buildingPopupRaf) cancelAnimationFrame(buildingPopupRaf);
+  buildingPopupRaf = requestAnimationFrame(() => {
+    buildingPopupRaf = 0;
+    positionBuildingPopup();
+  });
+}
+
+function openBuildingPopup(locationId) {
+  if (!locationForId(locationId)) {
+    closeBuildingPopup();
+    return;
+  }
+  selectedStationId = locationId;
+  const info = $("buildingInfoBox");
+  const menu = $("buildingContextMenu");
+  if (!info || !menu) return;
+  info.style.display = "block";
+  menu.style.display = "block";
+  refreshBuildingPopup();
+  scheduleBuildingPopupPosition();
+}
+
+function closeBuildingPopup({ clearSelection = true } = {}) {
+  const info = $("buildingInfoBox");
+  const menu = $("buildingContextMenu");
+  if (info) info.style.display = "none";
+  if (menu) menu.style.display = "none";
+  if (buildingPopupRaf) {
+    cancelAnimationFrame(buildingPopupRaf);
+    buildingPopupRaf = 0;
+  }
+  if (clearSelection) {
+    selectedStationId = null;
+    highlightStation(null);
+  }
 }
 
 function renderHereStationInfo(s) {
@@ -416,6 +651,7 @@ function refreshHereUI() {
     refreshGalleryUI();
     maybeBrowseGallery();
   }
+  if (selectedStationId != null) refreshBuildingPopup();
 }
 
 // ---------- Tabs ----------
@@ -546,6 +782,7 @@ socket.on("gallery:state", (state) => {
     galleryLoaded = true;
     refreshGalleryUI();
   }
+  if (selectedStationId === galleryLoc?.id) refreshBuildingPopup();
 });
 
 socket.on("gallery:contributed", ({ entryId, amount, rating, slot }) => {
@@ -917,6 +1154,33 @@ $("btnTravel").addEventListener("click", () => {
   setMsg($("travelMsg"), "Using ticket...", "");
 });
 
+$("btnRideTrainHere")?.addEventListener("click", () => {
+  const id = selectedStationId;
+  if (id == null) return;
+  const person = currentPerson();
+  if (!person || person.aboard || person.ridingTo != null) {
+    refreshBuildingPopup();
+    return;
+  }
+  if (person.stationId === id) {
+    refreshBuildingPopup();
+    return;
+  }
+  if ((me?.tickets || 0) < 1) {
+    refreshBuildingPopup();
+    return;
+  }
+  const sel = $("travelSelect");
+  if (sel && [...sel.options].some((o) => Number(o.value) === id)) {
+    sel.value = String(id);
+  }
+  setMsg($("travelMsg"), "Using ticket...", "");
+  socket.emit("player:travel", { toStationId: id });
+  closeBuildingPopup({ clearSelection: false });
+});
+
+$("btnCloseBuildingInfo")?.addEventListener("click", () => closeBuildingPopup());
+
 $("btnCollect").addEventListener("click", () => {
   const person = currentPerson();
   if (!person || person.aboard) return;
@@ -1046,6 +1310,10 @@ document.addEventListener("keydown", (e) => {
     !isLetterCardAnimating()
   ) {
     closeLetterViewer();
+    return;
+  }
+  if (!isAnyModalOpen() && $("buildingInfoBox")?.style.display !== "none") {
+    closeBuildingPopup();
   }
 });
 
@@ -2576,6 +2844,7 @@ canvas.addEventListener("mousemove", (e) => {
   }
 });
 
+window.addEventListener("resize", scheduleBuildingPopupPosition);
 window.addEventListener("mouseup", (e) => {
   if (!drawing) return;
   drawing = false;
@@ -2768,6 +3037,7 @@ class MainScene extends Phaser.Scene {
     const targetY = area.y + area.h / 2;
     cam.scrollX += (vw / 2 - targetX) / zoom;
     cam.scrollY += (vh / 2 - targetY) / zoom;
+    if (selectedStationId != null) scheduleBuildingPopupPosition();
   }
 
   // Pixel-art station dots with a chunky outline (no anti-aliased strokes).
@@ -3627,6 +3897,35 @@ class MainScene extends Phaser.Scene {
     }
   }
 
+  buildingScreenRect(locationId) {
+    let container = null;
+    let building = null;
+    const stationNode = this.stationNodes?.get(locationId);
+    if (stationNode) {
+      container = stationNode.container;
+      building = stationNode.building;
+    } else if (this.postOfficeNode?.location?.id === locationId) {
+      container = this.postOfficeNode.container;
+      building = this.postOfficeNode.building;
+    } else if (this.galleryNode?.location?.id === locationId) {
+      container = this.galleryNode.container;
+      building = this.galleryNode.building;
+    }
+    const cam = this.cameras?.main;
+    if (!container || !building || !cam) return null;
+    const zoom = cam.zoom || 1;
+    const view = cam.worldView;
+    const x = (container.x - view.x) * zoom;
+    const y = (container.y - view.y) * zoom;
+    return {
+      x,
+      y,
+      halfW: ((building.displayWidth || 32) * zoom) / 2,
+      halfH: ((building.displayHeight || 32) * zoom) / 2,
+      zoom,
+    };
+  }
+
   highlightStation(stationId) {
     for (const [id, node] of this.stationNodes.entries()) {
       const selected = id === stationId;
@@ -3765,7 +4064,10 @@ function stationGeometry(trackPath, s) {
 function syncSceneStations() {
   if (!phaserScene || !phaserScene.ready) return;
   phaserScene.renderStations();
-  if (selectedStationId != null) phaserScene.highlightStation(selectedStationId);
+  if (selectedStationId != null) {
+    phaserScene.highlightStation(selectedStationId);
+    scheduleBuildingPopupPosition();
+  }
 }
 
 function syncSceneMail() {
