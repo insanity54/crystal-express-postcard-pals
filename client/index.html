@@ -38,7 +38,7 @@
           <button class="tab" data-tab="letter">✉️ Postcard</button>
           <button class="tab" data-tab="postage">📮 Postage</button>
           <button class="tab" data-tab="pocket">🎒 Pocket</button>
-          <button class="tab" data-tab="minigame">🧩 Minigame</button>
+          <button class="tab" data-tab="minigame">🧩 PT Job</button>
           <button class="tab" data-tab="shop"><img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /> Shop</button>
         </div>
 
@@ -166,21 +166,14 @@
         </div>
 
         <div id="tab-minigame" class="tab-body">
-          <div class="section-title">Train Parts Match (earn Recycled Paper)</div>
+          <div class="section-title">PT Job (earn Recycled Paper)</div>
           <div class="minigame-controls">
-            <label>Difficulty
-              <select id="mgDifficulty">
-                <option value="easy">Easy (2x RP)</option>
-                <option value="medium" selected>Medium</option>
-                <option value="hard">Hard (no cascade bonus)</option>
-              </select>
-            </label>
             <button id="btnMgStart" class="btn primary">Start Game</button>
             <span class="mg-stat">Score: <b id="mgScore">0</b></span>
             <span class="mg-stat">RP earned: <b id="mgRp">0</b></span>
           </div>
           <div id="mgGrid" class="mg-grid"></div>
-          <div class="hint">Click two adjacent tiles or drag a tile onto its neighbor to swap them and make 3+ in a row/column. Parts: wheel, coal, hard hat, red/green/blue flags. No special powers. No move limit — the round runs until no matches remain.</div>
+          <div class="hint">Click two adjacent tiles or drag a tile onto its neighbor to swap them and make 3+ in a row/column. Parts: gear, coal, hard hat, red/green/blue flags. No special powers. No move limit — the round runs until no matches remain.</div>
           <div class="exchange-row">
             <button id="btnExchange" class="btn">Exchange 50 RP → 1 Ticket 🎟️</button>
             <span id="exchangeMsg" class="msg"></span>

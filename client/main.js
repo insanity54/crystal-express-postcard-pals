@@ -364,6 +364,9 @@ document.querySelectorAll(".tab").forEach((btn) => {
       refreshPocketUI();
     } else if (btn.dataset.tab === "pocket") {
       refreshPocketUI();
+    } else if (btn.dataset.tab === "minigame" && !mgAutoStarted) {
+      mgAutoStarted = true;
+      startMinigame();
     }
   });
 });
@@ -2780,15 +2783,17 @@ const MG_PART_IMAGES = {
   wheel: "/assets/gear.png",
   coal: "/assets/coal.png",
   hat: "/assets/hardhat.png",
+  flag_r: "/assets/flag-red.png",
+  flag_g: "/assets/flag-green.png",
   flag_b: "/assets/blue-crystal-neu.png",
 };
-// Use nicer train-themed emoji where possible (gear, coal, hard hat, and blue crystal use PNG icons)
+// All PT Job symbols use PNG icons.
 const MG_DISPLAY = {
   wheel: "",
   coal: "",
   hat: "",
-  flag_r: "🚩",
-  flag_g: "💚",
+  flag_r: "",
+  flag_g: "",
   flag_b: "",
 };
 
@@ -2798,13 +2803,12 @@ let mgScore = 0;
 let mgRpEarnedTotal = 0; // total credited this run to server
 let mgBusy = false;
 let mgGameOver = false;
-let mgDifficulty = "medium";
+let mgAutoStarted = false;
 let mgDrag = null;
 let mgIgnoreClick = false;
 
 function mgConfig() {
-  if (mgDifficulty === "easy") return { rpPerMatch: 2, bonusPerExtra: 1 };
-  if (mgDifficulty === "hard") return { rpPerMatch: 1, bonusPerExtra: 0 };
+  // Medium is the only PT Job difficulty.
   return { rpPerMatch: 1, bonusPerExtra: 1 };
 }
 
@@ -2814,7 +2818,6 @@ function initMinigame() {
 }
 
 function startMinigame() {
-  mgDifficulty = $("mgDifficulty").value;
   mgScore = 0;
   mgRpEarnedTotal = 0;
   mgSelected = null;
