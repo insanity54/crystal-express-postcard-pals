@@ -61,7 +61,7 @@ type Letter = {
   imageData: string; // data URL of postcard art side
   stampId: string | null; // affixed postage stamp
   createdAt: number;
-  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing";
+  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused";
 };
 
 type GalleryEntry = {
@@ -1554,7 +1554,7 @@ io.on("connection", (socket) => {
     emitGalleryUpdate();
   });
 
-  socket.on("letter:send", ({ toStationId, imageData, toRandom, stampId }: { toStationId?: number; imageData: string; toRandom?: boolean; stampId?: string }) => {
+  socket.on("letter:send", ({ toStationId, imageData, toRandom, stampId, reusedLetterId }: { toStationId?: number; imageData: string; toRandom?: boolean; stampId?: string; reusedLetterId?: string }) => {
     const p = socketPlayer(socket);
     const person = people.get(p.id);
     if (!person) return socket.emit("error:msg", "Player not found");
@@ -1579,6 +1579,21 @@ io.on("connection", (socket) => {
     // Sending a postcard costs no crystals — the affixed stamp is consumed instead.
     p.stamps[stamp.id] = have - 1;
     setStampCount(p.id, stamp.id, have - 1);
+    // If this postcard was loaded from the pocket, only remove it from the pocket
+    // now that the new send has actually succeeded.
+    let reusedLetter: Letter | null = null;
+    let reusedSlot = -1;
+    if (typeof reusedLetterId === "string" && reusedLetterId) {
+      const pocket = pocketCardsFor(p.id);
+      const slotIdx = pocket.findIndex((c) => c && c.letterId === reusedLetterId);
+      if (slotIdx >= 0) {
+        const oldLetter = letters.find((l) => l.id === reusedLetterId);
+        if (oldLetter && oldLetter.status === "pocketed") {
+          reusedLetter = oldLetter;
+          reusedSlot = slotIdx;
+        }
+      }
+    }
     const letter: Letter = {
       id: randomUUID(),
       from: p.id,
@@ -1592,6 +1607,12 @@ io.on("connection", (socket) => {
     };
     letters.push(letter);
     saveLetter(letter);
+    if (reusedLetter && reusedSlot >= 0) {
+      reusedLetter.status = "reused";
+      saveLetter(reusedLetter);
+      savePocketSlot(p.id, reusedSlot, null, false);
+      io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    }
     savePlayer(p);
     socket.emit("player:update", p);
     socket.emit("letter:sent", {
@@ -1709,10 +1730,8 @@ io.on("connection", (socket) => {
     if (!letter || letter.status !== "pocketed") {
       return socket.emit("error:msg", "Postcard not found in your pocket");
     }
-    letter.status = "editing";
-    saveLetter(letter);
-    savePocketSlot(p.id, slotIdx, null, false);
-    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    // Keep the card in the pocket while it is open in the editor. It is only
+    // removed (marked reused) when the player actually sends it.
     socket.emit("pocket:editing", {
       slot: slotIdx,
       letterId: letter.id,

@@ -725,6 +725,7 @@ $("btnSend").addEventListener("click", async () => {
   }
   const toRandom = $("randomStation").checked;
   const toStationId = Number($("stationSelect").value);
+  const reusedLetterId = reusedPocketCard?.letterId || undefined;
   setMsg($("letterMsg"), "Sending postcard...", "");
   const imageData = await composePostcardImage();
   socket.emit("letter:send", {
@@ -732,6 +733,7 @@ $("btnSend").addEventListener("click", async () => {
     imageData,
     toRandom,
     stampId: affixedStampId,
+    reusedLetterId,
   });
 });
 
@@ -2985,7 +2987,7 @@ window.addEventListener("load", () => {
 
 // ---------- Minigame: Train Parts Match (Bejeweled-like, 9x9) ----------
 const MG_SIZE = 9;
-const MG_PARTS = ["wheel", "coal", "hat", "flag_r", "flag_g", "flag_b"];
+const MG_PARTS = ["wheel", "coal", "hat", "flag_r", "recycle", "flag_b"];
 // Available match pop variants: pop-1, pop-4 and pop-5 (normalized from assets/sfx/pops-5.mp3).
 // big-pop.mp3 is kept separate because it is a different sound.
 const MG_POP_SOUNDS = [
@@ -3012,7 +3014,7 @@ const MG_PART_IMAGES = {
   coal: "/assets/coal.png",
   hat: "/assets/hardhat.png",
   flag_r: "/assets/flag-red.png",
-  flag_g: "/assets/flag-green.png",
+  recycle: "/assets/recycle.png",
   flag_b: "/assets/blue-crystal-neu.png",
 };
 // All PT Job symbols use PNG icons.
@@ -3021,7 +3023,7 @@ const MG_DISPLAY = {
   coal: "",
   hat: "",
   flag_r: "",
-  flag_g: "",
+  recycle: "",
   flag_b: "",
 };
 
