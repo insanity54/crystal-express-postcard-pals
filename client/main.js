@@ -2633,82 +2633,127 @@ class MainScene extends Phaser.Scene {
     addSide(-geom.p.dx, -geom.p.dy);
     addSide(-geom.nx, -geom.ny); // toward the track (last resort)
 
-    // Slide labels along the building edge as well, so a nearby label or the
-    // map title doesn't force an overlap.
-    const candidates = [];
-    for (const side of sides) {
-      for (const lat of [0, 18, -18, 36, -36, 54, -54]) {
-        candidates.push({ ux: side[0], uy: side[1], lat });
-      }
-    }
+    // Building labels are laid out against static world geometry and the other
+    // building labels only. Player tags relocate around these labels, so the
+    // building-label layout stays stable and two building labels can never
+    // overlap each other.
+    const labelRects = placedLabels;
+    const staticObstacles = [...buildingRects];
+    if (this.titleRect) staticObstacles.push(this.titleRect);
+    const tracks = this.trackObstacles || [];
 
-    const obstacles = [...buildingRects, ...placedLabels];
-    if (this.titleRect) obstacles.push(this.titleRect);
-    for (const n of this.peopleNodes) {
-      if (n.label) {
-        obstacles.push({
-          x: n.label.x - n.label.width / 2,
-          y: n.label.y - n.label.height / 2,
-          w: n.label.width,
-          h: n.label.height,
-        });
+    const hitsLabel = (rect, pad = 2) =>
+      labelRects.some((o) => rectsOverlap(rect, o, pad));
+    const hitsStatic = (rect, pad = 2) => {
+      for (const o of staticObstacles) {
+        if (rectsOverlap(rect, o, pad)) return true;
       }
-    }
-
-    const candidate = (spec) => {
-      const ux = spec.ux;
-      const uy = spec.uy;
-      const vertical = Math.abs(uy) >= Math.abs(ux);
-      let lx;
-      let ly;
-      if (vertical) {
-        lx = geom.bx;
-        ly = geom.by + Math.sign(uy || 1) * (24 + lh / 2 + 3);
-      } else {
-        lx = geom.bx + Math.sign(ux) * (24 + lw / 2 + 3);
-        ly = geom.by;
-      }
-      if (vertical) lx += spec.lat;
-      else ly += spec.lat;
-      return { lx, ly, rect: { x: lx - lw / 2, y: ly - lh / 2, w: lw, h: lh } };
-    };
-
-    const blocked = (rect, checkBounds) => {
-      if (
-        checkBounds &&
-        (rect.x < 0 || rect.y < 0 || rect.x + rect.w > levelW || rect.y + rect.h > levelH)
-      ) {
-        return true;
-      }
-      for (const tr of this.trackObstacles) {
+      for (const tr of tracks) {
         if (rectsOverlap(rect, tr, 1)) return true;
-      }
-      for (const o of obstacles) {
-        if (rectsOverlap(rect, o, 2)) return true;
       }
       return false;
     };
+    const inBounds = (rect) =>
+      rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= levelW && rect.y + rect.h <= levelH;
+    const makeAt = (lx, ly) => ({
+      lx,
+      ly,
+      rect: { x: lx - lw / 2, y: ly - lh / 2, w: lw, h: lh },
+    });
 
-    const preferred = candidate(candidates[0]);
-    let chosen = null;
-    for (const spec of candidates) {
-      const c = candidate(spec);
-      if (!blocked(c.rect, true)) {
-        chosen = c;
-        break;
-      }
-    }
-    if (!chosen) {
-      // Relax the level-bounds preference but keep clear of rails/buildings/labels.
-      for (const spec of candidates) {
-        const c = candidate(spec);
-        if (!blocked(c.rect, false)) {
-          chosen = c;
-          break;
+    // Candidate spots around the building: preferred sides, expanding sideways
+    // and outward until a clear spot is found.
+    const lateralOffsets = [0];
+    for (let d = 12; d <= 120; d += 12) lateralOffsets.push(d, -d);
+    const radialExtras = [0, 12, 24, 36, 48, 60];
+    const candidates = [];
+    for (const [ux, uy] of sides) {
+      const vertical = Math.abs(uy) >= Math.abs(ux);
+      for (const extra of radialExtras) {
+        for (const lat of lateralOffsets) {
+          let lx;
+          let ly;
+          if (vertical) {
+            lx = geom.bx + lat;
+            ly = geom.by + Math.sign(uy || 1) * (24 + lh / 2 + 3 + extra);
+          } else {
+            lx = geom.bx + Math.sign(ux) * (24 + lw / 2 + 3 + extra);
+            ly = geom.by + lat;
+          }
+          candidates.push(makeAt(lx, ly));
         }
       }
     }
-    if (!chosen) chosen = preferred;
+
+    // Pass 1: near the building, clear of bounds, rails, buildings and labels.
+    let chosen = candidates.find(
+      (c) => inBounds(c.rect) && !hitsStatic(c.rect, 2) && !hitsLabel(c.rect, 2)
+    );
+    // Pass 2: stay near the building and in bounds, but only guarantee that
+    // no other label is overlapped.
+    if (!chosen) {
+      chosen = candidates.find((c) => inBounds(c.rect) && !hitsLabel(c.rect, 2));
+    }
+    // Pass 3: scan the level for the closest spot clear of all building labels.
+    if (!chosen) {
+      const step = 4;
+      let best = null;
+      let bestCost = Infinity;
+      for (let ly = lh / 2; ly <= levelH - lh / 2; ly += step) {
+        for (let lx = lw / 2; lx <= levelW - lw / 2; lx += step) {
+          const c = makeAt(lx, ly);
+          if (hitsLabel(c.rect, 2)) continue;
+          let cost = Math.hypot(lx - geom.bx, ly - geom.by);
+          if (hitsStatic(c.rect, 2)) cost += 1000;
+          if (cost < bestCost) {
+            bestCost = cost;
+            best = c;
+          }
+        }
+      }
+      if (best) chosen = best;
+    }
+    // Pass 4: if the level is extremely crowded, search just outside the level
+    // bounds so label separation still wins over staying inside the viewport.
+    if (!chosen) {
+      const step = 4;
+      let best = null;
+      let bestCost = Infinity;
+      for (let ly = -lh; ly <= levelH + lh; ly += step) {
+        for (let lx = -lw; lx <= levelW + lw; lx += step) {
+          const c = makeAt(lx, ly);
+          if (hitsLabel(c.rect, 2)) continue;
+          const cost = Math.hypot(lx - geom.bx, ly - geom.by);
+          if (cost < bestCost) {
+            bestCost = cost;
+            best = c;
+          }
+        }
+      }
+      if (best) chosen = best;
+    }
+    if (!chosen) {
+      // Absolute last resort (should be unreachable): minimize overlap area.
+      let best = null;
+      let bestOverlap = Infinity;
+      const step = 8;
+      for (let ly = lh / 2; ly <= levelH - lh / 2; ly += step) {
+        for (let lx = lw / 2; lx <= levelW - lw / 2; lx += step) {
+          const c = makeAt(lx, ly);
+          let overlap = 0;
+          for (const o of labelRects) {
+            const ox = Math.max(0, Math.min(c.rect.x + c.rect.w, o.x + o.w) - Math.max(c.rect.x, o.x));
+            const oy = Math.max(0, Math.min(c.rect.y + c.rect.h, o.y + o.h) - Math.max(c.rect.y, o.y));
+            overlap += ox * oy;
+          }
+          if (overlap < bestOverlap) {
+            bestOverlap = overlap;
+            best = c;
+          }
+        }
+      }
+      chosen = best || makeAt(geom.bx, geom.by);
+    }
 
     label.setPosition(chosen.lx, chosen.ly);
     placedLabels.push(chosen.rect);
