@@ -31,7 +31,6 @@ let galleryLoaded = false;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
 let postage = { rarities: [], stamps: [], packs: [] };
-let postcardFinished = false;
 let postcardRotation = 0;
 let affixedStampId = null;
 let postcardStampStack = [];
@@ -543,7 +542,6 @@ async function loadPocketPostcardIntoEditor(card) {
   // dismiss it immediately so the pocketed postcard is not hidden or reset.
   dismissPostcardSentState({ resetEditor: false });
   // Reset editor state without clearing the canvas yet.
-  postcardFinished = false;
   affixedStampId = null;
   postcardStampStack = Array.isArray(card.stamps)
     ? card.stamps.slice()
@@ -552,12 +550,8 @@ async function loadPocketPostcardIntoEditor(card) {
       : [];
   postcardCancel = card.cancel || null;
   reusedPocketCard = card;
-  const finish = $("btnFinish");
-  if (finish) finish.style.display = "inline-block";
-  const spin = $("spinControls");
-  if (spin) spin.style.display = "none";
   const hint = $("postcardHint");
-  if (hint) hint.textContent = "Draw over the existing postcard, then press Finish Drawing and affix a new stamp to send it again.";
+  if (hint) hint.textContent = "Draw over the existing postcard, then spin to the postage side, affix a new stamp, and send it again.";
   setPostcardRotation(0, false);
   const slider = $("spinSlider");
   if (slider) slider.value = "0";
@@ -587,7 +581,7 @@ async function loadPocketPostcardIntoEditor(card) {
   resetUndoHistory();
   const postcardTab = document.querySelector('.tab[data-tab="letter"]');
   if (postcardTab) postcardTab.click();
-  setMsg($("letterMsg"), "Loaded pocketed postcard. Draw over it, press Finish Drawing, then affix a new stamp and send.", "ok");
+  setMsg($("letterMsg"), "Loaded pocketed postcard. Draw over it, spin to the postage side, affix a new stamp, and send.", "ok");
 }
 
 socket.on("pocket:editing", (card) => {
@@ -737,10 +731,6 @@ socket.on("rp:exchanged", ({ rp, tickets }) => {
 });
 
 $("btnSend").addEventListener("click", async () => {
-  if (!postcardFinished) {
-    setMsg($("letterMsg"), "Press Finish Drawing first.", "error");
-    return;
-  }
   if (!affixedStampId) {
     setMsg($("letterMsg"), "Affix a postage stamp before sending.", "error");
     return;
@@ -1450,13 +1440,8 @@ function updateSendState() {
   const btn = $("btnSend");
   if (!btn) return;
   const hasStamp = !!(affixedStampId && (me?.stamps?.[affixedStampId] || 0) > 0);
-  const ready = postcardFinished && hasStamp;
-  btn.disabled = !ready;
-  btn.title = !postcardFinished
-    ? "Finish drawing your postcard first"
-    : !hasStamp
-      ? "Affix a postage stamp first"
-      : "";
+  btn.disabled = !hasStamp;
+  btn.title = !hasStamp ? "Affix a postage stamp first" : "";
 }
 
 function setPostcardRotation(deg, animate = true) {
@@ -1475,29 +1460,13 @@ function setPostcardRotation(deg, animate = true) {
   }
 }
 
-function finishPostcard() {
-  if (postcardFinished) return;
-  postcardFinished = true;
-  $("btnFinish").style.display = "none";
-  $("spinControls").style.display = "inline-flex";
-  $("postcardHint").textContent =
-    "Spin the postcard (drag its border or use the slider/buttons) to see the postage side. Spin back to the art side to keep drawing.";
-  setPostcardRotation(180, true);
-  updateSendState();
-}
-
 function resetPostcard(keepMessage = false) {
-  postcardFinished = false;
   affixedStampId = null;
   postcardStampStack = [];
   postcardCancel = null;
   reusedPocketCard = null;
-  const finish = $("btnFinish");
-  if (finish) finish.style.display = "inline-block";
-  const spin = $("spinControls");
-  if (spin) spin.style.display = "none";
   const hint = $("postcardHint");
-  if (hint) hint.textContent = "Draw on the art side, then press Finish Drawing to turn your postcard over.";
+  if (hint) hint.textContent = "Draw on the art side, then spin to the postage side to affix a stamp.";
   const el = $("postcard3d");
   if (el) {
     el.classList.remove("flipped", "dragging");
@@ -1658,7 +1627,6 @@ async function composePostcardImage() {
   if (!stage) return;
   let spinDrag = null;
   stage.addEventListener("pointerdown", (e) => {
-    if (!postcardFinished) return;
     if (e.target.closest("#drawCanvas, #stationSelect, #postcardStampSlot")) return;
     if (postcardRotation < 1 && e.target.closest(".postcard-canvas-wrap")) return;
     spinDrag = { id: e.pointerId, startX: e.clientX, startRot: postcardRotation };
@@ -1681,7 +1649,6 @@ async function composePostcardImage() {
   };
   stage.addEventListener("pointerup", endSpin);
   stage.addEventListener("pointercancel", endSpin);
-  $("btnFinish")?.addEventListener("click", finishPostcard);
   $("btnSpinArt")?.addEventListener("click", () => setPostcardRotation(0, true));
   $("btnSpinPostage")?.addEventListener("click", () => setPostcardRotation(180, true));
   $("spinSlider")?.addEventListener("input", (e) => setPostcardRotation(Number(e.target.value), false));
