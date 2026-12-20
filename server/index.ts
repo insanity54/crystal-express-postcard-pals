@@ -1838,14 +1838,15 @@ io.on("connection", (socket) => {
     const entry = galleryEntries.find((e) => e.id === entryId && e.status === "displayed");
     if (!entry) return socket.emit("error:msg", "That postcard is no longer on display");
     const amt = Number(amount);
-    if (!Number.isInteger(amt) || amt < 1 || amt > 1000) {
+    if (!Number.isInteger(amt) || amt === 0 || Math.abs(amt) > 1000) {
       return socket.emit("error:msg", "Invalid crystal contribution");
     }
-    if (p.crystals < amt) {
-      return socket.emit("error:msg", `Not enough crystals (need ${amt})`);
+    const cost = Math.abs(amt);
+    if (p.crystals < cost) {
+      return socket.emit("error:msg", `Not enough crystals (need ${cost})`);
     }
-    p.crystals -= amt;
-    entry.rating += amt;
+    p.crystals -= cost;
+    entry.rating += amt; // positive upvotes raise rating, negative downvotes lower it
     saveGalleryEntry(entry);
     savePlayer(p);
     socket.emit("player:update", p);

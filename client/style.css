@@ -1163,10 +1163,15 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   font-weight: 700;
   color: var(--ink-soft);
 }
+.gallery-vote-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
 .gallery-boost-row {
   display: flex;
   gap: 4px;
-  margin-top: 2px;
   flex-wrap: wrap;
 }
 .gallery-boost-btn {
@@ -1175,6 +1180,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   padding: 4px 3px;
   font-size: 10px;
 }
+.gallery-boost-btn.gallery-downvote-btn { color: var(--p-pink); }
 
 /* Pocket tab & gallery pocket submission */
 .pocket-grid {

@@ -558,8 +558,10 @@ socket.on("gallery:state", (state) => {
 });
 
 socket.on("gallery:contributed", ({ entryId, amount, rating, slot }) => {
+  const spent = Math.abs(Number(amount) || 0);
+  const verb = amount < 0 ? "Downvoted" : "Contributed";
   const rank = Number.isInteger(slot) ? `, now in slot ${slot}` : "";
-  setMsg($("galleryMsg"), `Contributed ${amount} {crystal} — postcard rating is now ${rating} {crystal}${rank}.`, "ok");
+  setMsg($("galleryMsg"), `${verb} ${spent} {crystal} — postcard rating is now ${rating} {crystal}${rank}.`, "ok");
 });
 
 socket.on("gallery:submitted", ({ slot, rating }) => {
@@ -1333,11 +1335,13 @@ function contributeToGallery(entryId, amount) {
     setMsg($("galleryMsg"), "You must be at the Art Gallery to contribute crystals.", "error");
     return;
   }
-  if (!me || (me.crystals || 0) < amount) {
-    setMsg($("galleryMsg"), `Not enough crystals (need ${amount})`, "error");
+  const cost = Math.abs(Number(amount) || 0);
+  if (!me || (me.crystals || 0) < cost) {
+    setMsg($("galleryMsg"), `Not enough crystals (need ${cost})`, "error");
     return;
   }
-  setMsg($("galleryMsg"), `Contributing ${amount} {crystal}...`, "");
+  const verb = amount < 0 ? "Downvoting" : "Contributing";
+  setMsg($("galleryMsg"), `${verb} ${cost} {crystal}...`, "");
   socket.emit("gallery:contribute", { entryId, amount });
 }
 
@@ -1387,17 +1391,32 @@ function renderGallerySlots() {
       expiry.textContent = galleryTimeLeft(entry.expiresAt);
 
       const actions = document.createElement("div");
-      actions.className = "gallery-boost-row";
+      actions.className = "gallery-vote-actions";
+      const upvotes = document.createElement("div");
+      upvotes.className = "gallery-boost-row gallery-upvote-row";
       for (const amount of [1, 5, 10]) {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "btn small gallery-boost-btn";
+        btn.className = "btn small gallery-boost-btn gallery-upvote-btn";
         setTextWithIcons(btn, `+${amount} {crystal}`);
-        btn.title = `Contribute ${amount} crystals to increase this postcard's rating`;
+        btn.title = `Upvote: spend ${amount} crystals to increase this postcard's rating`;
         btn.disabled = crystals < amount;
         btn.addEventListener("click", () => contributeToGallery(entry.id, amount));
-        actions.appendChild(btn);
+        upvotes.appendChild(btn);
       }
+      const downvotes = document.createElement("div");
+      downvotes.className = "gallery-boost-row gallery-downvote-row";
+      for (const amount of [1, 5, 10]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn small gallery-boost-btn gallery-downvote-btn";
+        setTextWithIcons(btn, `-${amount} {crystal}`);
+        btn.title = `Downvote: spend ${amount} crystals to lower this postcard's rating`;
+        btn.disabled = crystals < amount;
+        btn.addEventListener("click", () => contributeToGallery(entry.id, -amount));
+        downvotes.appendChild(btn);
+      }
+      actions.append(upvotes, downvotes);
       card.append(head, img, artist, expiry, actions);
     }
     grid.appendChild(card);
@@ -1430,7 +1449,7 @@ function refreshGalleryUI() {
     return;
   }
   const totalSlots = gallerySlotCount();
-  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Submit a pocketed postcard or contribute crystals to any artwork to move it up the pedestals. Each postcard stays for 20 days, then is sent to a random station.</span>`;
+  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Submit a pocketed postcard, upvote artwork with +1/+5/+10 crystals, or downvote it with -1/-5/-10 crystals (same crystal cost) to influence the rankings. Each postcard stays for 20 days, then is sent to a random station.</span>`;
   if (!galleryState) {
     if (info) info.textContent = "Loading display pedestals...";
     renderGallerySubmitPanel();
