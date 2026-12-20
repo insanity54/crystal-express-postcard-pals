@@ -17,7 +17,7 @@
     <div id="game-container"></div>
     <main class="layout">
       <section class="game-panel">
-        <div class="hint">Click a station, the Post Office, or the Art Gallery to inspect it. Unclaimed plots show foundations — claim one to start building. Gold dot = GM station, green dot = yours, pink dot = Post Office, coral dot = Art Gallery. Visit the Post Office for postage and the Art Gallery to browse its 99 display pedestals.</div>
+        <div class="hint">Click a station, the Post Office, the Art Gallery, or the ID Office to inspect it. Unclaimed plots show foundations — claim one to start building. Gold dot = GM station, green dot = yours, pink dot = Post Office, coral dot = Art Gallery, purple dot = ID Office. Visit the Post Office for postage and stamp design sales, the Art Gallery for 7-day postcard grading, or the ID Office to change your appearance and name.</div>
       </section>
 
       <section class="panel side-panel">
@@ -27,7 +27,6 @@
             <div class="stat crystals"><span class="stat-label">Crystals</span> <span id="crystals" class="stat-val">0</span> <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
             <div class="stat"><span class="stat-label">RP</span> <span id="rp" class="stat-val">0</span> <img src="/assets/paper.png" alt="Recycled Paper" class="rp-icon" /></div>
             <div class="stat"><span class="stat-label">Tickets</span> <span id="tickets" class="stat-val">0</span> <img src="/assets/ticket.png" alt="tickets" class="ticket-icon" /></div>
-            <button id="btnRename" class="btn small">Set name</button>
           </div>
         </header>
         <div class="tabs">
@@ -72,6 +71,9 @@
             <div class="station-actions">
               <button id="btnHerePostage" class="btn" type="button">Open Postage tab</button>
             </div>
+            <div class="section-title">Sell Postage Designs</div>
+            <div id="postOfficeSellGrid" class="po-sell-grid"></div>
+            <div id="postOfficeSellMsg" class="msg"></div>
           </div>
 
           <div id="hereGalleryPanel" style="display:none">
@@ -86,6 +88,26 @@
             </div>
             <div class="section-title">Display Pedestals</div>
             <div id="gallerySlots" class="gallery-grid"></div>
+          </div>
+
+          <div id="hereIdOfficePanel" style="display:none">
+            <div class="section-title">At the ID Office</div>
+            <div class="station-info">Set your appearance and change your name here.</div>
+            <div class="section-title">Appearance</div>
+            <div class="id-appearance-preview-row">
+              <div id="idAppearancePreview" class="id-appearance-preview" aria-label="Current appearance"></div>
+              <div class="id-appearance-preview-meta">
+                <div class="muted small">Current villager</div>
+                <div id="idAppearanceCurrent" class="id-appearance-current"></div>
+              </div>
+            </div>
+            <div id="idAppearanceGrid" class="id-appearance-grid"></div>
+            <div class="section-title">Name</div>
+            <div class="id-name-row">
+              <input id="idNameInput" type="text" maxlength="24" placeholder="New name" autocomplete="off" />
+              <button id="btnIdChangeName" class="btn primary" type="button">Change Name</button>
+            </div>
+            <div id="idOfficeMsg" class="msg"></div>
           </div>
 
           <div class="section-title">Travel</div>
@@ -151,6 +173,10 @@
                 <div class="postcard-stamp-slot" id="postcardStampSlot" role="button" tabindex="0" title="Choose a stamp" aria-label="Choose a stamp"></div>
                 <select id="stationSelect" class="postcard-select" title="Destination station"></select>
                 <div id="postcardFromText" class="postcard-from"></div>
+                <div id="postcardGradeImprint" class="grade-imprint postcard-grade-imprint" style="display:none" aria-label="Final grade">
+                  <img src="/assets/square_blue_crystal.png" alt="" class="grade-imprint-crystal" draggable="false" />
+                  <span id="postcardGradeValue" class="grade-imprint-num"></span>
+                </div>
               </div>
             </div>
           </div>
@@ -274,6 +300,78 @@
       </button>
       <div id="buildingMenuMsg" class="building-menu-msg"></div>
     </div>
+  </div>
+
+  <div id="regradeConfirmModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="regradeConfirmText">
+    <div class="modal-card regrade-confirm-card">
+      <div class="modal-body">
+        <div id="regradeConfirmText" class="regrade-confirm-text">This postcard has already been graded. An additional grading will overwrite the first grading. Are you sure?</div>
+        <div class="modal-actions">
+          <button id="btnConfirmRegrade" class="btn primary" type="button">Re-grade</button>
+          <button id="btnCancelRegrade" class="btn" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="idRenameWarnModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="idRenameWarnText">
+    <div class="modal-card id-rename-warn-card">
+      <div class="modal-body">
+        <div id="idRenameWarnText" class="id-rename-warn-text">Warning: Changing your name decouples your identity from your past artwork. You will not be able to continue any serialized postage sets you have previously made.</div>
+        <div class="modal-actions">
+          <button id="btnConfirmIdRename" class="btn primary" type="button">Change Name</button>
+          <button id="btnCancelIdRename" class="btn" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="designCropModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="designCropTitle">
+    <div class="modal-card design-crop-card">
+      <div class="modal-header">
+        <div id="designCropTitle" class="modal-title">Crop Stamp Artwork</div>
+        <button id="btnCancelCrop" class="btn small" type="button">Cancel</button>
+      </div>
+      <div class="modal-body">
+        <div id="designCropStage" class="design-crop-stage">
+          <img id="designCropSource" class="design-crop-source" alt="Postcard design" draggable="false" />
+          <div id="designCropBox" class="design-crop-box">
+            <div class="design-crop-grid" aria-hidden="true"></div>
+            <div id="designCropHandle" class="design-crop-handle" title="Drag to resize square crop"></div>
+          </div>
+        </div>
+        <div class="design-crop-footer">
+          <canvas id="designCropPreview" class="design-crop-preview" width="64" height="64" aria-label="Stamp art crop preview"></canvas>
+          <button id="btnConfirmCrop" class="btn primary" type="button">Finalize Crop</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="designCutOverlay" class="design-cut-overlay" style="display:none" role="dialog" aria-modal="true" aria-label="Cutting stamp artwork">
+    <div class="design-cut-panel">
+      <div class="design-cut-row">
+        <div id="cutCardStage" class="cut-card-stage">
+          <img id="cutKeep" class="cut-piece cut-keep" alt="" draggable="false" />
+          <img id="cutTrimTop" class="cut-piece cut-trim cut-trim-top" alt="" draggable="false" />
+          <img id="cutTrimRight" class="cut-piece cut-trim cut-trim-right" alt="" draggable="false" />
+          <img id="cutTrimBottom" class="cut-piece cut-trim cut-trim-bottom" alt="" draggable="false" />
+          <img id="cutTrimLeft" class="cut-piece cut-trim cut-trim-left" alt="" draggable="false" />
+          <img id="cutScissors" class="cut-scissors" src="/assets/scissors.png" alt="" draggable="false" />
+        </div>
+        <div class="cut-stamp-destination">
+          <div class="cut-stamp-wrap">
+            <img class="cut-stamp-backing" src="/assets/stamp.png" alt="" draggable="false" />
+            <div id="cutStampArtSlot" class="cut-stamp-art-slot">
+              <img id="cutStampArt" alt="New postage stamp artwork" draggable="false" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="designCutMsg" class="design-cut-msg">Cutting postage design...</div>
+      <button id="btnCloseCut" class="btn primary design-cut-close" type="button" style="display:none">Done</button>
+    </div>
+    <div id="cutFlightPiece" class="cut-flight-piece" style="display:none"><img id="cutFlightImg" alt="" draggable="false" /></div>
   </div>
 
   <div id="letterViewer" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="letterViewerMeta">

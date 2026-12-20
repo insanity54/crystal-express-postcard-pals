@@ -25,16 +25,41 @@ for (const stamp of POSTAGE.stamps) {
   stampsByRarity.set(stamp.rarity, list);
 }
 
+function registerStampDef(def: StampDef) {
+  POSTAGE.stamps.push(def);
+  stampById.set(def.id, def);
+  const list = stampsByRarity.get(def.rarity) || [];
+  list.push(def);
+  stampsByRarity.set(def.rarity, list);
+}
+
+function rollRarityDef(): RarityDef {
+  const rarities = POSTAGE.rarities;
+  const total = rarities.reduce((sum, r) => sum + Math.max(0, Number(r.weight) || 0), 0);
+  let roll = Math.random() * (total > 0 ? total : 1);
+  for (const r of rarities) {
+    roll -= Math.max(0, Number(r.weight) || 0);
+    if (roll < 0) return r;
+  }
+  return rarities[0] || { id: "common", name: "Common", weight: 100, color: "#29adff", stars: [] };
+}
+
 const POST_OFFICE_ID = -1;
 const GALLERY_ID = -2;
+const ID_OFFICE_ID = -3;
 const GALLERY_SLOTS = 99;
 const GALLERY_SUBMIT_COST = 5;
-const GALLERY_PEDESTAL_MS = 20 * 24 * 60 * 60 * 1000; // 20 days
+const GALLERY_PEDESTAL_MS = 7 * 24 * 60 * 60 * 1000; // 7 day grading period
 const POCKET_SLOTS = 16;
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
 const STAMP_LIFT_COST_RP = 100;
 const POSTCARD_BUNDLE_COSTS: Record<number, number> = { 1: 3, 5: 12, 15: 27 };
+const NAME_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // one name change per 7 days
+const MAX_POSTAGE_DESIGNS = 999;
+const DESIGN_DECLINED_MSG = "The Post Office declined to purchase this design.";
+const DESIGN_LIMIT_MSG =
+  "Thank you for the artwork you’ve created for our stamp program. We’ve greatly appreciated your contribution. At this time, we won’t be commissioning additional artwork, as our current plans and needs have changed.. We're grateful for the work we've done together and wish you all the best. Sincerely, The Post Office.";
 
 // --- Config ---
 const CRYSTAL_COST_LETTER = 48;
@@ -77,8 +102,10 @@ type Letter = {
   stamps: string[]; // stamp stack bottom -> top (stamps can be lifted from the top)
   cancels: CancelLayer[]; // permanent accumulated cancellation marks
   affixedStampId: string | null; // unsent stamp affixed in the editor/draft
+  gradeRating: number | null; // finalized crystal grade imprinted on the postage side
+  gradedAt: number | null;
   createdAt: number;
-  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused";
+  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused" | "sold";
 };
 
 type CancelledStamp = {
@@ -112,6 +139,8 @@ type PocketCard = {
   stamps: string[];
   cancels: CancelLayer[];
   affixedStampId: string | null;
+  gradeRating: number | null;
+  gradedAt: number | null;
   pocketedAt: number;
 };
 
@@ -131,6 +160,8 @@ type Player = {
   aboard: boolean;
   stamps: Record<string, number>; // postage stamp inventory (stampId -> count)
   cancelledStamps: CancelledStamp[]; // lifted collectible cancelled stamps
+  soldDesigns: number; // postage designs sold under the current identity (max 999)
+  lastNameChangeAt: number; // timestamp of last ID Office name change (0 = never)
 };
 
 type TrainState = {
@@ -624,15 +655,149 @@ const artGallery: LocationDef = {
   ...computeGalleryPlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice),
 };
 
+function computeIdOfficePlacement(
+  path: TrackPath | null,
+  layout: LayoutObstacles,
+  stationList: Station[],
+  po: LocationDef,
+  gallery: LocationDef
+): { t: number; nx: number; ny: number } {
+  if (!path || !path.points || path.points.length < 2 || path.length <= 0) {
+    return { t: 0.55, nx: 0, ny: -1 };
+  }
+  const L = path.length;
+  const FOOTPRINT = 32;
+  const half = FOOTPRINT / 2;
+  const fixed: { rect: Rect; cx: number; cy: number }[] = [];
+  for (const s of stationList) {
+    const p = path.pointAt(s.t * L);
+    const bx = Math.round(p.x + s.nx * 32);
+    const by = Math.round(p.y + s.ny * 32);
+    fixed.push({ rect: { x: bx - 24, y: by - 24, w: 48, h: 48 }, cx: bx, cy: by });
+  }
+  for (const loc of [po, gallery]) {
+    const p = path.pointAt(loc.t * L);
+    const bx = Math.round(p.x + loc.nx * 32);
+    const by = Math.round(p.y + loc.ny * 32);
+    const footprint = loc.id === POST_OFFICE_ID ? 36 : 32;
+    const h = footprint / 2;
+    fixed.push({ rect: { x: bx - h, y: by - h, w: footprint, h: footprint }, cx: bx, cy: by });
+  }
+
+  let best: { t: number; nx: number; ny: number } | null = null;
+  let bestScore = -Infinity;
+  for (let s = 0; s < L; s += 1) {
+    const p = path.pointAt(s);
+    const pPrev = path.pointAt(s - 1);
+    const pNext = path.pointAt(s + 1);
+    let dx = pNext.x - pPrev.x;
+    let dy = pNext.y - pPrev.y;
+    const dl = Math.hypot(dx, dy);
+    if (dl < 1e-6) continue;
+    dx /= dl;
+    dy /= dl;
+    const a = path.pointAt(s - 4);
+    const b = path.pointAt(s + 4);
+    const ax = b.x - a.x;
+    const ay = b.y - a.y;
+    const al = Math.hypot(ax, ay) || 1;
+    const straight = Math.abs((ax / al) * dx + (ay / al) * dy);
+    if (straight < 0.995) continue;
+    for (const side of [1, -1]) {
+      const nx = side * -dy;
+      const ny = side * dx;
+      const bx = Math.round(p.x + nx * 32);
+      const by = Math.round(p.y + ny * 32);
+      const rect: Rect = { x: bx - half, y: by - half, w: FOOTPRINT, h: FOOTPRINT };
+      if (
+        rect.x < 2 ||
+        rect.y < 2 ||
+        rect.x + rect.w > layout.width - 2 ||
+        rect.y + rect.h > layout.height - 2
+      ) {
+        continue;
+      }
+      if (layout.trackRects.some((tr) => rectsOverlap(rect, tr, -0.75))) continue;
+      if (layout.decorRects.some((dr) => rectsOverlap(rect, dr, 2))) continue;
+      if (fixed.some((f) => rectsOverlap(rect, f.rect, 4))) continue;
+      let minD = Infinity;
+      for (const f of fixed) {
+        minD = Math.min(minD, Math.hypot(f.cx - bx, f.cy - by));
+      }
+      const t = s / L;
+      const score = minD + straight * 2 + (side === 1 ? 0.001 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { t, nx, ny };
+      }
+    }
+  }
+  if (best) return best;
+  return { t: 0.55, nx: 0, ny: -1 };
+}
+
+const idOffice: LocationDef = {
+  id: ID_OFFICE_ID,
+  name: "ID Office",
+  ...computeIdOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice, artGallery),
+};
+
 function placeById(id: number): LocationDef | undefined {
   if (id === POST_OFFICE_ID) return postOffice;
   if (id === GALLERY_ID) return artGallery;
+  if (id === ID_OFFICE_ID) return idOffice;
   const s = stations.find((st) => st.id === id);
   return s ? { id: s.id, name: s.name, t: s.t, nx: s.nx, ny: s.ny } : undefined;
 }
 
 function placeName(id: number): string {
   return placeById(id)?.name || `Station #${id}`;
+}
+
+function humanizedAgo(timestampMs: number, now = Date.now()): string {
+  const diff = Math.max(0, now - Number(timestampMs || now));
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? "" : "s"} ago`;
+  const years = Math.floor(months / 12);
+  return `${years} year${years === 1 ? "" : "s"} ago`;
+}
+
+function formatCooldownRemaining(ms: number): string {
+  const remaining = Math.max(0, ms);
+  const days = Math.floor(remaining / 86400000);
+  const hours = Math.floor((remaining % 86400000) / 3600000);
+  const minutes = Math.max(1, Math.ceil((remaining % 3600000) / 60000));
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
+function pocketDesignForSale(p: Player, rawSlot: unknown): { letter: Letter; slot: number } | { error: string } {
+  const slot = Number(rawSlot);
+  if (!Number.isInteger(slot) || slot < 0 || slot >= POCKET_SLOTS) {
+    return { error: "Choose a postcard from your pocket" };
+  }
+  const pocket = pocketCardsFor(p.id);
+  const card = pocket[slot];
+  if (!card) return { error: "That pocket slot is empty" };
+  const letter = letters.find((l) => l.id === card.letterId);
+  if (!letter || letter.status !== "pocketed") {
+    return { error: "Postcard not found in your pocket" };
+  }
+  if (p.soldDesigns >= MAX_POSTAGE_DESIGNS) {
+    return { error: DESIGN_LIMIT_MSG };
+  }
+  if (letter.gradeRating == null || letter.gradeRating < 5) {
+    return { error: DESIGN_DECLINED_MSG };
+  }
+  return { letter, slot };
 }
 
 // --- SQLite persistence -----------------------------------------------------
@@ -658,6 +823,8 @@ db.exec(`
     station_id INTEGER NOT NULL,
     riding_to INTEGER,
     aboard INTEGER NOT NULL DEFAULT 0,
+    sold_designs INTEGER NOT NULL DEFAULT 0,
+    last_name_change_at INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL
   );
@@ -677,7 +844,9 @@ db.exec(`
     image_data TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     status TEXT NOT NULL,
-    affixed_stamp_id TEXT
+    affixed_stamp_id TEXT,
+    grade_rating INTEGER,
+    graded_at INTEGER
   );
   CREATE TABLE IF NOT EXISTS world_state (
     key TEXT PRIMARY KEY,
@@ -716,6 +885,23 @@ db.exec(`
     source_letter_id TEXT,
     lifted_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS claimed_names (
+    name_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    claimed_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS postage_designs (
+    id TEXT PRIMARY KEY,
+    serial_name TEXT NOT NULL,
+    serial_number INTEGER NOT NULL,
+    base_name TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    art_data TEXT NOT NULL,
+    rarity TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(base_name, serial_number)
+  );
 `);
 
 // Additive migrations (never drops/rewrites existing data): add new metadata columns if missing.
@@ -725,14 +911,22 @@ for (const [col, def] of [
   ["stamps_json", "TEXT"],
   ["cancel_json", "TEXT"],
   ["affixed_stamp_id", "TEXT"],
+  ["grade_rating", "INTEGER"],
+  ["graded_at", "INTEGER"],
 ] as const) {
   if (!letterCols.some((c) => c.name === col)) {
     db.exec(`ALTER TABLE letters ADD COLUMN ${col} ${def}`);
   }
 }
 const playerCols = db.query("PRAGMA table_info(players)").all() as { name: string }[];
-if (!playerCols.some((c) => c.name === "postcards")) {
-  db.exec("ALTER TABLE players ADD COLUMN postcards INTEGER NOT NULL DEFAULT 0");
+for (const [col, def] of [
+  ["postcards", "INTEGER NOT NULL DEFAULT 0"],
+  ["sold_designs", "INTEGER NOT NULL DEFAULT 0"],
+  ["last_name_change_at", "INTEGER NOT NULL DEFAULT 0"],
+] as const) {
+  if (!playerCols.some((c) => c.name === col)) {
+    db.exec(`ALTER TABLE players ADD COLUMN ${col} ${def}`);
+  }
 }
 
 type PlayerRow = {
@@ -748,6 +942,8 @@ type PlayerRow = {
   station_id: number;
   riding_to: number | null;
   aboard: number;
+  sold_designs: number;
+  last_name_change_at: number;
 };
 type StationRow = {
   id: number;
@@ -769,6 +965,8 @@ type LetterRow = {
   stamps_json: string | null;
   cancel_json: string | null;
   affixed_stamp_id: string | null;
+  grade_rating: number | null;
+  graded_at: number | null;
 };
 type GalleryEntryRow = {
   id: string;
@@ -798,11 +996,11 @@ type CancelledStampRow = {
 
 const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
 const insertPlayerStmt = db.query(
-  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, col, row, station_id, riding_to, aboard, created_at, last_seen_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, col, row, station_id, riding_to, aboard, sold_designs, last_name_change_at, created_at, last_seen_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 );
 const updatePlayerStmt = db.query(
-  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, last_seen_at = ?
+  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, sold_designs = ?, last_name_change_at = ?, last_seen_at = ?
    WHERE id = ?`
 );
 const upsertStationStmt = db.query(
@@ -811,9 +1009,9 @@ const upsertStationStmt = db.query(
 );
 const getStationStmt = db.query("SELECT * FROM stations WHERE id = ?");
 const upsertLetterStmt = db.query(
-  `INSERT INTO letters (id, from_player, from_name, from_station_id, to_station_id, image_data, created_at, status, stamp_id, stamps_json, cancel_json, affixed_stamp_id)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, status = excluded.status, image_data = excluded.image_data, to_station_id = excluded.to_station_id, stamp_id = excluded.stamp_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json, affixed_stamp_id = excluded.affixed_stamp_id`
+  `INSERT INTO letters (id, from_player, from_name, from_station_id, to_station_id, image_data, created_at, status, stamp_id, stamps_json, cancel_json, affixed_stamp_id, grade_rating, graded_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, status = excluded.status, image_data = excluded.image_data, to_station_id = excluded.to_station_id, stamp_id = excluded.stamp_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json, affixed_stamp_id = excluded.affixed_stamp_id, grade_rating = excluded.grade_rating, graded_at = excluded.graded_at`
 );
 const getPlayerStampsStmt = db.query("SELECT stamp_id, count FROM player_stamps WHERE player_id = ?");
 const upsertStampCountStmt = db.query(
@@ -839,7 +1037,17 @@ const getCancelledStampsStmt = db.query(
 const upsertGalleryStmt = db.query(
   `INSERT INTO gallery_entries (id, from_player, from_name, image_data, rating, submitted_at, expires_at, status, released_letter_id)
    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, rating = excluded.rating, status = excluded.status, released_letter_id = excluded.released_letter_id`
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, rating = excluded.rating, expires_at = excluded.expires_at, status = excluded.status, released_letter_id = excluded.released_letter_id`
+);
+const getClaimedNameStmt = db.query("SELECT * FROM claimed_names WHERE name_key = ?");
+const insertClaimedNameStmt = db.query(
+  "INSERT OR IGNORE INTO claimed_names (name_key, name, player_id, claimed_at) VALUES (?, ?, ?, ?)"
+);
+const getPlayerLastSeenStmt = db.query("SELECT last_seen_at FROM players WHERE id = ?");
+const allDesignsStmt = db.query("SELECT * FROM postage_designs ORDER BY created_at ASC, id ASC");
+const insertDesignStmt = db.query(
+  `INSERT INTO postage_designs (id, serial_name, serial_number, base_name, player_id, art_data, rarity, created_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 );
 const getWorldStmt = db.query("SELECT value FROM world_state WHERE key = ?");
 const setWorldStmt = db.query(
@@ -1021,6 +1229,8 @@ const letters: Letter[] = ((allLettersStmt.all() as unknown) as LetterRow[]).map
     stamps,
     cancels: parseCancelLayers(r.cancel_json, stamps),
     affixedStampId: r.affixed_stamp_id ?? null,
+    gradeRating: r.grade_rating == null ? null : Number(r.grade_rating),
+    gradedAt: r.graded_at == null ? null : Number(r.graded_at),
   };
 });
 
@@ -1031,7 +1241,7 @@ const galleryEntries: GalleryEntry[] = ((allGalleryStmt.all() as unknown) as Gal
   imageData: r.image_data,
   rating: r.rating,
   submittedAt: r.submitted_at,
-  expiresAt: r.expires_at,
+  expiresAt: Math.min(r.expires_at, r.submitted_at + GALLERY_PEDESTAL_MS),
   status: r.status === "expired" ? "expired" : "displayed",
   releasedLetterId: r.released_letter_id ?? null,
 }));
@@ -1063,6 +1273,8 @@ function savePlayer(p: Player) {
     p.stationId,
     p.ridingTo,
     p.aboard ? 1 : 0,
+    Math.max(0, Math.floor(Number(p.soldDesigns) || 0)),
+    Math.max(0, Number(p.lastNameChangeAt) || 0),
     Date.now(),
     p.id
   );
@@ -1086,7 +1298,9 @@ function saveLetter(l: Letter) {
     l.stampId ?? null,
     JSON.stringify(stamps),
     JSON.stringify(Array.isArray(l.cancels) ? l.cancels : []),
-    l.affixedStampId ?? null
+    l.affixedStampId ?? null,
+    l.gradeRating ?? null,
+    l.gradedAt ?? null
   );
 }
 
@@ -1102,6 +1316,16 @@ function saveGalleryEntry(e: GalleryEntry) {
     e.status,
     e.releasedLetterId
   );
+}
+
+// Existing displayed entries created under the old 20-day grading period are
+// capped to the current 7-day grading duration on boot.
+for (const e of galleryEntries) {
+  const capped = Math.min(e.expiresAt, e.submittedAt + GALLERY_PEDESTAL_MS);
+  if (capped !== e.expiresAt) {
+    e.expiresAt = capped;
+    saveGalleryEntry(e);
+  }
 }
 
 function pocketCardsFor(playerId: string): (PocketCard | null)[] {
@@ -1123,6 +1347,8 @@ function pocketCardsFor(playerId: string): (PocketCard | null)[] {
       stamps,
       cancels: cancels.map((c) => ({ ...c })),
       affixedStampId: letter.affixedStampId ?? null,
+      gradeRating: letter.gradeRating ?? null,
+      gradedAt: letter.gradedAt ?? null,
       pocketedAt: row.updated_at,
     };
   }
@@ -1202,8 +1428,8 @@ function emitGalleryUpdate() {
   }
 }
 
-// After 20 days on a pedestal, the postcard is sent to a random active/GM station
-// through the normal train mail flow (waiting at the gallery for pickup).
+// After the 7-day grading period ends, the postcard is finalized with its grade
+// imprint and sent to a random active/GM station through the normal train mail flow.
 function expireGalleryEntries(now = Date.now()): boolean {
   let changed = false;
   for (const e of galleryEntries) {
@@ -1225,6 +1451,8 @@ function expireGalleryEntries(now = Date.now()): boolean {
       stamps: [],
       cancels: [],
       affixedStampId: null,
+      gradeRating: e.rating,
+      gradedAt: e.expiresAt,
       createdAt: now,
       status: "waiting",
     };
@@ -1322,6 +1550,8 @@ function playerFromRow(row: PlayerRow): Player {
     aboard,
     stamps,
     cancelledStamps: cancelledStampsFor(row.id),
+    soldDesigns: Math.max(0, Math.floor(Number(row.sold_designs) || 0)),
+    lastNameChangeAt: Math.max(0, Number(row.last_name_change_at) || 0),
   };
 }
 
@@ -1355,6 +1585,8 @@ function createPlayer(sessionId: string | null): Player {
     aboard: false,
     stamps: {},
     cancelledStamps: [],
+    soldDesigns: 0,
+    lastNameChangeAt: 0,
   };
   const now = Date.now();
   insertPlayerStmt.run(
@@ -1370,9 +1602,12 @@ function createPlayer(sessionId: string | null): Player {
     p.stationId,
     p.ridingTo,
     p.aboard ? 1 : 0,
+    p.soldDesigns,
+    p.lastNameChangeAt,
     now,
     now
   );
+  insertClaimedNameStmt.run(p.name.trim().toLowerCase(), p.name, p.id, now);
   return p;
 }
 
@@ -1380,6 +1615,33 @@ function findOrCreatePlayer(sessionId: string | null): Player {
   const row = sessionId ? (findPlayerBySessionStmt.get(sessionId) as PlayerRow | null) : null;
   if (row) return playerFromRow(row);
   return createPlayer(sessionId);
+}
+
+// Backfill the claimed-names registry for players created before it existed.
+for (const row of db.query("SELECT id, name FROM players").all() as { id: string; name: string }[]) {
+  const clean = String(row.name || "").trim();
+  if (clean) insertClaimedNameStmt.run(clean.toLowerCase(), clean, row.id, Date.now());
+}
+
+// Load player-designed stamps that were sold to the Post Office into the
+// circulation catalog (available from postage packs just like built-ins).
+type PostageDesignRow = {
+  id: string;
+  serial_name: string;
+  serial_number: number;
+  base_name: string;
+  player_id: string;
+  art_data: string;
+  rarity: string;
+  created_at: number;
+};
+for (const row of allDesignsStmt.all() as unknown as PostageDesignRow[]) {
+  if (!row || !row.id || !row.art_data) continue;
+  const rarity = POSTAGE.rarities.some((r) => r.id === row.rarity)
+    ? row.rarity
+    : POSTAGE.rarities[0]?.id || "common";
+  if (stampById.has(row.id)) continue;
+  registerStampDef({ id: row.id, name: row.serial_name, rarity, art: row.art_data });
 }
 
 function socketPlayer(socket: Socket): Player {
@@ -1499,6 +1761,7 @@ function tick() {
   const stopPoints: StopPoint[] = stations.map((s) => ({ id: s.id, t: s.t, station: s }));
   stopPoints.push({ id: postOffice.id, t: postOffice.t });
   stopPoints.push({ id: artGallery.id, t: artGallery.t });
+  stopPoints.push({ id: idOffice.id, t: idOffice.t });
 
   let chosen: StopPoint | null = null;
   let chosenDist = Infinity;
@@ -1675,6 +1938,11 @@ io.on("connection", (socket) => {
       submitCostCrystals: GALLERY_SUBMIT_COST,
       pedestalMs: GALLERY_PEDESTAL_MS,
     },
+    idOffice,
+    idOfficeConfig: {
+      nameChangeCooldownMs: NAME_CHANGE_COOLDOWN_MS,
+      maxDesigns: MAX_POSTAGE_DESIGNS,
+    },
     postage: POSTAGE,
     pocket: pocketCardsFor(player.id),
     train,
@@ -1685,18 +1953,67 @@ io.on("connection", (socket) => {
   });
   io.emit("people:update", peopleList());
 
-  socket.on("player:rename", (name: string) => {
+  socket.on("idoffice:set-appearance", ({ col, row }: { col?: number; row?: number } = {}) => {
     const p = socketPlayer(socket);
-    p.name = String(name || "").slice(0, 24) || p.name;
     const person = people.get(p.id);
-    if (person) {
-      person.name = p.name;
-      persistPerson(person);
-    } else {
-      savePlayer(p);
+    if (!person || person.stationId !== ID_OFFICE_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the ID Office to change your appearance");
     }
+    const c = Number(col);
+    const r = Number(row);
+    if (!Number.isInteger(c) || c < 0 || c > 7 || !Number.isInteger(r) || r < 0 || r > 10) {
+      return socket.emit("error:msg", "Invalid appearance");
+    }
+    p.col = c;
+    p.row = r;
+    person.col = c;
+    person.row = r;
+    persistPerson(person);
     socket.emit("player:update", p);
     io.emit("people:update", peopleList());
+    socket.emit("idoffice:appearance-set", { col: c, row: r });
+  });
+
+  socket.on("idoffice:rename", ({ name }: { name?: string } = {}) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person || person.stationId !== ID_OFFICE_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the ID Office to change your name");
+    }
+    const requested = String(name ?? "").trim().replace(/\s+/g, " ").slice(0, 24).trim();
+    if (!requested) return socket.emit("error:msg", "Enter a name");
+    const key = requested.toLowerCase();
+    if (key === p.name.trim().toLowerCase()) {
+      return socket.emit("error:msg", "That is already your name.");
+    }
+    const now = Date.now();
+    if (p.lastNameChangeAt && now - p.lastNameChangeAt < NAME_CHANGE_COOLDOWN_MS) {
+      const remaining = NAME_CHANGE_COOLDOWN_MS - (now - p.lastNameChangeAt);
+      return socket.emit(
+        "error:msg",
+        `You can only change your name once every 7 days. Try again in ${formatCooldownRemaining(remaining)}.`
+      );
+    }
+    const claimed = getClaimedNameStmt.get(key) as
+      | { name_key: string; name: string; player_id: string; claimed_at: number }
+      | null;
+    if (claimed) {
+      const seen = getPlayerLastSeenStmt.get(claimed.player_id) as { last_seen_at: number } | null;
+      const lastSeen = seen?.last_seen_at ?? now;
+      return socket.emit(
+        "error:msg",
+        `Imposter! I saw ${claimed.name} ${humanizedAgo(lastSeen, now)}. You're not them!`
+      );
+    }
+    insertClaimedNameStmt.run(key, requested, p.id, now);
+    p.name = requested;
+    p.soldDesigns = 0; // new identity starts a fresh Post Office sale history
+    p.lastNameChangeAt = now;
+    person.name = p.name;
+    persistPerson(person);
+    socket.emit("player:update", p);
+    io.emit("people:update", peopleList());
+    socket.emit("idoffice:renamed", { name: p.name });
   });
 
   socket.on("station:claim", ({ stationId }: { stationId: number }) => {
@@ -1758,6 +2075,85 @@ io.on("connection", (socket) => {
     socket.emit("player:update", p);
     socket.emit("postage:result", { packId: pack.id, stamps: gained, crystals: p.crystals });
   });
+
+  socket.on("postoffice:offer-design", ({ slot }: { slot?: number } = {}) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.stationId !== POST_OFFICE_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the Post Office to sell postage designs");
+    }
+    const resolved = pocketDesignForSale(p, slot);
+    if ("error" in resolved) return socket.emit("error:msg", resolved.error);
+    socket.emit("postoffice:design-offer", {
+      slot: resolved.slot,
+      letterId: resolved.letter.id,
+      imageData: resolved.letter.imageData,
+      grade: resolved.letter.gradeRating,
+    });
+  });
+
+  socket.on(
+    "postoffice:sell-design",
+    ({ slot, letterId, artData }: { slot?: number; letterId?: string; artData?: string } = {}) => {
+      const p = socketPlayer(socket);
+      const person = people.get(p.id);
+      if (!person) return socket.emit("error:msg", "Player not found");
+      if (person.stationId !== POST_OFFICE_ID || person.aboard) {
+        return socket.emit("error:msg", "You must be at the Post Office to sell postage designs");
+      }
+      const resolved = pocketDesignForSale(p, slot);
+      if ("error" in resolved) return socket.emit("error:msg", resolved.error);
+      if (typeof letterId !== "string" || (letterId && letterId !== resolved.letter.id)) {
+        return socket.emit("error:msg", "Postcard not found in your pocket");
+      }
+      if (
+        typeof artData !== "string" ||
+        !/^data:image\/(png|svg\+xml);base64,/.test(artData) ||
+        artData.length < 50 ||
+        artData.length > 500000
+      ) {
+        return socket.emit("error:msg", "Invalid stamp artwork");
+      }
+      const rarity = rollRarityDef();
+      const serialNumber = p.soldDesigns + 1;
+      const serialName = `${p.name} ${String(serialNumber).padStart(3, "0")}`;
+      const id = `custom-${randomUUID()}`;
+      const stamp: StampDef = { id, name: serialName, rarity: rarity.id, art: artData };
+      const grade = Math.max(0, Math.floor(Number(resolved.letter.gradeRating) || 0));
+      const payout = grade;
+      insertDesignStmt.run(
+        id,
+        serialName,
+        serialNumber,
+        p.name,
+        p.id,
+        artData,
+        rarity.id,
+        Date.now()
+      );
+      registerStampDef(stamp);
+      p.soldDesigns = serialNumber;
+      p.crystals += payout;
+      resolved.letter.status = "sold";
+      saveLetter(resolved.letter);
+      savePocketSlot(p.id, resolved.slot, null, false);
+      savePlayer(p);
+      socket.emit("player:update", p);
+      io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+      socket.emit("postoffice:design-sold", {
+        stamp,
+        serial: serialName,
+        rarity: stamp.rarity,
+        rarityName: rarity.name,
+        grade,
+        payout,
+        crystals: p.crystals,
+        slot: resolved.slot,
+      });
+      io.emit("postage:catalog", POSTAGE);
+    }
+  );
 
   socket.on("gallery:browse", () => {
     const p = socketPlayer(socket);
@@ -1929,6 +2325,8 @@ io.on("connection", (socket) => {
       stamps: [...oldStamps, stamp.id],
       cancels: [...oldCancels.map((c) => ({ ...c })), freshCancelLayer()],
       affixedStampId: null,
+      gradeRating: reusedLetter ? reusedLetter.gradeRating ?? null : null,
+      gradedAt: reusedLetter ? reusedLetter.gradedAt ?? null : null,
       createdAt: Date.now(),
       status: "waiting",
     };
@@ -2072,6 +2470,8 @@ io.on("connection", (socket) => {
       stamps,
       cancels: cancels.map((c) => ({ ...c })),
       affixedStampId: letter.affixedStampId ?? null,
+      gradeRating: letter.gradeRating ?? null,
+      gradedAt: letter.gradedAt ?? null,
     });
   });
 
@@ -2122,6 +2522,8 @@ io.on("connection", (socket) => {
         stamps: [],
         cancels: [],
         affixedStampId: affixed,
+        gradeRating: null,
+        gradedAt: null,
         createdAt: Date.now(),
         status: "pocketed",
       };
@@ -2293,7 +2695,7 @@ function canUseMailbox(stationId: number, playerId: string): boolean {
 // Persist the train position periodically (precious world state).
 setInterval(saveTrainT, 1000);
 
-// Release gallery postcards whose 20-day pedestal run has ended.
+// Finalize gallery postcards whose 7-day grading run has ended.
 setInterval(() => expireGalleryEntries(), 30_000);
 
 // Broadcast train position at ~15fps

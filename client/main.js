@@ -25,7 +25,9 @@ let people = []; // connected players' villagers (server-assigned)
 let stationMail = { waiting: {} }; // waiting postcards per origin station
 let postOffice = null; // { id: -1, name, t, nx, ny }
 let galleryLoc = null; // { id: -2, name, t, nx, ny }
-let galleryConfig = { slots: 99, submitCostCrystals: 5, pedestalMs: 20 * 24 * 60 * 60 * 1000 };
+let idOfficeLoc = null; // { id: -3, name, t, nx, ny }
+let galleryConfig = { slots: 99, submitCostCrystals: 5, pedestalMs: 7 * 24 * 60 * 60 * 1000 };
+let idOfficeConfig = { nameChangeCooldownMs: 7 * 24 * 60 * 60 * 1000, maxDesigns: 999 };
 let galleryState = null;
 let galleryLoaded = false;
 let gallerySubmittingSlot = null;
@@ -73,6 +75,12 @@ let config = {};
 let selectedStationId = null;
 let selectedLetterId = null;
 let buildingPopupRaf = 0;
+let pendingRegradeSlot = null;
+let pendingIdName = null;
+let pendingDesignOffer = null;
+let pendingSaleResolver = null;
+let designCrop = null;
+let designCropDrag = null;
 let hereLocationKey = null;
 let trainState = { t: 0, stoppedAtStationId: null, carrying: 0 };
 
@@ -208,9 +216,15 @@ function currentPerson() {
   return people.find((p) => p.id === me?.id) || null;
 }
 
+function galleryGradingDays() {
+  const ms = Number(galleryConfig?.pedestalMs);
+  return Math.max(1, Math.round((Number.isFinite(ms) && ms > 0 ? ms : 7 * 24 * 60 * 60 * 1000) / 86400000));
+}
+
 function stationName(id) {
   if (postOffice && id === postOffice.id) return postOffice.name || "Post Office";
   if (galleryLoc && id === galleryLoc.id) return galleryLoc.name || "Art Gallery";
+  if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc.name || "ID Office";
   const s = stations.find((x) => x.id === id);
   return s ? s.name : `Station #${id}`;
 }
@@ -218,6 +232,7 @@ function stationName(id) {
 function locationForId(id) {
   if (postOffice && id === postOffice.id) return postOffice;
   if (galleryLoc && id === galleryLoc.id) return galleryLoc;
+  if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc;
   return stations.find((s) => s.id === id);
 }
 
@@ -225,6 +240,7 @@ function travelLocations() {
   const list = stations.map((s) => ({ id: s.id, name: s.name }));
   if (postOffice) list.push({ id: postOffice.id, name: postOffice.name || "Post Office" });
   if (galleryLoc) list.push({ id: galleryLoc.id, name: galleryLoc.name || "Art Gallery" });
+  if (idOfficeLoc) list.push({ id: idOfficeLoc.id, name: idOfficeLoc.name || "ID Office" });
   return list;
 }
 
@@ -236,6 +252,11 @@ function isAtPostOffice() {
 function isAtGallery() {
   const p = currentPerson();
   return !!(p && galleryLoc && p.stationId === galleryLoc.id && !p.aboard);
+}
+
+function isAtIdOffice() {
+  const p = currentPerson();
+  return !!(p && idOfficeLoc && p.stationId === idOfficeLoc.id && !p.aboard);
 }
 
 function refreshTravelUI() {
@@ -415,6 +436,10 @@ function renderBuildingInfo() {
         `${galleryState.activeCount} / ${gallerySlotCount()} occupied`
       );
     }
+  } else if (idOfficeLoc && selectedStationId === idOfficeLoc.id) {
+    title.textContent = idOfficeLoc.name || "ID Office";
+    meta.textContent = "ID Office";
+    appendBuildingInfoText(body, "Set your appearance and change your name.", "building-info-desc");
   }
   if (here) appendBuildingInfoText(body, "You are here.", "building-info-here");
 }
@@ -601,11 +626,13 @@ function refreshHereUI() {
   const stationPanel = $("hereStationPanel");
   const postOfficePanel = $("herePostOfficePanel");
   const galleryPanel = $("hereGalleryPanel");
+  const idOfficePanel = $("hereIdOfficePanel");
   const hidePanels = () => {
     if (trainPanel) trainPanel.style.display = "none";
     if (stationPanel) stationPanel.style.display = "none";
     if (postOfficePanel) postOfficePanel.style.display = "none";
     if (galleryPanel) galleryPanel.style.display = "none";
+    if (idOfficePanel) idOfficePanel.style.display = "none";
   };
   const person = currentPerson();
   if (!person) {
@@ -617,6 +644,7 @@ function refreshHereUI() {
   const station = !aboard ? stations.find((s) => s.id === person.stationId) : null;
   const atPO = !aboard && !!(postOffice && person.stationId === postOffice.id);
   const atGallery = !aboard && !!(galleryLoc && person.stationId === galleryLoc.id);
+  const atIdOffice = !aboard && !!(idOfficeLoc && person.stationId === idOfficeLoc.id);
   const atStation = !aboard && !!station;
   const locKey = aboard ? `aboard:${person.ridingTo}` : `at:${person.stationId}`;
   if (locKey !== hereLocationKey) {
@@ -633,6 +661,8 @@ function refreshHereUI() {
     status = "You are at the <b>Post Office</b>.";
   } else if (atGallery) {
     status = "You are at the <b>Art Gallery</b>.";
+  } else if (atIdOffice) {
+    status = "You are at the <b>ID Office</b>.";
   } else if (atStation) {
     status = `You are at <b>${escapeHtml(station.name)}</b> <span class="muted">(Station #${station.id})</span>.`;
   } else {
@@ -645,11 +675,18 @@ function refreshHereUI() {
     stationPanel.style.display = "block";
     renderHereStationInfo(station);
   }
-  if (atPO && postOfficePanel) postOfficePanel.style.display = "block";
+  if (atPO && postOfficePanel) {
+    postOfficePanel.style.display = "block";
+    renderPostOfficeSellPanel();
+  }
   if (atGallery && galleryPanel) {
     galleryPanel.style.display = "block";
     refreshGalleryUI();
     maybeBrowseGallery();
+  }
+  if (atIdOffice && idOfficePanel) {
+    idOfficePanel.style.display = "block";
+    refreshIdOfficeUI();
   }
   if (selectedStationId != null) refreshBuildingPopup();
 }
@@ -696,6 +733,8 @@ socket.on("init", (data) => {
   postOffice = data.postOffice || null;
   galleryLoc = data.gallery || null;
   galleryConfig = data.galleryConfig || galleryConfig;
+  idOfficeLoc = data.idOffice || null;
+  idOfficeConfig = data.idOfficeConfig || idOfficeConfig;
   galleryState = null;
   galleryLoaded = false;
   gallerySubmittingSlot = null;
@@ -762,6 +801,7 @@ socket.on("train:tick", (t) => {
 function stopName(id) {
   if (postOffice && id === postOffice.id) return postOffice.name || "Post Office";
   if (galleryLoc && id === galleryLoc.id) return galleryLoc.name || "Art Gallery";
+  if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc.name || "ID Office";
   return `station #${id}`;
 }
 
@@ -774,6 +814,33 @@ socket.on("postage:result", ({ packId, stamps, crystals }) => {
   const label = pack ? pack.name : "Postage pack";
   const shown = names.length > 12 ? names.slice(0, 12).concat([`+${names.length - 12} more (see inventory above)`]) : names;
   setMsg($("postageMsg"), `${label} opened (${crystals} {crystal} left): ${shown.join(", ")}`, "ok");
+});
+
+socket.on("postage:catalog", (catalog) => {
+  if (!catalog) return;
+  postage = catalog;
+  refreshPostageUI();
+  renderPostagePacks();
+  refreshStampSelect();
+  renderPostOfficeSellPanel();
+});
+
+socket.on("postoffice:design-offer", (offer) => {
+  openDesignCropModal(offer);
+});
+
+socket.on("postoffice:design-sold", (payload) => {
+  resolvePendingDesignSale(payload);
+});
+
+socket.on("idoffice:appearance-set", () => {
+  setMsg($("idOfficeMsg"), "Appearance updated.", "ok");
+});
+
+socket.on("idoffice:renamed", ({ name }) => {
+  const input = $("idNameInput");
+  if (input) input.value = "";
+  setMsg($("idOfficeMsg"), `Name changed to ${name}.`, "ok");
 });
 
 socket.on("gallery:state", (state) => {
@@ -869,6 +936,7 @@ async function loadPocketPostcardIntoEditor(card) {
       : [];
   postcardCancels = normalizeCancelLayers(card.cancels || card.cancel);
   reusedPocketCard = card;
+  renderPostcardGradeImprint();
   const destSel = $("stationSelect");
   if (destSel && card.toStationId != null) {
     const destVal = String(card.toStationId);
@@ -1117,6 +1185,7 @@ socket.on("error:msg", (m) => {
     gallerySubmittingSlot = null;
     renderGallerySubmitPanel();
   }
+  if (pendingSaleResolver) resolvePendingDesignSale({ error: m });
   updatePocketPostcardButton();
   restoreRecycleAnimation();
   if (stampModalOpen) renderStampModal();
@@ -1129,15 +1198,13 @@ socket.on("error:msg", (m) => {
   setMsg($("postageMsg"), m, "error");
   if ($("galleryMsg")) setMsg($("galleryMsg"), m, "error");
   if ($("pocketMsg")) setMsg($("pocketMsg"), m, "error");
+  if ($("postOfficeSellMsg")) setMsg($("postOfficeSellMsg"), m, "error");
+  if ($("idOfficeMsg")) setMsg($("idOfficeMsg"), m, "error");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), m, "error");
   updateSendState();
 });
 
 // ---------- Actions ----------
-$("btnRename").addEventListener("click", () => {
-  const name = prompt("Enter your name:", me?.name || "");
-  if (name) socket.emit("player:rename", name);
-});
 
 $("btnClaim").addEventListener("click", () => {
   const person = currentPerson();
@@ -1180,6 +1247,55 @@ $("btnRideTrainHere")?.addEventListener("click", () => {
 });
 
 $("btnCloseBuildingInfo")?.addEventListener("click", () => closeBuildingPopup());
+
+$("btnConfirmRegrade")?.addEventListener("click", confirmRegrade);
+$("btnCancelRegrade")?.addEventListener("click", closeRegradeConfirm);
+$("regradeConfirmModal")?.addEventListener("click", (e) => {
+  if (e.target === $("regradeConfirmModal")) closeRegradeConfirm();
+});
+
+$("btnIdChangeName")?.addEventListener("click", () => {
+  if (!isAtIdOffice()) {
+    setMsg($("idOfficeMsg"), "You must be at the ID Office to change your name", "error");
+    return;
+  }
+  const input = $("idNameInput");
+  const name = String(input?.value || "").trim().replace(/\s+/g, " ").slice(0, 24).trim();
+  if (!name) {
+    setMsg($("idOfficeMsg"), "Enter a name", "error");
+    return;
+  }
+  if (me && name.toLowerCase() === String(me.name || "").trim().toLowerCase()) {
+    setMsg($("idOfficeMsg"), "That is already your name.", "error");
+    return;
+  }
+  openIdRenameWarning(name);
+});
+$("idNameInput")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    $("btnIdChangeName")?.click();
+  }
+});
+$("btnConfirmIdRename")?.addEventListener("click", confirmIdRename);
+$("btnCancelIdRename")?.addEventListener("click", closeIdRenameWarning);
+$("idRenameWarnModal")?.addEventListener("click", (e) => {
+  if (e.target === $("idRenameWarnModal")) closeIdRenameWarning();
+});
+
+$("designCropBox")?.addEventListener("pointerdown", (e) => {
+  if (e.target === $("designCropHandle")) return;
+  startDesignCropDrag(e, "move");
+});
+$("designCropHandle")?.addEventListener("pointerdown", (e) => {
+  startDesignCropDrag(e, "resize");
+});
+$("btnConfirmCrop")?.addEventListener("click", confirmDesignCrop);
+$("btnCancelCrop")?.addEventListener("click", closeDesignCropModal);
+$("designCropModal")?.addEventListener("click", (e) => {
+  if (e.target === $("designCropModal")) closeDesignCropModal();
+});
+$("btnCloseCut")?.addEventListener("click", closeDesignCutOverlay);
 
 $("btnCollect").addEventListener("click", () => {
   const person = currentPerson();
@@ -1303,6 +1419,18 @@ document.addEventListener("keydown", (e) => {
   if ($("recycleConfirmModal")?.style.display === "flex") {
     e.stopImmediatePropagation();
     closeRecycleConfirm();
+    return;
+  }
+  if ($("regradeConfirmModal")?.style.display === "flex") {
+    closeRegradeConfirm();
+    return;
+  }
+  if ($("idRenameWarnModal")?.style.display === "flex") {
+    closeIdRenameWarning();
+    return;
+  }
+  if ($("designCropModal")?.style.display === "flex") {
+    closeDesignCropModal();
     return;
   }
   if (
@@ -1453,14 +1581,14 @@ function galleryTimeLeft(expiresAt) {
   if (ms >= day) {
     const d = Math.floor(ms / day);
     const h = Math.floor((ms % day) / hour);
-    return `Expires in ${d}d ${h}h`;
+    return `Grading ends in ${d}d ${h}h`;
   }
   if (ms >= hour) {
     const h = Math.floor(ms / hour);
     const m = Math.floor((ms % hour) / min);
-    return `Expires in ${h}h ${m}m`;
+    return `Grading ends in ${h}h ${m}m`;
   }
-  return `Expires in ${Math.max(1, Math.ceil(ms / min))}m`;
+  return `Grading ends in ${Math.max(1, Math.ceil(ms / min))}m`;
 }
 
 function maybeBrowseGallery() {
@@ -1501,6 +1629,35 @@ function submitPocketCardToGallery(slot) {
     setMsg($("galleryMsg"), "The Art Gallery is full (99 pedestals) — try again after a postcard expires.", "error");
     return;
   }
+  if (card.gradeRating != null) {
+    pendingRegradeSlot = slot;
+    const modal = $("regradeConfirmModal");
+    if (modal) {
+      modal.style.display = "flex";
+      $("btnConfirmRegrade")?.focus();
+      return;
+    }
+  }
+  gallerySubmittingSlot = slot;
+  setMsg($("galleryMsg"), `Submitting postcard for ${cost} {crystal}...`, "");
+  renderGallerySubmitPanel();
+  socket.emit("gallery:submit", { slot });
+}
+
+function closeRegradeConfirm() {
+  pendingRegradeSlot = null;
+  const modal = $("regradeConfirmModal");
+  if (modal) modal.style.display = "none";
+}
+
+function confirmRegrade() {
+  const slot = pendingRegradeSlot;
+  pendingRegradeSlot = null;
+  const modal = $("regradeConfirmModal");
+  if (modal) modal.style.display = "none";
+  if (slot == null || gallerySubmittingSlot != null) return;
+  if (!pocketSlots?.[slot]) return;
+  const cost = gallerySubmitCost();
   gallerySubmittingSlot = slot;
   setMsg($("galleryMsg"), `Submitting postcard for ${cost} {crystal}...`, "");
   renderGallerySubmitPanel();
@@ -1532,7 +1689,7 @@ function renderGallerySubmitPanel() {
   } else {
     setTextWithIcons(
       info,
-      `Submit a pocketed postcard for ${cost} {crystal} — the crystals seed its rating and it stays on display for 20 days. You have ${crystals} {crystal}.`
+      `Submit a pocketed postcard for ${cost} {crystal} — the crystals seed its rating and it stays on display for ${galleryGradingDays()} days of grading. You have ${crystals} {crystal}.`
     );
   }
   grid.innerHTML = "";
@@ -1701,14 +1858,15 @@ function refreshGalleryUI() {
     const where = person?.aboard
       ? `riding the train to ${escapeHtml(stationName(person.ridingTo))}`
       : `at ${escapeHtml(stationName(person?.stationId))}`;
-    loc.innerHTML = `<b>You are ${where}.</b><br><span class="muted">Travel to the <b>${escapeHtml(galleryLoc.name || "Art Gallery")}</b> (YOU ARE HERE tab → destination) to browse the 99 display pedestals, submit postcards, and contribute crystals to influence their rank.</span>`;
+    loc.innerHTML = `<b>You are ${where}.</b><br><span class="muted">Travel to the <b>${escapeHtml(galleryLoc.name || "Art Gallery")}</b> (YOU ARE HERE tab → destination) to browse the 99 display pedestals, submit postcards for grading, and vote with crystals to influence their rank.</span>`;
     if (info) info.textContent = "";
     if (grid) grid.innerHTML = "";
     renderGallerySubmitPanel();
     return;
   }
   const totalSlots = gallerySlotCount();
-  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Submit a pocketed postcard, upvote artwork with +1/+5/+10 crystals, or downvote it with -1/-5/-10 crystals (same crystal cost) to influence the rankings. Each postcard stays for 20 days, then is sent to a random station.</span>`;
+  const gradingDays = galleryGradingDays();
+  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Submit a pocketed postcard for a ${gradingDays}-day grading, upvote artwork with +1/+5/+10 crystals, or downvote it with -1/-5/-10 crystals (same crystal cost) to influence the rankings. When grading ends the final count is imprinted on the postcard and it is sent to a random station.</span>`;
   if (!galleryState) {
     if (info) info.textContent = "Loading display pedestals...";
     renderGallerySubmitPanel();
@@ -1717,10 +1875,436 @@ function refreshGalleryUI() {
   }
   if (info) {
     const occupied = (galleryState.slots || []).filter(Boolean).length;
-    info.textContent = `${occupied} / ${totalSlots} pedestals occupied · Postcards stay for 20 days, then are sent to a random station.`;
+    const gradingDays = galleryGradingDays();
+    info.textContent = `${occupied} / ${totalSlots} pedestals occupied · Each postcard is graded for ${gradingDays} days, then finalized and sent to a random station.`;
   }
   renderGallerySubmitPanel();
   renderGallerySlots();
+}
+
+// ---------- ID Office ----------
+function refreshIdOfficeUI() {
+  const preview = $("idAppearancePreview");
+  const grid = $("idAppearanceGrid");
+  const current = $("idAppearanceCurrent");
+  if (!preview || !grid || !me) return;
+  const col = Math.max(0, Math.min(7, Number(me.col) || 0));
+  const row = Math.max(0, Math.min(10, Number(me.row) || 0));
+  preview.style.backgroundPosition = `-${col * 64}px -${row * 64}px`;
+  if (current) current.textContent = `Villager ${col + 1} · Color ${row + 1}`;
+  grid.innerHTML = "";
+  for (let r = 0; r <= 10; r++) {
+    for (let c = 0; c <= 7; c++) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "id-appearance-choice" + (c === col && r === row ? " active" : "");
+      btn.style.backgroundPosition = `-${c * 32}px -${r * 32}px`;
+      btn.title = `Appearance ${c + 1}-${r + 1}`;
+      btn.setAttribute("aria-label", `Set appearance ${c + 1}-${r + 1}`);
+      btn.addEventListener("click", () => {
+        if (!isAtIdOffice()) return;
+        setMsg($("idOfficeMsg"), "Updating appearance...", "");
+        socket.emit("idoffice:set-appearance", { col: c, row: r });
+      });
+      grid.appendChild(btn);
+    }
+  }
+}
+
+function openIdRenameWarning(name) {
+  pendingIdName = name;
+  const modal = $("idRenameWarnModal");
+  if (modal) {
+    modal.style.display = "flex";
+    $("btnConfirmIdRename")?.focus();
+  }
+}
+
+function closeIdRenameWarning() {
+  pendingIdName = null;
+  const modal = $("idRenameWarnModal");
+  if (modal) modal.style.display = "none";
+}
+
+function confirmIdRename() {
+  const name = pendingIdName;
+  closeIdRenameWarning();
+  if (!name) return;
+  if (!isAtIdOffice()) {
+    setMsg($("idOfficeMsg"), "You must be at the ID Office to change your name", "error");
+    return;
+  }
+  setMsg($("idOfficeMsg"), "Changing name...", "");
+  socket.emit("idoffice:rename", { name });
+}
+
+// ---------- Post Office: sell postage designs ----------
+function renderPostOfficeSellPanel() {
+  const grid = $("postOfficeSellGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  if (!isAtPostOffice()) return;
+  const pocket = Array.isArray(pocketSlots) ? pocketSlots : [];
+  let shown = 0;
+  for (let slot = 0; slot < pocket.length; slot++) {
+    const card = pocket[slot];
+    if (!card) continue;
+    shown++;
+    const item = document.createElement("div");
+    item.className = "po-sell-slot";
+    const img = document.createElement("img");
+    img.className = "po-sell-img";
+    img.src = card.imageData;
+    img.alt = `Postcard by ${card.fromName || "Unknown"}`;
+    img.draggable = false;
+    const artist = document.createElement("div");
+    artist.className = "po-sell-artist";
+    artist.textContent = `By ${card.fromName || "Unknown"}`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary po-sell-btn";
+    btn.textContent = "Sell Design";
+    btn.title = "Offer this postcard design to the Post Office";
+    btn.addEventListener("click", () => {
+      if (!isAtPostOffice()) return;
+      if (!pocketSlots?.[slot]) return;
+      setMsg($("postOfficeSellMsg"), "Offering design to the Post Office...", "");
+      socket.emit("postoffice:offer-design", { slot });
+    });
+    item.append(img, artist, btn);
+    grid.appendChild(item);
+  }
+  if (shown === 0) {
+    const empty = document.createElement("div");
+    empty.className = "po-sell-empty muted small";
+    empty.textContent = "Your pocket is empty.";
+    grid.appendChild(empty);
+  }
+}
+
+const DESIGN_SRC_W = 296;
+const DESIGN_SRC_H = 206;
+const DESIGN_CROP_MIN = 40;
+
+function designCropClamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function renderDesignCropBox() {
+  const box = $("designCropBox");
+  if (!box || !designCrop) return;
+  box.style.left = `${(designCrop.x / DESIGN_SRC_W) * 100}%`;
+  box.style.top = `${(designCrop.y / DESIGN_SRC_H) * 100}%`;
+  box.style.width = `${(designCrop.size / DESIGN_SRC_W) * 100}%`;
+  box.style.height = `${(designCrop.size / DESIGN_SRC_H) * 100}%`;
+}
+
+function drawDesignCropPreview() {
+  const src = $("designCropSource");
+  const canvas = $("designCropPreview");
+  if (!src || !canvas || !designCrop) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!src.naturalWidth || !src.naturalHeight) return;
+  const sx = (designCrop.x / DESIGN_SRC_W) * src.naturalWidth;
+  const sy = (designCrop.y / DESIGN_SRC_H) * src.naturalHeight;
+  const sw = (designCrop.size / DESIGN_SRC_W) * src.naturalWidth;
+  const sh = (designCrop.size / DESIGN_SRC_H) * src.naturalHeight;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+}
+
+function buildDesignCropArt() {
+  const src = $("designCropSource");
+  if (!src || !designCrop || !src.naturalWidth || !src.naturalHeight) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const sx = (designCrop.x / DESIGN_SRC_W) * src.naturalWidth;
+  const sy = (designCrop.y / DESIGN_SRC_H) * src.naturalHeight;
+  const sw = (designCrop.size / DESIGN_SRC_W) * src.naturalWidth;
+  const sh = (designCrop.size / DESIGN_SRC_H) * src.naturalHeight;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, 64, 64);
+  return canvas.toDataURL("image/png");
+}
+
+function openDesignCropModal(offer) {
+  if (!offer) return;
+  pendingDesignOffer = offer;
+  const modal = $("designCropModal");
+  const src = $("designCropSource");
+  if (!modal || !src) return;
+  const size = 150;
+  designCrop = {
+    x: Math.round((DESIGN_SRC_W - size) / 2),
+    y: Math.round((DESIGN_SRC_H - size) / 2),
+    size,
+  };
+  src.onload = () => {
+    renderDesignCropBox();
+    drawDesignCropPreview();
+  };
+  src.src = offer.imageData;
+  renderDesignCropBox();
+  if (src.complete && src.naturalWidth) drawDesignCropPreview();
+  modal.style.display = "flex";
+}
+
+function closeDesignCropModal() {
+  const modal = $("designCropModal");
+  if (modal) modal.style.display = "none";
+  pendingDesignOffer = null;
+  designCrop = null;
+  designCropDrag = null;
+  if ($("postOfficeSellMsg")) setMsg($("postOfficeSellMsg"), "", "");
+  window.removeEventListener("pointermove", onDesignCropPointerMove);
+  window.removeEventListener("pointerup", endDesignCropDrag);
+}
+
+function onDesignCropPointerMove(e) {
+  if (!designCrop || !designCropDrag) return;
+  const dx = (e.clientX - designCropDrag.startClientX) * designCropDrag.scale;
+  const dy = (e.clientY - designCropDrag.startClientY) * designCropDrag.scale;
+  if (designCropDrag.mode === "resize") {
+    const maxSize = Math.min(
+      DESIGN_SRC_W - designCropDrag.startX,
+      DESIGN_SRC_H - designCropDrag.startY
+    );
+    const delta = (dx + dy) / 2;
+    designCrop.size = designCropClamp(
+      Math.round(designCropDrag.startSize + delta),
+      DESIGN_CROP_MIN,
+      Math.max(DESIGN_CROP_MIN, maxSize)
+    );
+  } else {
+    const maxX = DESIGN_SRC_W - designCrop.size;
+    const maxY = DESIGN_SRC_H - designCrop.size;
+    designCrop.x = designCropClamp(Math.round(designCropDrag.startX + dx), 0, maxX);
+    designCrop.y = designCropClamp(Math.round(designCropDrag.startY + dy), 0, maxY);
+  }
+  renderDesignCropBox();
+  drawDesignCropPreview();
+}
+
+function endDesignCropDrag() {
+  designCropDrag = null;
+  window.removeEventListener("pointermove", onDesignCropPointerMove);
+  window.removeEventListener("pointerup", endDesignCropDrag);
+}
+
+function startDesignCropDrag(e, mode) {
+  if (!designCrop) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const stage = $("designCropStage");
+  if (!stage) return;
+  const rect = stage.getBoundingClientRect();
+  const scale = rect.width > 0 ? DESIGN_SRC_W / rect.width : 1;
+  designCropDrag = {
+    mode,
+    startClientX: e.clientX,
+    startClientY: e.clientY,
+    startX: designCrop.x,
+    startY: designCrop.y,
+    startSize: designCrop.size,
+    scale,
+  };
+  window.addEventListener("pointermove", onDesignCropPointerMove);
+  window.addEventListener("pointerup", endDesignCropDrag);
+}
+
+function confirmDesignCrop() {
+  const offer = pendingDesignOffer;
+  const artData = buildDesignCropArt();
+  if (!offer || !artData || !designCrop) return;
+  const crop = { ...designCrop };
+  closeDesignCropModal();
+  playDesignCutSequence(offer, crop, artData);
+}
+
+function resolvePendingDesignSale(result) {
+  if (!pendingSaleResolver) return;
+  const resolve = pendingSaleResolver;
+  pendingSaleResolver = null;
+  resolve(result);
+}
+
+function requestSellDesign(offer, artData) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      if (pendingSaleResolver === finish) pendingSaleResolver = null;
+      resolve(result);
+    };
+    pendingSaleResolver = finish;
+    socket.emit("postoffice:sell-design", {
+      slot: offer.slot,
+      letterId: offer.letterId,
+      artData,
+    });
+    setTimeout(() => finish({ error: "The Post Office did not respond." }), 8000);
+  });
+}
+
+async function playDesignCutSequence(offer, crop, artData) {
+  const overlay = $("designCutOverlay");
+  const keep = $("cutKeep");
+  const scissors = $("cutScissors");
+  const wrap = document.querySelector(".cut-stamp-wrap");
+  const art = $("cutStampArt");
+  const msg = $("designCutMsg");
+  const doneBtn = $("btnCloseCut");
+  if (!overlay || !keep || !scissors || !wrap || !art || !msg || !doneBtn) return;
+  const trims = {
+    top: $("cutTrimTop"),
+    right: $("cutTrimRight"),
+    bottom: $("cutTrimBottom"),
+    left: $("cutTrimLeft"),
+  };
+  const pieces = [keep, trims.top, trims.right, trims.bottom, trims.left].filter(Boolean);
+  const cardStage = $("cutCardStage");
+  if (cardStage) cardStage.style.display = "block";
+  for (const el of pieces) {
+    el.src = offer.imageData;
+    el.style.display = "block";
+    el.style.clipPath = "";
+    el.style.transform = "";
+    el.style.opacity = "1";
+  }
+  wrap.classList.remove("visible");
+  art.classList.remove("visible");
+  art.removeAttribute("src");
+  const flight = $("cutFlightPiece");
+  if (flight) flight.style.display = "none";
+  msg.textContent = "Cutting postage design...";
+  msg.className = "design-cut-msg";
+  doneBtn.style.display = "none";
+  overlay.style.display = "flex";
+
+  const leftPct = (crop.x / DESIGN_SRC_W) * 100;
+  const rightPct = ((DESIGN_SRC_W - crop.x - crop.size) / DESIGN_SRC_W) * 100;
+  const topPct = (crop.y / DESIGN_SRC_H) * 100;
+  const bottomPct = ((DESIGN_SRC_H - crop.y - crop.size) / DESIGN_SRC_H) * 100;
+  const x2Pct = 100 - rightPct;
+  const y2Pct = 100 - bottomPct;
+  keep.style.clipPath = `inset(${topPct}% ${rightPct}% ${bottomPct}% ${leftPct}%)`;
+  if (trims.top) trims.top.style.clipPath = `inset(0 0 ${100 - topPct}% 0)`;
+  if (trims.bottom) trims.bottom.style.clipPath = `inset(${y2Pct}% 0 0 0)`;
+  if (trims.left) trims.left.style.clipPath = `inset(${topPct}% ${100 - leftPct}% ${bottomPct}% 0)`;
+  if (trims.right) trims.right.style.clipPath = `inset(${topPct}% 0 ${bottomPct}% ${x2Pct}%)`;
+
+  scissors.style.left = `${leftPct}%`;
+  scissors.style.top = `${topPct}%`;
+  scissors.style.display = "block";
+  const scissorAnim = scissors.animate(
+    [
+      { left: `${leftPct}%`, top: `${topPct}%`, transform: "rotate(0deg)" },
+      { left: `${x2Pct}%`, top: `${topPct}%`, transform: "rotate(0deg)", offset: 0.25 },
+      { left: `${x2Pct}%`, top: `${y2Pct}%`, transform: "rotate(90deg)", offset: 0.5 },
+      { left: `${leftPct}%`, top: `${y2Pct}%`, transform: "rotate(180deg)", offset: 0.75 },
+      { left: `${leftPct}%`, top: `${topPct}%`, transform: "rotate(270deg)" },
+    ],
+    { duration: 1200, easing: "linear", fill: "forwards" }
+  );
+  await scissorAnim.finished.catch(() => {});
+
+  const trimSpecs = [
+    [trims.top, { transform: "translateY(72px) rotate(-7deg)", opacity: 0 }],
+    [trims.right, { transform: "translate(54px, 50px) rotate(8deg)", opacity: 0 }],
+    [trims.bottom, { transform: "translateY(78px) rotate(6deg)", opacity: 0 }],
+    [trims.left, { transform: "translate(-54px, 50px) rotate(-8deg)", opacity: 0 }],
+  ];
+  await Promise.all(
+    trimSpecs.map(([el, end]) => {
+      if (!el) return Promise.resolve();
+      return el
+        .animate(
+          [
+            { transform: "translate(0, 0) rotate(0deg)", opacity: 1 },
+            end,
+          ],
+          { duration: 580, easing: "ease-in", fill: "forwards" }
+        )
+        .finished.catch(() => {});
+    })
+  );
+  for (const el of Object.values(trims)) if (el) el.style.display = "none";
+  scissors.style.display = "none";
+
+  const cardRect = $("cutCardStage").getBoundingClientRect();
+  const cropLeft = cardRect.left + (crop.x / DESIGN_SRC_W) * cardRect.width;
+  const cropTop = cardRect.top + (crop.y / DESIGN_SRC_H) * cardRect.height;
+  const cropW = (crop.size / DESIGN_SRC_W) * cardRect.width;
+  const cropH = (crop.size / DESIGN_SRC_H) * cardRect.height;
+  keep.style.display = "none";
+
+  wrap.classList.add("visible");
+  await delay(270);
+  const target = $("cutStampArtSlot").getBoundingClientRect();
+  if (flight) {
+    const fImg = $("cutFlightImg");
+    if (fImg) fImg.src = artData;
+    flight.style.display = "block";
+    flight.style.left = `${cropLeft}px`;
+    flight.style.top = `${cropTop}px`;
+    flight.style.width = `${cropW}px`;
+    flight.style.height = `${cropH}px`;
+    const dx = target.left - cropLeft;
+    const dy = target.top - cropTop;
+    const sx = target.width / cropW;
+    const sy = target.height / cropH;
+    await flight
+      .animate(
+        [
+          { transform: "translate(0px, 0px) scale(1, 1)" },
+          { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+        ],
+        { duration: 680, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" }
+      )
+      .finished.catch(() => {});
+    flight.style.display = "none";
+  } else {
+    await delay(680);
+  }
+  art.src = artData;
+  art.classList.add("visible");
+  if (cardStage) cardStage.style.display = "none";
+
+  msg.textContent = "Sending design to the Post Office...";
+  const result = await requestSellDesign(offer, artData);
+  if (result?.error) {
+    msg.textContent = result.error;
+    msg.className = "design-cut-msg error";
+  } else if (result?.stamp) {
+    const payout = Number(result.payout) > 0 ? ` · +${result.payout} crystals` : "";
+    msg.textContent = `${result.stamp.name} (${result.rarityName}) is now in circulation${payout}.`;
+    msg.className = "design-cut-msg";
+    if ($("postOfficeSellMsg")) {
+      setMsg($("postOfficeSellMsg"), `${result.stamp.name} entered circulation!`, "ok");
+    }
+    if ($("postageMsg")) {
+      setMsg($("postageMsg"), `${result.stamp.name} entered circulation!`, "ok");
+    }
+  } else {
+    msg.textContent = "Design sent to the Post Office.";
+  }
+  doneBtn.style.display = "inline-flex";
+  doneBtn.focus();
+}
+
+function closeDesignCutOverlay() {
+  const overlay = $("designCutOverlay");
+  if (overlay) overlay.style.display = "none";
+  const flight = $("cutFlightPiece");
+  if (flight) flight.style.display = "none";
+  const scissors = $("cutScissors");
+  if (scissors) scissors.style.display = "none";
 }
 
 // ---------- Pocket ----------
@@ -1925,6 +2509,9 @@ function makePocketSlotElement(slot, card) {
   fromText.className = "pocket-card-from";
   fromText.textContent = card.fromName || "";
   postageFace.append(stampSlot, toText, fromText);
+  if (card.gradeRating != null) {
+    postageFace.appendChild(makeGradeImprintElement(card.gradeRating, "pocket-grade-imprint"));
+  }
 
   flipper.append(artFace, postageFace);
   imgWrap.appendChild(flipper);
@@ -2003,6 +2590,7 @@ function refreshPocketUI() {
   if (activeRecycleAnimation?.kind === "pocket") return;
   renderPocketGrid(grid);
   renderGallerySubmitPanel();
+  renderPostOfficeSellPanel();
 }
 
 // ---------- Postage, stamps & 3D postcard ----------
@@ -2033,6 +2621,37 @@ function makeStarsElement(rarityId, className = "stamp-stars") {
   wrap.title = label;
   return wrap;
 }
+function makeGradeImprintElement(value, className = "") {
+  const wrap = document.createElement("div");
+  wrap.className = "grade-imprint" + (className ? ` ${className}` : "");
+  const img = document.createElement("img");
+  img.src = "/assets/square_blue_crystal.png";
+  img.alt = "";
+  img.className = "grade-imprint-crystal";
+  img.draggable = false;
+  const num = document.createElement("span");
+  num.className = "grade-imprint-num";
+  num.textContent = String(value);
+  wrap.append(img, num);
+  wrap.setAttribute("aria-label", `Final grade: ${value} crystals`);
+  return wrap;
+}
+
+function renderPostcardGradeImprint() {
+  const el = $("postcardGradeImprint");
+  const val = $("postcardGradeValue");
+  if (!el || !val) return;
+  const grade = reusedPocketCard?.gradeRating;
+  if (grade == null) {
+    el.style.display = "none";
+    val.textContent = "";
+    return;
+  }
+  val.textContent = String(grade);
+  el.style.display = "inline-flex";
+  el.setAttribute("aria-label", `Final grade: ${grade} crystals`);
+}
+
 function makeStampElement(stamp, { count = null, showName = false, showStars = false } = {}) {
   const div = document.createElement("div");
   div.className = "stamp";
@@ -2414,6 +3033,7 @@ function resetPostcard(keepMessage = false) {
   postcardStampStack = [];
   postcardCancels = [];
   reusedPocketCard = null;
+  renderPostcardGradeImprint();
   stampModalBusy = false;
   const hint = $("postcardHint");
   if (hint) hint.textContent = "Draw on the art side, then spin to the postage side to affix a stamp.";
@@ -2924,6 +3544,7 @@ class MainScene extends Phaser.Scene {
     this.stationLabelRects = [];
     this.postOfficeNode = null;
     this.galleryNode = null;
+    this.idOfficeNode = null;
   }
 
   preload() {
@@ -2960,6 +3581,7 @@ class MainScene extends Phaser.Scene {
     this.load.image("mailbag-station", "/assets/mailbag-station.png");
     this.load.image("post-office", "/assets/post-office.png");
     this.load.image("art-gallery", "/assets/art-gallery.png");
+    this.load.image("id-office", "/assets/id-office.png");
     for (const kind of ["loco", "van"]) {
       for (const dir of ["e", "w", "n", "s"]) {
         const version = kind === "loco" ? "?v=2" : "";
@@ -3082,6 +3704,7 @@ class MainScene extends Phaser.Scene {
     makeDot("dot-gm", 10, 2, "#ffec27");
     makeDot("dot-postoffice", 10, 2, "#ff77a8");
     makeDot("dot-gallery", 10, 2, "#ff6c24");
+    makeDot("dot-idoffice", 10, 2, "#7e2553");
     makeDot("dot-building", 10, 2, "#ffa300");
     makeDot("dot-mine", 10, 2, "#00e436");
     makeDot("dot-active", 8, 2, "#29adff");
@@ -3555,12 +4178,18 @@ class MainScene extends Phaser.Scene {
       this.galleryNode.container.destroy();
       this.galleryNode = null;
     }
+    if (this.idOfficeNode) {
+      if (this.idOfficeNode.label) this.idOfficeNode.label.destroy();
+      this.idOfficeNode.container.destroy();
+      this.idOfficeNode = null;
+    }
     if (!stations || !stations.length || !this.trackPath) return;
 
     const geoms = new Map();
     for (const s of stations) geoms.set(s.id, stationGeometry(this.trackPath, s));
     const poGeom = postOffice ? stationGeometry(this.trackPath, postOffice) : null;
     const galleryGeom = galleryLoc ? stationGeometry(this.trackPath, galleryLoc) : null;
+    const idOfficeGeom = idOfficeLoc ? stationGeometry(this.trackPath, idOfficeLoc) : null;
     const buildingRects = stations.map((s) => {
       const g = geoms.get(s.id);
       return { x: g.bx - 24, y: g.by - 24, w: 48, h: 48 };
@@ -3570,6 +4199,9 @@ class MainScene extends Phaser.Scene {
     }
     if (galleryLoc && galleryGeom) {
       buildingRects.push({ x: galleryGeom.bx - 16, y: galleryGeom.by - 16, w: 32, h: 32 });
+    }
+    if (idOfficeLoc && idOfficeGeom) {
+      buildingRects.push({ x: idOfficeGeom.bx - 16, y: idOfficeGeom.by - 16, w: 32, h: 32 });
     }
     const placedLabels = [];
 
@@ -3741,6 +4373,41 @@ class MainScene extends Phaser.Scene {
       c.add([building, dot, selRing, selBox]);
       this.galleryNode = { container: c, building, label, dot, selRing, selBox, location: galleryLoc };
     }
+    // ID Office building (appearance + name changes)
+    if (idOfficeLoc && idOfficeGeom) {
+      const { nx, ny, bx, by, belowTrack } = idOfficeGeom;
+      const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
+      const building = this.add.image(0, 0, "id-office").setOrigin(0.5, 0.5);
+      const dotX = Math.round(-nx * 32);
+      const dotY = Math.round(-ny * 32);
+      const dot = this.add.image(dotX, dotY, "dot-idoffice").setOrigin(0.5, 0.5);
+      const selRing = this.add
+        .image(dotX, dotY, "dot-ring-10")
+        .setOrigin(0.5, 0.5)
+        .setVisible(false);
+      const selBox = this.add.rectangle(0, 0, 35, 35);
+      selBox.setStrokeStyle(2, 0xff004d);
+      selBox.setVisible(false);
+      const label = this.add.text(bx, by, idOfficeLoc.name || "ID Office", {
+        fontFamily: "Astonpoliz, sans-serif",
+        fontSize: "8px",
+        fontStyle: "bold",
+        color: "#291814",
+        backgroundColor: "#fff1e8",
+        padding: { x: 2, y: 1 },
+      });
+      label.setOrigin(0.5, 0.5);
+      label.setResolution(2);
+      label.setDepth(1900);
+      this.placeStationLabel(label, idOfficeGeom, placedLabels, buildingRects);
+      building.setInteractive({ useHandCursor: true });
+      building.on("pointerdown", () => {
+        if (isAnyModalOpen()) return;
+        selectMapLocation(idOfficeLoc.id);
+      });
+      c.add([building, dot, selRing, selBox]);
+      this.idOfficeNode = { container: c, building, label, dot, selRing, selBox, location: idOfficeLoc };
+    }
 
     this.stationLabelRects = placedLabels.slice();
     if (this.peopleNodes.length > 0) this.relayoutPlayerLabels();
@@ -3910,6 +4577,9 @@ class MainScene extends Phaser.Scene {
     } else if (this.galleryNode?.location?.id === locationId) {
       container = this.galleryNode.container;
       building = this.galleryNode.building;
+    } else if (this.idOfficeNode?.location?.id === locationId) {
+      container = this.idOfficeNode.container;
+      building = this.idOfficeNode.building;
     }
     const cam = this.cameras?.main;
     if (!container || !building || !cam) return null;
@@ -3941,6 +4611,11 @@ class MainScene extends Phaser.Scene {
       const selected = this.galleryNode.location?.id === stationId;
       this.galleryNode.selBox?.setVisible(selected);
       this.galleryNode.selRing?.setVisible(selected);
+    }
+    if (this.idOfficeNode) {
+      const selected = this.idOfficeNode.location?.id === stationId;
+      this.idOfficeNode.selBox?.setVisible(selected);
+      this.idOfficeNode.selRing?.setVisible(selected);
     }
   }
 }
@@ -4129,6 +4804,7 @@ function startPhaser() {
         get mail() { return stationMail; },
         get postOffice() { return postOffice; },
         get gallery() { return galleryLoc; },
+        get idOffice() { return idOfficeLoc; },
         get galleryState() { return galleryState; },
         get postage() { return postage; },
       }; // debug handle

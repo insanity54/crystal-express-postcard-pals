@@ -127,7 +127,6 @@ function startBot(index) {
     refreshMe();
     state.ready = true;
     log(`joined as ${state.player.name} at ${placeName(state.myPerson?.stationId)}`);
-    if (state.player.name !== name) socket.emit("player:rename", name);
   });
 
   socket.on("people:update", (list) => {
@@ -330,12 +329,6 @@ function startBot(index) {
 
   async function loop() {
     await waitFor(() => state.ready && state.player, 30000, "initial connection");
-    // Make sure our display name is set (also after server restarts).
-    if (state.player.name !== name) {
-      socket.emit("player:rename", name);
-      await waitFor(() => state.player && state.player.name === name, 4000, "rename").catch(() => {});
-    }
-
     let cycle = 0;
     while (true) {
       cycle++;
