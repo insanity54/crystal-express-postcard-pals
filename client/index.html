@@ -242,6 +242,19 @@
     </div>
   </div>
 
+  <div id="recycleConfirmModal" class="modal-backdrop recycle-confirm-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="recycleConfirmText">
+    <div class="modal-card recycle-confirm-card">
+      <div class="modal-body recycle-confirm-body">
+        <img id="recycleConfirmImage" class="recycle-confirm-image" alt="Postcard art side" />
+        <div id="recycleConfirmText" class="recycle-confirm-text">Are you sure you want to recycle this postcard?</div>
+        <div class="recycle-confirm-actions">
+          <button id="btnConfirmRecycle" class="btn primary recycle-confirm-btn" type="button"><img src="/assets/recycle.png" alt="" class="recycle-btn-icon" draggable="false" /> Recycle</button>
+          <button id="btnCancelRecycle" class="btn" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="stampModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="stampModalTitle">
     <div class="modal-card">
       <div class="modal-header">
@@ -249,7 +262,7 @@
         <button id="btnCloseStampModal" class="btn small" type="button">Close</button>
       </div>
       <div class="modal-body">
-        <div class="muted small modal-hint">Lift the most recent cancelled stamp from this postcard in order, or pick one of your own stamps to affix atop the stack.</div>
+        <div class="muted small modal-hint">Lift the latest cancelled stamp for 100 RP, or pick one of your own stamps to affix atop the stack.</div>
         <div id="stampModalGrid" class="stamp-grid modal-stamp-grid"></div>
       </div>
     </div>

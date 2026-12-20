@@ -33,6 +33,7 @@ const GALLERY_PEDESTAL_MS = 20 * 24 * 60 * 60 * 1000; // 20 days
 const POCKET_SLOTS = 16;
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
+const STAMP_LIFT_COST_RP = 100;
 
 // --- Config ---
 const CRYSTAL_COST_LETTER = 48;
@@ -947,6 +948,11 @@ function liftStampFromLetter(
   const stampId = stamps[stamps.length - 1];
   const meta = stampById.get(stampId);
   if (!meta) return { error: "Stamp not found" };
+  if (p.rp < STAMP_LIFT_COST_RP) {
+    return { error: `You need ${STAMP_LIFT_COST_RP} RP to lift a stamp` };
+  }
+  p.rp -= STAMP_LIFT_COST_RP;
+  savePlayer(p);
   const cancels = ensureLetterCancels(letter);
   let layer = [...cancels].reverse().find((c) => !c.masked);
   if (!layer) layer = cancels[cancels.length - 1];
@@ -2019,6 +2025,7 @@ io.on("connection", (socket) => {
       stampsLeft: lifted.stampsLeft,
       stamps: letterStampsOf(letter),
       cancels: letter.cancels.map((c) => ({ ...c })),
+      rp: p.rp,
     });
   });
 

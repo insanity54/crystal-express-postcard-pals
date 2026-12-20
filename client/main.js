@@ -38,6 +38,7 @@ let postcardStampStack = [];
 let postcardCancels = [];
 let reusedPocketCard = null;
 let activeRecycleAnimation = null;
+let pendingRecycle = null;
 let stampModalBusy = false;
 let pocketFlippedLetters = new Set();
 const MAX_POSTCARD_STAMPS = 64;
@@ -545,7 +546,7 @@ socket.on("pocket:recycled", ({ slot, rp }) => {
 
 socket.on("pocket:stamp-lifted", ({ stampName, letterId, stamps, cancels }) => {
   stampModalBusy = false;
-  const text = `Lifted cancelled stamp${stampName ? `: ${stampName}` : ""}! Added to your cancelled stamp collection in the Postage tab.`;
+  const text = `Lifted cancelled stamp${stampName ? `: ${stampName}` : ""} for 100 RP! Added to your cancelled stamp collection in the Postage tab.`;
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
   if ($("postageMsg")) setMsg($("postageMsg"), text, "ok");
@@ -857,9 +858,23 @@ $("btnHerePostage")?.addEventListener("click", () => {
 
 $("btnWhistle")?.addEventListener("click", playTrainWhistle);
 
-$("btnRecycle").addEventListener("click", async () => {
-  if (!selectedLetterId || activeRecycleAnimation) return;
-  const letterId = selectedLetterId;
+function openRecycleConfirm(ctx) {
+  if (!ctx || !$("recycleConfirmModal")) return;
+  pendingRecycle = ctx;
+  const img = $("recycleConfirmImage");
+  if (img) img.src = ctx.imageSrc || "";
+  $("recycleConfirmModal").style.display = "flex";
+  $("btnCancelRecycle")?.focus();
+}
+
+function closeRecycleConfirm() {
+  pendingRecycle = null;
+  const modal = $("recycleConfirmModal");
+  if (modal) modal.style.display = "none";
+}
+
+async function beginLetterRecycle(letterId) {
+  if (!letterId || activeRecycleAnimation) return;
   const target = $("letterImage");
   activeRecycleAnimation = { kind: "letter", letterId, target };
   setLetterRecycleBusy(true);
@@ -872,6 +887,50 @@ $("btnRecycle").addEventListener("click", async () => {
     return;
   }
   socket.emit("letter:recycle", { letterId });
+}
+
+async function beginPocketRecycle(slot, slotEl, letterId) {
+  if (activeRecycleAnimation || !slotEl || !slotEl.isConnected) return;
+  const imgWrap = slotEl.querySelector(".pocket-image-wrap");
+  if (imgWrap) {
+    imgWrap.classList.remove("flipped");
+    if (letterId) pocketFlippedLetters.delete(letterId);
+  }
+  const target = imgWrap || slotEl;
+  activeRecycleAnimation = { kind: "pocket", slot, target, slotEl };
+  slotEl.classList.add("recycling-slot");
+  await playRecycleAnimation(target);
+  if (
+    !activeRecycleAnimation ||
+    activeRecycleAnimation.kind !== "pocket" ||
+    activeRecycleAnimation.slot !== slot
+  ) {
+    return;
+  }
+  socket.emit("pocket:recycle", { slot });
+}
+
+$("btnRecycle").addEventListener("click", () => {
+  if (!selectedLetterId || activeRecycleAnimation) return;
+  openRecycleConfirm({
+    kind: "letter",
+    letterId: selectedLetterId,
+    imageSrc: $("letterImage")?.src || "",
+  });
+});
+
+$("btnConfirmRecycle").addEventListener("click", () => {
+  const ctx = pendingRecycle;
+  closeRecycleConfirm();
+  if (!ctx) return;
+  if (ctx.kind === "letter") beginLetterRecycle(ctx.letterId);
+  else if (ctx.kind === "pocket") beginPocketRecycle(ctx.slot, ctx.slotEl, ctx.letterId);
+});
+
+$("btnCancelRecycle").addEventListener("click", closeRecycleConfirm);
+
+$("recycleConfirmModal").addEventListener("click", (e) => {
+  if (e.target === $("recycleConfirmModal")) closeRecycleConfirm();
 });
 
 $("btnPocket").addEventListener("click", async () => {
@@ -905,8 +964,13 @@ $("letterViewer").addEventListener("click", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if ($("recycleConfirmModal")?.style.display === "flex") {
+    e.stopImmediatePropagation();
+    closeRecycleConfirm();
+    return;
+  }
   if (
-    e.key === "Escape" &&
     $("letterViewer")?.style.display === "flex" &&
     !isLetterCardAnimating()
   ) {
@@ -1384,48 +1448,23 @@ function makePocketSlotElement(slot, card) {
     socket.emit("pocket:edit", { slot });
   });
 
-  const stampCount = Array.isArray(card.stamps)
-    ? card.stamps.length
-    : card.stampId
-      ? 1
-      : 0;
-  let liftBtn = null;
-  if (stampCount > 0) {
-    liftBtn = document.createElement("button");
-    liftBtn.type = "button";
-    liftBtn.className = "btn small pocket-lift-btn";
-    liftBtn.textContent = "Lift Stamp";
-    liftBtn.title = "Lift the cancelled stamp off this postcard into your cancelled stamp collection";
-    liftBtn.addEventListener("click", () => {
-      if (activeRecycleAnimation) return;
-      socket.emit("pocket:lift-stamp", { slot });
-    });
-  }
-
   const recycleBtn = document.createElement("button");
   recycleBtn.type = "button";
   recycleBtn.className = "btn small pocket-recycle-btn";
   recycleBtn.textContent = "Recycle (+10 RP)";
   recycleBtn.title = "Recycle this postcard for 10 RP";
-  recycleBtn.addEventListener("click", async () => {
+  recycleBtn.addEventListener("click", () => {
     if (activeRecycleAnimation) return;
-    const target = el.querySelector(".pocket-image-wrap");
-    activeRecycleAnimation = { kind: "pocket", slot, target, slotEl: el };
-    el.classList.add("recycling-slot");
-    await playRecycleAnimation(target);
-    if (
-      !activeRecycleAnimation ||
-      activeRecycleAnimation.kind !== "pocket" ||
-      activeRecycleAnimation.slot !== slot
-    ) {
-      return;
-    }
-    socket.emit("pocket:recycle", { slot });
+    openRecycleConfirm({
+      kind: "pocket",
+      slot,
+      letterId: card.letterId,
+      slotEl: el,
+      imageSrc: card.imageData,
+    });
   });
 
-  actions.append(sendBtn);
-  if (liftBtn) actions.append(liftBtn);
-  actions.append(recycleBtn);
+  actions.append(sendBtn, recycleBtn);
   el.append(head, imgWrap, from, actions);
   return el;
 }
@@ -1445,7 +1484,7 @@ function refreshPocketUI() {
   if (!info || !grid) return;
   const occupied = (pocketSlots || []).filter(Boolean).length;
   const capacity = pocketCapacity();
-  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Click a postcard artwork to flip between its art and postage sides. Edit opens the postcard in the Postcard editor to draw over it, lift stamps, affix a new stamp, and send it again. Lift Stamp moves the top stamp off a postcard into your collectible cancelled stamp collection. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
+  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Click a postcard artwork to flip between its art and postage sides. Edit opens the postcard in the Postcard editor to draw over it, lift stamps (100 RP each), affix a new stamp, and send it again. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
   if (activeRecycleAnimation?.kind === "pocket") return;
   renderPocketGrid(grid);
 }
@@ -1702,36 +1741,47 @@ function renderStampModal() {
   const owned = ownedStampsSorted();
   const stackCount = postcardStampStack.length;
   if (stackCount > 0) {
+    const topStampId = postcardStampStack[stackCount - 1];
+    const topStamp = stampMeta(topStampId);
     const title = document.createElement("div");
     title.className = "modal-stamp-section-title";
-    title.textContent = `Stamps on this postcard (${stackCount}) — lift from most recent to oldest:`;
+    title.textContent = `Latest cancelled stamp on this postcard (${stackCount} stacked):`;
     grid.appendChild(title);
-    for (let i = stackCount - 1; i >= 0; i--) {
-      const stampId = postcardStampStack[i];
-      const stamp = stampMeta(stampId);
-      if (!stamp) continue;
-      const isTop = i === stackCount - 1;
+    if (topStamp) {
+      const stackWrap = document.createElement("div");
+      stackWrap.className = "stamp-lift-stack";
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `stamp-card stamp-lift-btn${isTop ? "" : " locked"}`;
-      btn.dataset.liftIndex = String(i);
-      btn.dataset.stampId = stampId;
-      btn.disabled = !isTop || stampModalBusy;
-      btn.title = isTop
-        ? `Lift ${stamp.name} off this postcard into your cancelled stamp collection`
-        : "Lift more recent stamps first";
-      btn.appendChild(makeStampElement(stamp, { showName: true, showStars: true }));
+      btn.className = "stamp-card stamp-lift-btn";
+      btn.dataset.stampId = topStampId;
+      const canAfford = (me?.rp || 0) >= 100;
+      btn.disabled = stampModalBusy || !canAfford;
+      btn.title = canAfford
+        ? "Lift the latest cancelled stamp for 100 RP"
+        : "Need 100 RP to lift a stamp";
+      btn.appendChild(makeStampElement(topStamp, { showName: true, showStars: true }));
       const action = document.createElement("div");
       action.className = "stamp-lift-action";
-      action.textContent = isTop ? "Lift Stamp" : "Lift newer first";
+      action.textContent = canAfford
+        ? "Lift Stamp (100 RP)"
+        : "Lift Stamp — need 100 RP";
       btn.appendChild(action);
       btn.addEventListener("click", () => {
-        if (!isTop || stampModalBusy || !reusedPocketCard?.letterId) return;
+        if (btn.disabled || stampModalBusy || !reusedPocketCard?.letterId) return;
         stampModalBusy = true;
         renderStampModal();
         socket.emit("pocket:lift-stamp", { letterId: reusedPocketCard.letterId });
       });
-      grid.appendChild(btn);
+      const countBadge = document.createElement("div");
+      countBadge.className = "stamp-lift-count";
+      countBadge.textContent = `×${stackCount}`;
+      countBadge.title = `${stackCount} cancelled stamp${stackCount === 1 ? "" : "s"} stacked`;
+      stackWrap.append(btn, countBadge);
+      grid.appendChild(stackWrap);
+      const sub = document.createElement("div");
+      sub.className = "muted small stamp-stack-note";
+      sub.textContent = "Older cancelled stamps are hidden beneath the latest one. All cancellation lines remain visible on the postcard.";
+      grid.appendChild(sub);
     }
     const title2 = document.createElement("div");
     title2.className = "modal-stamp-section-title";
