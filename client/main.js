@@ -3315,7 +3315,7 @@ const MG_PART_IMAGES = {
   hat: "/assets/hardhat.png",
   flag_r: "/assets/flag-red.png",
   recycle: "/assets/recycle.png",
-  postcard: "/assets/postcard.png",
+  postcard: "/assets/postcard2.png",
   [MG_BLUE_CRYSTAL]: "/assets/blue-crystal-neu.png",
 };
 // All PT Job symbols use PNG icons.
