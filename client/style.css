@@ -1147,12 +1147,12 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 @keyframes postcard-grab-pull {
   0%, 32% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
-  35% { transform: translate(-1.5px, -1px) rotate(-0.5deg); opacity: 1; }
-  38% { transform: translate(1.5px, 0.5px) rotate(0.5deg); opacity: 1; }
-  41% { transform: translate(-1.5px, 0) rotate(-0.4deg); opacity: 1; }
-  44% { transform: translate(1.5px, 0) rotate(0.4deg); opacity: 1; }
-  47% { transform: translate(-1px, 0.5px) rotate(-0.25deg); opacity: 1; }
-  50% { transform: translate(0.75px, 0) rotate(0deg); opacity: 1; }
+  35% { transform: translate(-0.5px, -0.25px) rotate(-0.15deg); opacity: 1; }
+  38% { transform: translate(0.5px, 0.25px) rotate(0.15deg); opacity: 1; }
+  41% { transform: translate(-0.5px, 0) rotate(-0.12deg); opacity: 1; }
+  44% { transform: translate(0.5px, 0) rotate(0.12deg); opacity: 1; }
+  47% { transform: translate(-0.35px, 0.25px) rotate(-0.08deg); opacity: 1; }
+  50% { transform: translate(0.25px, 0) rotate(0deg); opacity: 1; }
   100% { transform: translate(0, 74px) rotate(0deg); opacity: 0; }
 }
 .pocket-grab-hand {
@@ -1173,10 +1173,10 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 @keyframes pocket-hand-move {
   0% { transform: translate(0, 64px); opacity: 1; }
   30% { transform: translate(0, 0); opacity: 1; }
-  37% { transform: translate(-1.5px, 0) rotate(-0.8deg); opacity: 1; }
-  40% { transform: translate(1.5px, 0) rotate(0.8deg); opacity: 1; }
-  43% { transform: translate(-1.5px, 0) rotate(-0.8deg); opacity: 1; }
-  46% { transform: translate(1px, 0) rotate(0.4deg); opacity: 1; }
+  37% { transform: translate(-0.5px, 0) rotate(-0.25deg); opacity: 1; }
+  40% { transform: translate(0.5px, 0) rotate(0.25deg); opacity: 1; }
+  43% { transform: translate(-0.5px, 0) rotate(-0.25deg); opacity: 1; }
+  46% { transform: translate(0.35px, 0) rotate(0.12deg); opacity: 1; }
   54% { transform: translate(0, 0); opacity: 1; }
   100% { transform: translate(0, 74px); opacity: 0; }
 }
