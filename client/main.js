@@ -47,6 +47,7 @@ const mailboxAnimPreload = MAILBOX_ANIM_FRAMES.map((src) => {
   return img;
 });
 let mailboxAnimTimer = null;
+let mailboxAnimDelayTimer = null;
 let postcardSentResetTimer = null;
 let postcardSentRestoring = false;
 let config = {};
@@ -1361,6 +1362,10 @@ function resetPostcard(keepMessage = false) {
 }
 
 function stopMailboxCloseAnimation() {
+  if (mailboxAnimDelayTimer) {
+    clearTimeout(mailboxAnimDelayTimer);
+    mailboxAnimDelayTimer = null;
+  }
   if (mailboxAnimTimer) {
     clearInterval(mailboxAnimTimer);
     mailboxAnimTimer = null;
@@ -1368,22 +1373,32 @@ function stopMailboxCloseAnimation() {
   $("postcardSentOverlay")?.classList.remove("show-button");
 }
 
-function startMailboxCloseAnimation() {
+function startMailboxCloseAnimation(delayMs = 0) {
   stopMailboxCloseAnimation();
   const imgEl = $("mailboxAnimImg");
-  let frame = 0;
   if (imgEl) imgEl.src = MAILBOX_ANIM_FRAMES[0];
-  mailboxAnimTimer = setInterval(() => {
-    frame++;
-    if (frame >= MAILBOX_ANIM_FRAMES.length) {
-      clearInterval(mailboxAnimTimer);
-      mailboxAnimTimer = null;
-      $("postcardSentOverlay")?.classList.add("show-button");
-      return;
-    }
-    const el = $("mailboxAnimImg");
-    if (el) el.src = MAILBOX_ANIM_FRAMES[frame];
-  }, 90);
+  const beginFrames = () => {
+    let frame = 0;
+    mailboxAnimTimer = setInterval(() => {
+      frame++;
+      if (frame >= MAILBOX_ANIM_FRAMES.length) {
+        clearInterval(mailboxAnimTimer);
+        mailboxAnimTimer = null;
+        $("postcardSentOverlay")?.classList.add("show-button");
+        return;
+      }
+      const el = $("mailboxAnimImg");
+      if (el) el.src = MAILBOX_ANIM_FRAMES[frame];
+    }, 90);
+  };
+  if (delayMs > 0) {
+    mailboxAnimDelayTimer = setTimeout(() => {
+      mailboxAnimDelayTimer = null;
+      beginFrames();
+    }, delayMs);
+  } else {
+    beginFrames();
+  }
 }
 
 function showPostcardSentAnimation(message) {
@@ -1407,7 +1422,8 @@ function showPostcardSentAnimation(message) {
   tabBody.scrollTop = 0;
   void tabBody.offsetWidth;
   tabBody.classList.add("postcard-sent");
-  startMailboxCloseAnimation();
+  // Hold frame 1 until the editor/overlay entrance transition has finished.
+  startMailboxCloseAnimation(420);
   postcardSentResetTimer = setTimeout(() => {
     resetPostcard();
     setMsg($("letterMsg"), message, "ok");
