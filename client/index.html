@@ -108,14 +108,13 @@
               <button class="tool" data-tool="text" title="Text">T</button>
               <button class="tool" data-tool="eraser" title="Eraser">🧽</button>
               <button class="tool" data-tool="fill" title="Fill">🪣</button>
+              <button id="btnUndo" class="tool undo-tool" type="button" disabled title="Undo the last action" aria-label="Undo the last action"><img src="/assets/undo.png" alt="" draggable="false" /></button>
             </div>
             <div class="tool-group colors" id="colorPalette">
               <!-- colors injected by JS -->
             </div>
             <div class="tool-group">
               <label class="size-label">Size <input id="brushSize" type="range" min="1" max="16" value="3"/></label>
-              <button id="btnUndo" class="btn small" type="button" disabled title="Undo the last action">Undo</button>
-              <button id="btnClear" class="btn small">Clear</button>
             </div>
           </div>
 

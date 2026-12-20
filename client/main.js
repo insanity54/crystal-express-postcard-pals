@@ -1630,9 +1630,12 @@ function updateUndoButton() {
   const btn = $("btnUndo");
   if (!btn) return;
   const hasHistory = !!(undoBefore && undoAfter);
+  const isRedo = hasHistory && undoShowingBefore;
   btn.disabled = !hasHistory;
-  btn.textContent = hasHistory && undoShowingBefore ? "Redo" : "Undo";
-  btn.title = hasHistory && undoShowingBefore ? "Redo the undone action" : "Undo the last action";
+  btn.classList.toggle("redo", isRedo);
+  const label = isRedo ? "Redo the undone action" : "Undo the last action";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
 }
 
 function resetUndoHistory() {
@@ -1681,11 +1684,6 @@ document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
 $("brushSize").addEventListener("input", (e) => {
   brushSize = Number(e.target.value);
   ctx.lineWidth = brushSize;
-});
-$("btnClear").addEventListener("click", () => {
-  const before = captureCanvas();
-  clearCanvas();
-  commitUndoAction(before);
 });
 $("btnUndo").addEventListener("click", toggleUndo);
 

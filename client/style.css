@@ -238,6 +238,17 @@ body {
 }
 .tool:hover { background: var(--p-pale-yellow); }
 .tool.active { border-color: var(--p-red); background: var(--p-apricot); box-shadow: inset 0 0 0 1px var(--p-red); }
+.tool:disabled { opacity: 0.45; cursor: not-allowed; }
+.tool.undo-tool { padding: 4px; }
+.tool.undo-tool img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.tool.undo-tool.redo img { transform: scaleX(-1); }
 .colors { max-width: 320px; }
 .color-swatch {
   width: 22px; height: 22px;
