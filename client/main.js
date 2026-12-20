@@ -40,6 +40,7 @@ let reusedPocketCard = null;
 let activeRecycleAnimation = null;
 let pendingRecycle = null;
 let stampModalBusy = false;
+let pocketingPostcard = false;
 let pocketFlippedLetters = new Set();
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
@@ -164,7 +165,38 @@ function refreshPlayer() {
   refreshGalleryUI();
   refreshPocketUI();
   refreshHereUI();
+  refreshPostcardEditorAccess();
   updateSendState();
+}
+
+function postcardBundleCost(qty) {
+  return qty === 5 ? 12 : qty === 15 ? 27 : 3;
+}
+
+function updatePocketPostcardButton() {
+  const btn = $("btnPocketPostcard");
+  if (btn) btn.disabled = pocketingPostcard || !me;
+}
+
+function refreshPostcardEditorAccess() {
+  const hasStock = (me?.postcards || 0) > 0;
+  const editingExisting = !!reusedPocketCard;
+  const canEdit = hasStock || editingExisting;
+  const body = $("postcardEditorBody");
+  const out = $("postcardOutOfStock");
+  if (body) body.style.display = canEdit ? "" : "none";
+  if (out) out.style.display = canEdit ? "none" : "block";
+  const stockInfo = $("postcardStockInfo");
+  if (stockInfo) stockInfo.textContent = `Postcards: ${me?.postcards || 0}`;
+  document.querySelectorAll(".postcard-buy-btn").forEach((btn) => {
+    const qty = Number(btn.dataset.postcardQty) || 1;
+    const cost = postcardBundleCost(qty);
+    btn.disabled = !me || (me.rp || 0) < cost;
+    btn.title = btn.disabled
+      ? `Need ${cost} RP to buy ${qty} postcard${qty === 1 ? "" : "s"}`
+      : `Buy ${qty} postcard${qty === 1 ? "" : "s"} for ${cost} RP`;
+  });
+  updatePocketPostcardButton();
 }
 
 function currentPerson() {
@@ -532,6 +564,23 @@ socket.on("pocket:update", (slots) => {
   refreshPocketUI();
 });
 
+socket.on("postcard:bought", ({ quantity, cost, postcards }) => {
+  const text = `Bought ${quantity} postcard${quantity === 1 ? "" : "s"} for ${cost} RP. You now have ${postcards}.`;
+  if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), text, "ok");
+  if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
+  refreshPostcardEditorAccess();
+});
+
+socket.on("postcard:pocketed", ({ letterId, slot, updated }) => {
+  pocketingPostcard = false;
+  resetPostcard();
+  const text = `Postcard ${updated ? "saved" : "pocketed"} in slot ${Number(slot) + 1}. Edits kept.`;
+  if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), text, "ok");
+  if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+  updatePocketPostcardButton();
+});
+
 socket.on("pocket:recycled", ({ slot, rp }) => {
   const text = `Postcard recycled. RP: ${rp}`;
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
@@ -565,7 +614,10 @@ async function loadPocketPostcardIntoEditor(card) {
   // dismiss it immediately so the pocketed postcard is not hidden or reset.
   dismissPostcardSentState({ resetEditor: false });
   // Reset editor state without clearing the canvas yet.
-  affixedStampId = null;
+  affixedStampId =
+    card.affixedStampId && (me?.stamps?.[card.affixedStampId] || 0) > 0
+      ? card.affixedStampId
+      : null;
   postcardStampStack = Array.isArray(card.stamps)
     ? card.stamps.slice()
     : card.stampId
@@ -573,6 +625,13 @@ async function loadPocketPostcardIntoEditor(card) {
       : [];
   postcardCancels = normalizeCancelLayers(card.cancels || card.cancel);
   reusedPocketCard = card;
+  const destSel = $("stationSelect");
+  if (destSel && card.toStationId != null) {
+    const destVal = String(card.toStationId);
+    if ([...destSel.options].some((o) => o.value === destVal)) destSel.value = destVal;
+  }
+  pocketingPostcard = false;
+  refreshPostcardEditorAccess();
   const hint = $("postcardHint");
   if (hint) hint.textContent = "Draw over the existing postcard, then spin to the postage side, affix a new stamp, and send it again.";
   setPostcardRotation(0, false);
@@ -811,8 +870,11 @@ socket.on("letter:pocketed", ({ letterId, slot }) => {
 
 socket.on("error:msg", (m) => {
   stampModalBusy = false;
+  pocketingPostcard = false;
+  updatePocketPostcardButton();
   restoreRecycleAnimation();
   if (stampModalOpen) renderStampModal();
+  if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), m, "error");
   // show in most relevant place
   setMsg($("letterMsg"), m, "error");
   setMsg($("exchangeMsg"), m, "error");
@@ -1012,6 +1074,39 @@ $("btnSend").addEventListener("click", async () => {
 });
 
 $("btnSendAnother")?.addEventListener("click", restorePostcardEditor);
+
+document.querySelectorAll(".postcard-buy-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!me) return;
+    const qty = Number(btn.dataset.postcardQty) || 1;
+    const cost = postcardBundleCost(qty);
+    if ((me.rp || 0) < cost) {
+      const text = `Need ${cost} RP to buy ${qty} postcard${qty === 1 ? "" : "s"}`;
+      if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), text, "error");
+      if ($("letterMsg")) setMsg($("letterMsg"), text, "error");
+      return;
+    }
+    socket.emit("postcard:buy", { quantity: qty });
+  });
+});
+
+$("btnPocketPostcard").addEventListener("click", async () => {
+  if (!me || pocketingPostcard) return;
+  pocketingPostcard = true;
+  updatePocketPostcardButton();
+  const reusedLetterId = reusedPocketCard?.letterId || undefined;
+  const destValue = $("stationSelect").value;
+  const toStationId = destValue === "random" ? undefined : Number(destValue);
+  const affixed = affixedStampId || null;
+  setMsg($("letterMsg"), "Pocketing postcard...", "");
+  const imageData = await composePostcardImage();
+  socket.emit("postcard:pocket", {
+    imageData,
+    reusedLetterId,
+    toStationId,
+    affixedStampId: affixed,
+  });
+});
 
 // Shop
 document.querySelectorAll("[data-pack]").forEach((btn) => {
@@ -1405,8 +1500,9 @@ function makePocketSlotElement(slot, card) {
       ? [card.stampId]
       : [];
   const cancels = normalizeCancelLayers(card.cancels || card.cancel);
-  if (stamps.length > 0 || cancels.length > 0) {
-    stampSlot.appendChild(buildStampStackElement(stamps, cancels));
+  const affixedMeta = card.affixedStampId ? stampMeta(card.affixedStampId) : null;
+  if (stamps.length > 0 || cancels.length > 0 || affixedMeta) {
+    stampSlot.appendChild(buildStampStackElement(stamps, cancels, affixedMeta));
   }
   const toText = document.createElement("div");
   toText.className = "pocket-card-to";
@@ -1485,6 +1581,10 @@ function refreshPocketUI() {
   const occupied = (pocketSlots || []).filter(Boolean).length;
   const capacity = pocketCapacity();
   info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Click a postcard artwork to flip between its art and postage sides. Edit opens the postcard in the Postcard editor to draw over it, lift stamps (100 RP each), affix a new stamp, and send it again. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
+  const postcardCount = $("pocketPostcardsCount");
+  if (postcardCount) postcardCount.textContent = String(me?.postcards || 0);
+  const postcardSlot = $("pocketPostcardsSlot");
+  if (postcardSlot) postcardSlot.setAttribute("aria-label", `Postcards owned: ${me?.postcards || 0}`);
   if (activeRecycleAnimation?.kind === "pocket") return;
   renderPocketGrid(grid);
 }
@@ -1889,6 +1989,7 @@ function resetPostcard(keepMessage = false) {
   clearCanvas();
   resetUndoHistory();
   refreshStampSelect();
+  refreshPostcardEditorAccess();
   updateSendState();
   const msg = $("letterMsg");
   if (msg && !keepMessage) setMsg(msg, "", "");

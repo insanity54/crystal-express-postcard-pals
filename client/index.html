@@ -98,7 +98,25 @@
 
         <div id="tab-letter" class="tab-body">
           <div id="postcardEditor" class="postcard-editor">
-          <div class="section-title">Draw your postcard</div>
+          <div id="postcardShopMsg" class="msg"></div>
+          <div id="postcardOutOfStock" class="postcard-out-of-stock" style="display:none">
+            <div class="section-title">You are out of postcards!</div>
+            <div class="postcard-buy-options">
+              <button class="btn primary postcard-buy-btn" data-postcard-qty="1" type="button">Buy 1 postcard for 3 RP</button>
+              <button class="btn postcard-buy-btn" data-postcard-qty="5" type="button">Buy 5 postcards for 12 RP</button>
+              <button class="btn postcard-buy-btn" data-postcard-qty="15" type="button">Buy 15 postcards for 27 RP</button>
+            </div>
+          </div>
+          <div id="postcardEditorBody">
+          <div class="postcard-editor-top">
+            <div class="section-title">Draw your postcard</div>
+            <div class="postcard-stock-row">
+              <span id="postcardStockInfo" class="muted small">Postcards: 0</span>
+              <button class="btn small postcard-buy-btn" data-postcard-qty="1" type="button">Buy 1 postcard for 3 RP</button>
+              <button class="btn small postcard-buy-btn" data-postcard-qty="5" type="button">Buy 5 postcards for 12 RP</button>
+              <button class="btn small postcard-buy-btn" data-postcard-qty="15" type="button">Buy 15 postcards for 27 RP</button>
+            </div>
+          </div>
           <div class="paint-toolbar">
             <div class="tool-group">
               <button class="tool active" data-tool="pencil" title="Pencil">✏️</button>
@@ -145,9 +163,11 @@
 
           <div class="send-row">
             <span id="affixStampSummary" class="muted small">Click the stamp box on the postage side to choose a stamp.</span>
+            <button id="btnPocketPostcard" class="btn" type="button">Pocket Postcard</button>
             <button id="btnSend" class="btn primary" disabled>Send Postcard</button>
           </div>
           <div id="letterMsg" class="msg"></div>
+          </div>
           </div>
 
           <div id="postcardSentOverlay" class="postcard-sent-overlay" aria-hidden="true">
@@ -172,6 +192,18 @@
         <div id="tab-pocket" class="tab-body">
           <div class="section-title">Your Pocket</div>
           <div id="pocketInfo" class="station-info">Loading pocket...</div>
+          <div class="pocket-special-row">
+            <div id="pocketPostcardsSlot" class="pocket-special-slot" title="Postcards you own">
+              <img src="/assets/postcard2.png" alt="" class="pocket-special-icon" draggable="false" />
+              <div class="pocket-special-info">
+                <div class="pocket-special-title">Postcards</div>
+                <div class="pocket-special-count-line">
+                  <span id="pocketPostcardsCount" class="pocket-special-count">0</span>
+                  <span class="pocket-special-note">owned · buy in Postcard tab (3 RP each)</span>
+                </div>
+              </div>
+            </div>
+          </div>
           <div id="pocketGrid" class="pocket-grid"></div>
           <div id="pocketMsg" class="msg"></div>
         </div>

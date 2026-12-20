@@ -206,11 +206,35 @@ function startBot(index) {
     );
   }
 
+  async function ensurePostcard() {
+    if (!state.player) throw new Error("no player state");
+    if ((state.player.postcards || 0) > 0) return;
+    let safety = 0;
+    while ((state.player.rp || 0) < 3 && safety < 30) {
+      safety++;
+      socket.emit("minigame:reward", { rpEarned: 3 });
+      await sleep(80);
+    }
+    if ((state.player.rp || 0) < 3) throw new Error("not enough RP to buy a postcard");
+    const before = state.player.postcards || 0;
+    const rpBefore = state.player.rp || 0;
+    state.lastError = null;
+    socket.emit("postcard:buy", { quantity: 1 });
+    await waitFor(
+      () => (state.player && (state.player.postcards || 0) > before) || state.lastError !== null,
+      4000,
+      "postcard purchase"
+    );
+    if (state.lastError) throw new Error(`postcard purchase rejected: ${state.lastError}`);
+    log(`bought a postcard for 3 RP (RP ${rpBefore} → ${state.player.rp}, postcards ${state.player.postcards})`);
+  }
+
   async function sendPostcard() {
     const readyStations = state.stations.filter(
       (s) => s.status === "gm" || s.status === "active" || s.status === "building"
     );
     if (readyStations.length === 0) throw new Error("no destination stations available");
+    await ensurePostcard();
     const stamps = ownedStamps();
     if (stamps.length === 0) throw new Error("no stamps in inventory");
     const stampId = pick(stamps)[0];

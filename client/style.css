@@ -632,6 +632,78 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   flex-wrap: wrap;
   margin: 4px 0 6px;
 }
+.postcard-editor-top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.postcard-editor-top .section-title { margin-bottom: 0; }
+.postcard-stock-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.postcard-stock-row .muted { font-weight: 800; color: var(--ink); }
+.postcard-out-of-stock {
+  padding: 14px;
+  margin: 6px 0 10px;
+  border: 2px dashed var(--line);
+  border-radius: 8px;
+  background: var(--p-white);
+  text-align: center;
+}
+.postcard-out-of-stock .section-title { margin-bottom: 10px; }
+.postcard-buy-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 320px;
+  margin: 0 auto;
+}
+.pocket-special-row { margin: 8px 0 4px; }
+.pocket-special-slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 340px);
+  padding: 8px 10px;
+  background: var(--p-white);
+  border: 2px solid var(--line);
+  border-radius: 8px;
+}
+.pocket-special-icon {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.pocket-special-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pocket-special-count-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pocket-special-count {
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--p-royal);
+}
+.pocket-special-note {
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
 .spin-controls {
   display: inline-flex;
   align-items: center;
