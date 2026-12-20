@@ -267,6 +267,10 @@ function refreshStationSelect() {
     opt.textContent = `${s.id} - ${s.name}${s.status === "building" ? " (building)" : ""}`;
     sel.appendChild(opt);
   }
+  const randomOpt = document.createElement("option");
+  randomOpt.value = "random";
+  randomOpt.textContent = "Random station";
+  sel.appendChild(randomOpt);
   if (prev) sel.value = prev;
 }
 
@@ -723,8 +727,9 @@ $("btnSend").addEventListener("click", async () => {
     setMsg($("letterMsg"), "Affix a postage stamp before sending.", "error");
     return;
   }
-  const toRandom = $("randomStation").checked;
-  const toStationId = Number($("stationSelect").value);
+  const destValue = $("stationSelect").value;
+  const toRandom = destValue === "random";
+  const toStationId = toRandom ? undefined : Number(destValue);
   const reusedLetterId = reusedPocketCard?.letterId || undefined;
   setMsg($("letterMsg"), "Sending postcard...", "");
   const imageData = await composePostcardImage();

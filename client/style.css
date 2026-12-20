@@ -299,7 +299,6 @@ body {
   font-weight: 700;
 }
 .send-row select { padding: 6px 8px; border-radius: 6px; border: 2px solid var(--line); font-family: inherit; max-width: 260px; background: var(--p-white); color: var(--ink); }
-.check { display: flex; align-items: center; gap: 6px; font-weight: 700; }
 
 .btn {
   padding: 9px 14px;
