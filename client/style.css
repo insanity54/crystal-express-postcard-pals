@@ -312,7 +312,6 @@ body {
   cursor: pointer;
   box-shadow: 0 2px 0 var(--p-tan);
 }
-.btn:hover { transform: translateY(-1px); }
 .btn:active { transform: translateY(1px); box-shadow: none; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 .btn.primary { background: var(--p-salmon); color: var(--p-white); border-color: var(--p-rust); box-shadow: 0 2px 0 var(--p-rust); }
@@ -967,7 +966,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .stamp-lift-stack .stamp-lift-btn:hover:not(:disabled),
 .stamp-lift-stack .stamp-lift-btn:focus-visible:not(:disabled) {
   background: transparent;
-  transform: translateY(-1px);
 }
 .stamp-lift-stack .stamp-alpha {
   background-image: url('/assets/stamp.png');
@@ -1637,10 +1635,9 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   line-height: 1.15;
   cursor: pointer;
   box-shadow: inset 0 0 0 1px rgba(255, 236, 39, 0.55), 0 2px 0 rgba(41, 24, 20, 0.55);
-  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  transition: box-shadow 0.08s ease;
 }
 .tab:hover {
-  transform: translateY(-1px);
   background-color: var(--p-peach);
   background-image: linear-gradient(rgba(255, 241, 232, 0.5), rgba(255, 241, 232, 0.5)), url('/assets/ui/parchment.png');
   background-size: auto, 128px 128px;
@@ -1727,7 +1724,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   background-size: auto, 96px 96px;
   box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 var(--p-dk-brown);
 }
-.tool:hover { background-color: var(--p-pale-yellow); transform: translateY(-1px); }
+.tool:hover { background-color: var(--p-pale-yellow); }
 .tool.active {
   border-color: var(--p-rust);
   background-color: var(--p-yellow);
@@ -1785,7 +1782,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   image-rendering: pixelated;
 }
 .btn:hover {
-  transform: translateY(-1px);
   border-image-source: url('/assets/ui/btn_primary.png');
   color: var(--p-yellow);
 }
