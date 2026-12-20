@@ -521,11 +521,6 @@ socket.on("station:update", (s) => {
 socket.on("train:tick", (t) => {
   trainState = t;
   updateTrainFromServer(t);
-  const carrying = t.carrying || 0;
-  const status = t.stoppedAtStationId != null
-    ? `stopped at ${stopName(t.stoppedAtStationId)} (mail: ${carrying})`
-    : `rolling (mail in transit: ${carrying})`;
-  $("trainStatus").textContent = status;
 });
 
 function stopName(id) {
@@ -533,10 +528,6 @@ function stopName(id) {
   if (galleryLoc && id === galleryLoc.id) return galleryLoc.name || "Art Gallery";
   return `station #${id}`;
 }
-
-socket.on("train:stopped", ({ stationId }) => {
-  $("trainStatus").textContent = `stopped at ${stopName(stationId)}`;
-});
 
 socket.on("postage:result", ({ packId, stamps, crystals }) => {
   const pack = postage.packs.find((p) => p.id === packId);

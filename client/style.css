@@ -90,8 +90,6 @@ body {
   border-radius: 8px 8px 0 0;
 }
 .player-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
-.nav-status { display: flex; }
-.nav-status .pill { font-size: 11px; }
 .stat { font-size: 14px; color: var(--ink-soft); }
 .stat-label { font-weight: 700; margin-right: 4px; }
 .stat-val { font-weight: 800; color: var(--ink); font-size: 16px; }
