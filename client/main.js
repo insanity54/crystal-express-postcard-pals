@@ -38,6 +38,17 @@ let reusedPreviousStampId = null;
 let reusedPocketCard = null;
 const POSTCARD_FRAME = new Image();
 POSTCARD_FRAME.src = "/assets/postcard-art-side.png";
+const MAILBOX_ANIM_FRAMES = [1, 2, 3, 4, 5, 6].map(
+  (n) => `/assets/mailbox-close-anim/mailbox-close-anim0${n}.png`
+);
+const mailboxAnimPreload = MAILBOX_ANIM_FRAMES.map((src) => {
+  const img = new Image();
+  img.src = src;
+  return img;
+});
+let mailboxAnimTimer = null;
+let postcardSentResetTimer = null;
+let postcardSentRestoring = false;
 let config = {};
 let selectedStationId = null;
 let selectedLetterId = null;
@@ -557,12 +568,9 @@ socket.on("pocket:editing", (card) => {
 
 socket.on("letter:sent", ({ letterId, fromStationId, toStationId }) => {
   const fromName = stationName(fromStationId ?? currentPerson()?.stationId);
-  resetPostcard();
-  setMsg(
-    $("letterMsg"),
-    `Postcard sent! Waiting in front of ${fromName} for pickup → ${stationName(toStationId)}.`,
-    "ok"
-  );
+  const message = `Postcard sent! Waiting in front of ${fromName} for pickup → ${stationName(toStationId)}.`;
+  setMsg($("letterMsg"), message, "ok");
+  showPostcardSentAnimation(message);
 });
 
 socket.on("letter:incoming", ({ fromName, toStationId }) => {
@@ -719,6 +727,8 @@ $("btnSend").addEventListener("click", async () => {
     stampId: affixedStampId,
   });
 });
+
+$("btnSendAnother")?.addEventListener("click", restorePostcardEditor);
 
 // Shop
 document.querySelectorAll("[data-pack]").forEach((btn) => {
@@ -1324,7 +1334,7 @@ function finishPostcard() {
   updateSendState();
 }
 
-function resetPostcard() {
+function resetPostcard(keepMessage = false) {
   postcardFinished = false;
   affixedStampId = null;
   reusedPreviousStampId = null;
@@ -1347,7 +1357,84 @@ function resetPostcard() {
   refreshStampSelect();
   updateSendState();
   const msg = $("letterMsg");
-  if (msg) setMsg(msg, "", "");
+  if (msg && !keepMessage) setMsg(msg, "", "");
+}
+
+function stopMailboxCloseAnimation() {
+  if (mailboxAnimTimer) {
+    clearInterval(mailboxAnimTimer);
+    mailboxAnimTimer = null;
+  }
+  $("postcardSentOverlay")?.classList.remove("show-button");
+}
+
+function startMailboxCloseAnimation() {
+  stopMailboxCloseAnimation();
+  const imgEl = $("mailboxAnimImg");
+  let frame = 0;
+  if (imgEl) imgEl.src = MAILBOX_ANIM_FRAMES[0];
+  mailboxAnimTimer = setInterval(() => {
+    frame++;
+    if (frame >= MAILBOX_ANIM_FRAMES.length) {
+      clearInterval(mailboxAnimTimer);
+      mailboxAnimTimer = null;
+      $("postcardSentOverlay")?.classList.add("show-button");
+      return;
+    }
+    const el = $("mailboxAnimImg");
+    if (el) el.src = MAILBOX_ANIM_FRAMES[frame];
+  }, 90);
+}
+
+function showPostcardSentAnimation(message) {
+  const tabBody = $("tab-letter");
+  const overlay = $("postcardSentOverlay");
+  const postcardTab = document.querySelector('.tab[data-tab="letter"]');
+  if (postcardTab && !postcardTab.classList.contains("active")) postcardTab.click();
+  if (!tabBody || !overlay) {
+    resetPostcard();
+    setMsg($("letterMsg"), message, "ok");
+    return;
+  }
+  if (postcardSentResetTimer) {
+    clearTimeout(postcardSentResetTimer);
+    postcardSentResetTimer = null;
+  }
+  postcardSentRestoring = false;
+  overlay.classList.remove("leaving");
+  stopMailboxCloseAnimation();
+  tabBody.classList.remove("postcard-sent");
+  tabBody.scrollTop = 0;
+  void tabBody.offsetWidth;
+  tabBody.classList.add("postcard-sent");
+  startMailboxCloseAnimation();
+  postcardSentResetTimer = setTimeout(() => {
+    resetPostcard();
+    setMsg($("letterMsg"), message, "ok");
+    postcardSentResetTimer = null;
+  }, 320);
+}
+
+function restorePostcardEditor() {
+  const tabBody = $("tab-letter");
+  const overlay = $("postcardSentOverlay");
+  if (!tabBody || !overlay) return;
+  if (!tabBody.classList.contains("postcard-sent") || postcardSentRestoring) return;
+  if (!overlay.classList.contains("show-button")) return;
+  postcardSentRestoring = true;
+  stopMailboxCloseAnimation();
+  overlay.classList.add("leaving");
+  if (postcardSentResetTimer) {
+    clearTimeout(postcardSentResetTimer);
+    postcardSentResetTimer = null;
+  }
+  setTimeout(() => {
+    resetPostcard();
+    tabBody.classList.remove("postcard-sent");
+    overlay.classList.remove("leaving");
+    tabBody.scrollTop = 0;
+    postcardSentRestoring = false;
+  }, 270);
 }
 
 async function composePostcardImage() {

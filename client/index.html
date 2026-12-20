@@ -94,6 +94,7 @@
         </div>
 
         <div id="tab-letter" class="tab-body">
+          <div id="postcardEditor" class="postcard-editor">
           <div class="section-title">Draw your postcard</div>
           <div class="paint-toolbar">
             <div class="tool-group">
@@ -146,6 +147,14 @@
             <button id="btnSend" class="btn primary" disabled>Send Postcard</button>
           </div>
           <div id="letterMsg" class="msg"></div>
+          </div>
+
+          <div id="postcardSentOverlay" class="postcard-sent-overlay" aria-hidden="true">
+            <div class="postcard-sent-content">
+              <img id="mailboxAnimImg" class="mailbox-anim-img" alt="Mailbox closing" draggable="false" />
+              <button id="btnSendAnother" class="btn primary send-another-btn" type="button">Send Another Postcard</button>
+            </div>
+          </div>
         </div>
 
         <div id="tab-postage" class="tab-body">
