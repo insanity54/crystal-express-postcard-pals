@@ -1012,6 +1012,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   display: block;
   image-rendering: pixelated;
   transform-origin: center;
+  /* DOM equivalent of Phaser.BlendModes.MULTIPLY: ink darkens the surface below. */
+  mix-blend-mode: multiply;
 }
 
 /* Permanent stamp stack on the postcard postage side */
@@ -1050,6 +1052,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   z-index: 5;
   pointer-events: none;
   image-rendering: pixelated;
+  mix-blend-mode: multiply;
 }
 .cancelled-stamp-card { cursor: default; }
 

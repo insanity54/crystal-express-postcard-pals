@@ -864,6 +864,23 @@ function randomCancelTransform(): CancelTransform {
   return { x: rnd(-4, 4), y: rnd(-4, 4), rot: rnd(-8, 8) };
 }
 
+// Generate a fresh placement, avoiding exact duplicates across postcards so
+// every new postcard gets its own unique translation + rotation.
+function freshCancelTransform(): CancelTransform {
+  const taken = new Set(
+    letters
+      .filter((l) => !!l.cancel)
+      .map((l) => `${l.cancel!.x}|${l.cancel!.y}|${l.cancel!.rot}`)
+  );
+  for (let i = 0; i < 50; i++) {
+    const c = randomCancelTransform();
+    if (!taken.has(`${c.x}|${c.y}|${c.rot}`)) return c;
+  }
+  const c = randomCancelTransform();
+  c.rot = Math.round((c.rot + taken.size * 0.013) * 100) / 100;
+  return c;
+}
+
 function letterStampsOf(l: Letter): string[] {
   return Array.isArray(l.stamps) ? l.stamps.slice() : l.stampId ? [l.stampId] : [];
 }
@@ -875,7 +892,7 @@ function setLetterStamps(l: Letter, stamps: string[]) {
 
 function ensureLetterCancel(l: Letter): CancelTransform {
   if (!l.cancel) {
-    l.cancel = randomCancelTransform();
+    l.cancel = freshCancelTransform();
     saveLetter(l);
   }
   return l.cancel;
@@ -1739,7 +1756,7 @@ io.on("connection", (socket) => {
       imageData,
       stampId: stamp.id,
       stamps: [...oldStamps, stamp.id],
-      cancel: inheritedCancel || randomCancelTransform(),
+      cancel: inheritedCancel || freshCancelTransform(),
       createdAt: Date.now(),
       status: "waiting",
     };
