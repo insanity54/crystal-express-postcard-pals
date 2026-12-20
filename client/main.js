@@ -1584,7 +1584,7 @@ function refreshPocketUI() {
   const postcardCount = $("pocketPostcardsCount");
   if (postcardCount) postcardCount.textContent = String(me?.postcards || 0);
   const postcardSlot = $("pocketPostcardsSlot");
-  if (postcardSlot) postcardSlot.setAttribute("aria-label", `Postcards owned: ${me?.postcards || 0}`);
+  if (postcardSlot) postcardSlot.setAttribute("aria-label", `Blank postcards owned: ${me?.postcards || 0}`);
   if (activeRecycleAnimation?.kind === "pocket") return;
   renderPocketGrid(grid);
 }
