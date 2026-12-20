@@ -49,6 +49,7 @@ const mailboxAnimPreload = MAILBOX_ANIM_FRAMES.map((src) => {
 let mailboxAnimTimer = null;
 let mailboxAnimDelayTimer = null;
 let postcardSentResetTimer = null;
+let postcardSentRestoreTimer = null;
 let postcardSentRestoring = false;
 let config = {};
 let selectedStationId = null;
@@ -367,6 +368,7 @@ function refreshHereUI() {
 // ---------- Tabs ----------
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (btn.dataset.tab !== "letter") dismissPostcardSentState();
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -520,6 +522,9 @@ socket.on("pocket:recycled", ({ slot, rp }) => {
 
 async function loadPocketPostcardIntoEditor(card) {
   if (!card) return;
+  // If the Postcard tab is still showing a previous send's mailbox animation,
+  // dismiss it immediately so the pocketed postcard is not hidden or reset.
+  dismissPostcardSentState({ resetEditor: false });
   // Reset editor state without clearing the canvas yet.
   postcardFinished = false;
   affixedStampId = null;
@@ -1403,6 +1408,28 @@ function startMailboxCloseAnimation(delayMs = 0) {
   }
 }
 
+function dismissPostcardSentState({ resetEditor = true } = {}) {
+  const tabBody = $("tab-letter");
+  const overlay = $("postcardSentOverlay");
+  const wasSent = !!(tabBody && tabBody.classList.contains("postcard-sent"));
+  if (postcardSentResetTimer) {
+    clearTimeout(postcardSentResetTimer);
+    postcardSentResetTimer = null;
+  }
+  if (postcardSentRestoreTimer) {
+    clearTimeout(postcardSentRestoreTimer);
+    postcardSentRestoreTimer = null;
+  }
+  stopMailboxCloseAnimation();
+  if (overlay) overlay.classList.remove("leaving");
+  if (tabBody) {
+    tabBody.classList.remove("postcard-sent");
+    tabBody.scrollTop = 0;
+  }
+  postcardSentRestoring = false;
+  if (resetEditor && wasSent) resetPostcard();
+}
+
 function showPostcardSentAnimation(message) {
   const tabBody = $("tab-letter");
   const overlay = $("postcardSentOverlay");
@@ -1446,7 +1473,8 @@ function restorePostcardEditor() {
     clearTimeout(postcardSentResetTimer);
     postcardSentResetTimer = null;
   }
-  setTimeout(() => {
+  postcardSentRestoreTimer = setTimeout(() => {
+    postcardSentRestoreTimer = null;
     resetPostcard();
     tabBody.classList.remove("postcard-sent");
     overlay.classList.remove("leaving");
