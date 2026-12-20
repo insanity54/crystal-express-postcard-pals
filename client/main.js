@@ -3499,6 +3499,7 @@ function startPhaser() {
           mgSelected = null;
           mgBusy = false;
           mgGameOver = false;
+          resetMgShiftOverlay();
           renderMgGrid();
         },
         get mgGameOver() { return mgGameOver; },
@@ -3601,8 +3602,22 @@ function mgConfig() {
   return { rpPerMatch: 1, bonusPerExtra: 1 };
 }
 
+function resetMgShiftOverlay() {
+  const grid = $("mgGrid");
+  if (grid) {
+    grid.classList.remove("game-over");
+    grid.removeAttribute("aria-disabled");
+  }
+  const overlay = $("mgGameOver");
+  if (overlay) {
+    overlay.classList.remove("show");
+    overlay.setAttribute("aria-hidden", "true");
+  }
+}
+
 function initMinigame() {
   $("btnMgStart").addEventListener("click", startMinigame);
+  resetMgShiftOverlay();
   renderMgGrid();
 }
 
@@ -3612,6 +3627,7 @@ function startMinigame() {
   mgSelected = null;
   mgBusy = false;
   mgGameOver = false;
+  resetMgShiftOverlay();
   mgGrid = makeMgGrid();
   // Ensure a playable opening: no pre-made matches, and at least one swap works.
   let guard = 0;
@@ -3740,11 +3756,31 @@ async function attemptSwap(r1, c1, r2, c2) {
   updateMgHud();
   renderMgGrid();
   if (!hasPossibleMove()) {
-    mgGameOver = true;
-    playMgSound(MG_TASK_COMPLETE_SOUND, 0.85);
-    setMsg($("exchangeMsg"), `No moves left! Task complete — you earned ${mgRpEarnedTotal} RP.`, "ok");
+    finishMgShift();
   }
   mgBusy = false;
+}
+
+function finishMgShift() {
+  if (mgGameOver) return;
+  mgGameOver = true;
+  mgSelected = null;
+  mgDrag = null;
+  mgIgnoreClick = false;
+  clearMgDragHighlight();
+  const grid = $("mgGrid");
+  if (grid) {
+    grid.classList.add("game-over");
+    grid.setAttribute("aria-disabled", "true");
+  }
+  const overlay = $("mgGameOver");
+  if (overlay) {
+    overlay.classList.add("show");
+    overlay.setAttribute("aria-hidden", "false");
+  }
+  playMgSound(MG_TASK_COMPLETE_SOUND, 0.85);
+  socket.emit("minigame:shift-complete");
+  setMsg($("exchangeMsg"), `SHIFT COMPLETE! You earned ${mgRpEarnedTotal} RP and 1 crystal.`, "ok");
 }
 
 function mgCellAtPoint(x, y) {

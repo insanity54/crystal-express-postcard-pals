@@ -2075,6 +2075,14 @@ io.on("connection", (socket) => {
     socket.emit("player:update", p);
   });
 
+  socket.on("minigame:shift-complete", () => {
+    const p = socketPlayer(socket);
+    p.crystals += 1;
+    savePlayer(p);
+    socket.emit("player:update", p);
+    socket.emit("minigame:shift-complete", { crystals: p.crystals });
+  });
+
   socket.on("disconnect", () => {
     const pid = socket.data.playerId as string | undefined;
     if (!pid) return;
