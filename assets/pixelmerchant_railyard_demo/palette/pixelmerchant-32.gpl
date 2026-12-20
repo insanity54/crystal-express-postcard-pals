@@ -1,0 +1,36 @@
+GIMP Palette
+Name: Pixelmerchant-32
+Columns: 8
+#
+ 27  31  59	outline
+244 241 232	white
+184 181 185	stone_1
+134 129 136	stone_2
+ 90  85  96	stone_3
+ 52  50  69	stone_4
+227 179 122	wood_1
+185 130  75	wood_2
+138  90  51	wood_3
+ 94  58  36	wood_4
+ 62  38  24	wood_5
+199 232 106	leaf_1
+140 203  62	leaf_2
+ 91 164  52	leaf_3
+ 58 122  46	leaf_4
+ 35  81  42	leaf_5
+255 138 138	red_1
+232  64  74	red_2
+176  31  58	red_3
+110  21  48	red_4
+255 243 160	gold_1
+255 210  60	gold_2
+224 154  30	gold_3
+156  90  22	gold_4
+217 168 255	violet_1
+168 103 232	violet_2
+114  56 194	violet_3
+ 70  32 127	violet_4
+107 123 168	steel_1
+ 62  76 120	steel_2
+169 185 220	steel_0
+201 104  58	copper

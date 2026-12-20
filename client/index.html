@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Crystal Express: Postcard Pals</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2" sizes="16x16" />
+  <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico?v=2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
+  <link rel="stylesheet" href="/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div id="game-container"></div>
+    <main class="layout">
+      <section class="game-panel">
+        <div class="hint">Click a station, the Post Office, or the Art Gallery to inspect it. Unclaimed plots show foundations — claim one to start building. Gold dot = GM station, green dot = yours, pink dot = Post Office, coral dot = Art Gallery. Visit the Post Office for postage and the Art Gallery to browse its 99 display pedestals.</div>
+      </section>
+
+      <section class="panel side-panel">
+        <header class="topbar">
+          <div class="player-bar">
+            <div class="stat"><span class="stat-label">You</span> <span id="playerName" class="stat-val">...</span></div>
+            <div class="stat crystals"><span class="stat-label">Crystals</span> <span id="crystals" class="stat-val">0</span> <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
+            <div class="stat"><span class="stat-label">RP</span> <span id="rp" class="stat-val">0</span> <img src="/assets/paper.png" alt="Recycled Paper" class="rp-icon" /></div>
+            <div class="stat"><span class="stat-label">Tickets</span> <span id="tickets" class="stat-val">0</span> 🎟️</div>
+            <button id="btnRename" class="btn small">Set name</button>
+          </div>
+          <div class="nav-status">
+            <span id="trainStatus" class="pill">train rolling...</span>
+          </div>
+        </header>
+        <div class="tabs">
+          <button class="tab active" data-tab="here">📍 YOU ARE HERE</button>
+          <button class="tab" data-tab="letter">✉️ Postcard</button>
+          <button class="tab" data-tab="postage">📮 Postage</button>
+          <button class="tab" data-tab="pocket">🎒 Pocket</button>
+          <button class="tab" data-tab="minigame">🧩 Minigame</button>
+          <button class="tab" data-tab="shop"><img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /> Shop</button>
+        </div>
+
+        <div id="tab-here" class="tab-body active">
+          <div class="section-title">📍 YOU ARE HERE</div>
+          <div id="hereLocation" class="station-info">Locating your villager...</div>
+
+          <div id="hereTrainPanel" style="display:none">
+            <div class="section-title">On the Train</div>
+            <div class="station-info">You are riding the train. You can play the train whistle while aboard.</div>
+            <div class="station-actions">
+              <button id="btnWhistle" class="btn primary" type="button">Play Train Whistle</button>
+            </div>
+          </div>
+
+          <div id="hereStationPanel" style="display:none">
+            <div class="section-title">At this station</div>
+            <div id="stationInfo" class="station-info">Station details loading...</div>
+            <div class="station-actions">
+              <button id="btnClaim" class="btn primary" disabled>Claim station (500 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" />)</button>
+              <button id="btnCollect" class="btn" disabled>Check mailbox</button>
+            </div>
+            <div class="section-title">Mailbox</div>
+            <div id="inbox" class="inbox">Click "Check mailbox" while at this station to view delivered postcards.</div>
+            <div id="mailboxMsg" class="msg"></div>
+          </div>
+
+          <div id="herePostOfficePanel" style="display:none">
+            <div class="section-title">At the Post Office</div>
+            <div class="station-info">You are at the Post Office. You can buy postage packs and stamps here.</div>
+            <div class="station-actions">
+              <button id="btnHerePostage" class="btn primary" type="button">Open Postage tab</button>
+            </div>
+          </div>
+
+          <div id="hereGalleryPanel" style="display:none">
+            <div class="section-title">At the Art Gallery</div>
+            <div id="galleryLocation" class="station-info">Checking location...</div>
+            <div id="galleryInfo" class="muted small gallery-info"></div>
+            <div id="galleryPocketPanel" class="gallery-pocket-panel" style="display:none">
+              <div class="section-title">Submit from Pocket</div>
+              <div id="galleryPocketInfo" class="muted small"></div>
+              <div id="galleryPocketGrid" class="pocket-grid gallery-pocket-grid"></div>
+            </div>
+            <div id="gallerySlots" class="gallery-grid"></div>
+            <div id="galleryMsg" class="msg"></div>
+          </div>
+
+          <div class="section-title">Travel</div>
+          <div id="travelInfo" class="station-info">Loading travel info...</div>
+          <div class="travel-row">
+            <label>Destination
+              <select id="travelSelect"></select>
+            </label>
+            <button id="btnTravel" class="btn primary" disabled>Ride train (1 🎟️)</button>
+          </div>
+          <div id="travelMsg" class="msg"></div>
+        </div>
+
+        <div id="tab-letter" class="tab-body">
+          <div class="section-title">Draw your postcard</div>
+          <div class="paint-toolbar">
+            <div class="tool-group">
+              <button class="tool active" data-tool="pencil" title="Pencil">✏️</button>
+              <button class="tool" data-tool="line" title="Line">／</button>
+              <button class="tool" data-tool="rect" title="Rectangle">▭</button>
+              <button class="tool" data-tool="ellipse" title="Ellipse">⬭</button>
+              <button class="tool" data-tool="text" title="Text">T</button>
+              <button class="tool" data-tool="eraser" title="Eraser">🧽</button>
+              <button class="tool" data-tool="fill" title="Fill">🪣</button>
+            </div>
+            <div class="tool-group colors" id="colorPalette">
+              <!-- colors injected by JS -->
+            </div>
+            <div class="tool-group">
+              <label class="size-label">Size <input id="brushSize" type="range" min="1" max="16" value="3"/></label>
+              <button id="btnClear" class="btn small">Clear</button>
+            </div>
+          </div>
+
+          <div class="postcard-stage" id="postcardStage">
+            <div class="postcard-3d" id="postcard3d">
+              <div class="postcard-face postcard-front">
+                <div class="postcard-canvas-wrap">
+                  <canvas id="drawCanvas" width="264" height="176"></canvas>
+                  <input id="textInput" class="text-input-overlay" type="text" placeholder="Type and press Enter" style="display:none" />
+                </div>
+              </div>
+              <div class="postcard-face postcard-back">
+                <div class="postcard-stamp-slot" id="postcardStampSlot" role="button" tabindex="0" title="Choose a stamp" aria-label="Choose a stamp"></div>
+                <select id="stationSelect" class="postcard-select" title="Destination station"></select>
+                <div id="postcardFromText" class="postcard-from"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="postcard-controls">
+            <button id="btnFinish" class="btn primary">Finish Drawing</button>
+            <span id="spinControls" class="spin-controls" style="display:none">
+              <button id="btnSpinArt" class="btn small">◀ Art side</button>
+              <input id="spinSlider" type="range" min="0" max="180" value="0" step="1" />
+              <button id="btnSpinPostage" class="btn small">Postage side ▶</button>
+            </span>
+          </div>
+          <div class="hint postcard-hint" id="postcardHint">Draw on the art side, then press Finish Drawing to turn your postcard over.</div>
+
+          <div class="send-row">
+            <span id="affixStampSummary" class="muted small">Click the stamp box on the postage side to choose a stamp.</span>
+            <label class="check"><input type="checkbox" id="randomStation"/> Random station</label>
+            <button id="btnSend" class="btn primary" disabled>Send Postcard</button>
+          </div>
+          <div id="letterMsg" class="msg"></div>
+        </div>
+
+        <div id="tab-postage" class="tab-body">
+          <div class="section-title">Your Postage Stamps</div>
+          <div id="postageOdds" class="muted small"></div>
+          <div id="stampInventory" class="stamp-grid"></div>
+          <div class="section-title">Post Office Packs</div>
+          <div id="postageLocation" class="station-info">Checking location...</div>
+          <div id="postagePacks" class="pack-cards"></div>
+          <div id="postageMsg" class="msg"></div>
+        </div>
+
+        <div id="tab-pocket" class="tab-body">
+          <div class="section-title">Your Pocket</div>
+          <div id="pocketInfo" class="station-info">Loading pocket...</div>
+          <div id="pocketGrid" class="pocket-grid"></div>
+          <div id="pocketMsg" class="msg"></div>
+        </div>
+
+        <div id="tab-minigame" class="tab-body">
+          <div class="section-title">Train Parts Match (earn Recycled Paper)</div>
+          <div class="minigame-controls">
+            <label>Difficulty
+              <select id="mgDifficulty">
+                <option value="easy">Easy (2x RP)</option>
+                <option value="medium" selected>Medium</option>
+                <option value="hard">Hard (no cascade bonus)</option>
+              </select>
+            </label>
+            <button id="btnMgStart" class="btn primary">Start Game</button>
+            <span class="mg-stat">Score: <b id="mgScore">0</b></span>
+            <span class="mg-stat">RP earned: <b id="mgRp">0</b></span>
+          </div>
+          <div id="mgGrid" class="mg-grid"></div>
+          <div class="hint">Click two adjacent tiles or drag a tile onto its neighbor to swap them and make 3+ in a row/column. Parts: wheel, coal, hard hat, red/green/blue flags. No special powers. No move limit — the round runs until no matches remain.</div>
+          <div class="exchange-row">
+            <button id="btnExchange" class="btn">Exchange 50 RP → 1 Ticket 🎟️</button>
+            <span id="exchangeMsg" class="msg"></span>
+          </div>
+        </div>
+
+        <div id="tab-shop" class="tab-body">
+          <div class="section-title">Crystal Shop</div>
+          <p class="muted">Crystals are used to buy postage packs at the Post Office and open stations (500). Postcards need a postage stamp, not crystals. Purchases go through BTCPayServer.</p>
+          <div class="shop-cards">
+            <div class="shop-card">
+              <div class="shop-amt">300 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
+              <div class="shop-name">Pocket Pack</div>
+              <button class="btn primary" data-pack="p300">Buy with Bitcoin</button>
+            </div>
+            <div class="shop-card featured">
+              <div class="shop-amt">3000 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
+              <div class="shop-name">Conductor Pack</div>
+              <button class="btn primary" data-pack="p3000">Buy with Bitcoin</button>
+            </div>
+            <div class="shop-card">
+              <div class="shop-amt">30000 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
+              <div class="shop-name">Rail Baron Pack</div>
+              <button class="btn primary" data-pack="p30000">Buy with Bitcoin</button>
+            </div>
+          </div>
+          <div id="shopMsg" class="msg"></div>
+          <p class="muted small">Prototype note: BTCPay invoice creation is stubbed server-side; button demonstrates the flow and credits crystals for dev. Wire <code>/api/btcpay/create-invoice</code> to BTCPay Greenfield API for real payments.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Prototype build · 1 loop · 8 stations · Post Office · Art Gallery · real-time train via Socket.IO</span>
+      <span id="connStatus" class="pill">connecting...</span>
+    </footer>
+  </div>
+
+  <div id="letterViewer" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="letterViewerMeta">
+    <div class="modal-card mail-modal-card">
+      <div class="modal-header">
+        <div id="letterViewerMeta" class="modal-title mail-modal-title"></div>
+      </div>
+      <div class="modal-body mail-modal-body">
+        <img id="letterImage" class="mail-modal-image" alt="Postcard art" />
+        <div class="mail-modal-actions">
+          <button id="btnPocket" class="btn primary" type="button">Pocket</button>
+          <button id="btnRecycle" class="btn" type="button">Recycle (+10 RP)</button>
+          <button id="btnCloseLetter" class="btn" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="stampModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="stampModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div id="stampModalTitle" class="modal-title">Choose a stamp</div>
+        <button id="btnCloseStampModal" class="btn small" type="button">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="muted small modal-hint">Pick a stamp from your inventory to affix to the postcard.</div>
+        <div id="stampModalGrid" class="stamp-grid modal-stamp-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

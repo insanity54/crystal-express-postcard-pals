@@ -1,0 +1,29 @@
+PixelMerchant RAILYARD: Top-Down Rail & Logistics Kit (16x16), FREE DEMO: License
+=================================================================================
+Copyright (c) 2026 PixelMerchant
+
+YOU MAY
+- Use these demo assets in personal and commercial projects (games, apps, videos,
+  game jams, prototypes), free of charge, with no royalties.
+- Modify, recolour, cut up and combine them for your project.
+- Use the included Godot and Tiled sample files and scripts (rail_follow.gd,
+  rail_train.gd, sample.gd) in your project, modified or not.
+
+YOU MAY NOT
+- Resell, sublicense or redistribute the assets themselves, original or modified,
+  as an asset pack, tileset, sprite collection, template or similar (free or paid).
+  Link to the itch.io page instead.
+- Claim the assets as your own original work.
+- Use them in NFTs or to train AI/machine-learning models.
+
+CREDIT
+Credit is appreciated but not required, e.g. "Art: PixelMerchant".
+
+AI DISCLOSURE
+The artwork, data files and scripts were made with AI assistance: an AI assistant
+wrote the drawing code (track generated from centrelines, vehicles rendered from
+simple box models, all against a fixed 32-colour palette), and every sprite was then
+reviewed at 4x/8x and corrected. No AI image generator was used, and no existing
+artwork was used as input.
+
+The assets are provided "as is", without warranty of any kind.

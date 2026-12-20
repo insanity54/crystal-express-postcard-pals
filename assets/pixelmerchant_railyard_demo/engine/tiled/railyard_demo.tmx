@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.10.2" orientation="orthogonal" renderorder="right-down" width="16" height="12" tilewidth="16" tileheight="16" infinite="0" nextlayerid="2" nextobjectid="1">
+ <properties>
+  <property name="title" value="RAILYARD free demo: loop with smooth curves + display siding"/>
+  <property name="track_data" value="../../data/track.json"/>
+  <property name="note" value="track layer = rail tiles (smooth curves = 2x2 stamps of part tiles); floor not included (draw any floor below). Tile ids match the full kit sheet."/>
+ </properties>
+ <tileset firstgid="1" source="railyard_demo.tsx"/>
+ <layer id="1" name="track" width="16" height="12">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,62,63,3,3,3,3,3,3,3,3,3,3,66,67,0,
+0,64,65,0,0,0,0,0,0,0,0,0,0,68,69,0,
+0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,
+0,1,0,0,13,3,3,3,3,3,7,0,0,0,1,0,
+0,1,0,0,0,0,0,0,0,0,1,0,0,0,1,0,
+0,1,0,0,0,0,0,0,0,0,10,0,0,0,1,0,
+0,58,59,0,0,0,0,0,0,0,0,0,0,70,71,0,
+0,60,61,3,3,3,3,3,3,3,3,3,3,72,73,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+</map>

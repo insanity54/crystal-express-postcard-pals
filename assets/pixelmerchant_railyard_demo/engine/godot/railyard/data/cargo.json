@@ -1,0 +1,11 @@
+{
+ "pack": "RAILYARD (pixelmerchant) (free demo subset)",
+ "schema_version": 1,
+ "note": "The demo has no cargo wagons (ore hoppers with heaps, flatbed item slots, van door anchors are in the full kit). Kept empty so rail_train.gd runs unchanged.",
+ "ores": {},
+ "items": {},
+ "hopper": {},
+ "flatbed": {},
+ "van": {},
+ "accepts": {}
+}

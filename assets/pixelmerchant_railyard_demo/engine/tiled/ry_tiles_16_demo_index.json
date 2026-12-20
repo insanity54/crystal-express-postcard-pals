@@ -1,0 +1,306 @@
+{
+ "columns": 16,
+ "note": "same ids as the full kit (engine/tiled/ry_tiles_16_index.json there); cells not in the demo are empty",
+ "tiles": [
+  {
+   "id": 0,
+   "name": "ry_track_straight_ns_16",
+   "source": "track/ry_track_straight_ns_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 2,
+   "name": "ry_track_straight_ew_16",
+   "source": "track/ry_track_straight_ew_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 4,
+   "name": "ry_track_curve_ne_16",
+   "source": "track/ry_track_curve_ne_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 5,
+   "name": "ry_track_curve_es_16",
+   "source": "track/ry_track_curve_es_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 6,
+   "name": "ry_track_curve_sw_16",
+   "source": "track/ry_track_curve_sw_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 7,
+   "name": "ry_track_curve_nw_16",
+   "source": "track/ry_track_curve_nw_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 9,
+   "name": "ry_track_end_n_16",
+   "source": "track/ry_track_end_n_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 10,
+   "name": "ry_track_buffer_n_16",
+   "source": "track/ry_track_buffer_n_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 11,
+   "name": "ry_track_end_e_16",
+   "source": "track/ry_track_end_e_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 12,
+   "name": "ry_track_buffer_e_16",
+   "source": "track/ry_track_buffer_e_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 13,
+   "name": "ry_track_end_s_16",
+   "source": "track/ry_track_end_s_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 14,
+   "name": "ry_track_buffer_s_16",
+   "source": "track/ry_track_buffer_s_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 15,
+   "name": "ry_track_end_w_16",
+   "source": "track/ry_track_end_w_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 16,
+   "name": "ry_track_buffer_w_16",
+   "source": "track/ry_track_buffer_w_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 57,
+   "name": "ry_track_bigcurve_ne_tl_16",
+   "source": "track/ry_track_bigcurve_ne_tl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 58,
+   "name": "ry_track_bigcurve_ne_tr_16",
+   "source": "track/ry_track_bigcurve_ne_tr_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 59,
+   "name": "ry_track_bigcurve_ne_bl_16",
+   "source": "track/ry_track_bigcurve_ne_bl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 60,
+   "name": "ry_track_bigcurve_ne_br_16",
+   "source": "track/ry_track_bigcurve_ne_br_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 61,
+   "name": "ry_track_bigcurve_es_tl_16",
+   "source": "track/ry_track_bigcurve_es_tl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 62,
+   "name": "ry_track_bigcurve_es_tr_16",
+   "source": "track/ry_track_bigcurve_es_tr_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 63,
+   "name": "ry_track_bigcurve_es_bl_16",
+   "source": "track/ry_track_bigcurve_es_bl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 64,
+   "name": "ry_track_bigcurve_es_br_16",
+   "source": "track/ry_track_bigcurve_es_br_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 65,
+   "name": "ry_track_bigcurve_sw_tl_16",
+   "source": "track/ry_track_bigcurve_sw_tl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 66,
+   "name": "ry_track_bigcurve_sw_tr_16",
+   "source": "track/ry_track_bigcurve_sw_tr_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 67,
+   "name": "ry_track_bigcurve_sw_bl_16",
+   "source": "track/ry_track_bigcurve_sw_bl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 68,
+   "name": "ry_track_bigcurve_sw_br_16",
+   "source": "track/ry_track_bigcurve_sw_br_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 69,
+   "name": "ry_track_bigcurve_nw_tl_16",
+   "source": "track/ry_track_bigcurve_nw_tl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 70,
+   "name": "ry_track_bigcurve_nw_tr_16",
+   "source": "track/ry_track_bigcurve_nw_tr_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 71,
+   "name": "ry_track_bigcurve_nw_bl_16",
+   "source": "track/ry_track_bigcurve_nw_bl_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 72,
+   "name": "ry_track_bigcurve_nw_br_16",
+   "source": "track/ry_track_bigcurve_nw_br_16.png",
+   "frame": 0,
+   "cell": [
+    0,
+    0
+   ]
+  }
+ ]
+}

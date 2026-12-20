@@ -1,0 +1,1829 @@
+import { createServer } from "node:http";
+import { Server, type Socket } from "socket.io";
+import { readFileSync, existsSync, statSync, mkdirSync } from "node:fs";
+import { join, extname, dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { Database } from "bun:sqlite";
+import { buildTrackPathFromLdtk, type TrackPath } from "../client/track.js";
+
+const PORT = Number(process.env.PORT || 3000);
+const CLIENT_DIR = join(import.meta.dir, "../client");
+const WORLD_FILE = join(CLIENT_DIR, "world/crystal-express.ldtk");
+const POSTAGE_FILE = join(import.meta.dir, "../postage.json");
+
+type StampDef = { id: string; name: string; rarity: string; art: string };
+type RarityDef = { id: string; name: string; weight: number; color: string; stars?: string[] };
+type PackDef = { id: string; name: string; stamps: number; costCrystals: number; description?: string };
+const POSTAGE: { rarities: RarityDef[]; stamps: StampDef[]; packs: PackDef[] } = JSON.parse(
+  readFileSync(POSTAGE_FILE, "utf8")
+);
+const stampById = new Map<string, StampDef>(POSTAGE.stamps.map((s) => [s.id, s]));
+const stampsByRarity = new Map<string, StampDef[]>();
+for (const stamp of POSTAGE.stamps) {
+  const list = stampsByRarity.get(stamp.rarity) || [];
+  list.push(stamp);
+  stampsByRarity.set(stamp.rarity, list);
+}
+
+const POST_OFFICE_ID = -1;
+const GALLERY_ID = -2;
+const GALLERY_SLOTS = 99;
+const GALLERY_SUBMIT_COST = 5;
+const GALLERY_PEDESTAL_MS = 20 * 24 * 60 * 60 * 1000; // 20 days
+const POCKET_SLOTS = 16;
+
+// --- Config ---
+const CRYSTAL_COST_LETTER = 48;
+const CRYSTAL_COST_STATION = 500;
+const RP_PER_TICKET = 50;
+const BUILD_TIME_MS = 5_000;
+const TRAIN_SPEED = 0.00002; // progress per ms around loop (0..1) ~50s per full loop
+const STATION_STOP_MS = 4000;
+const TOTAL_STATIONS = 8;
+
+type Station = {
+  id: number;
+  name: string;
+  t: number; // position on track 0..1
+  nx: number; // unit normal from track point toward the station building
+  ny: number;
+  owner: string | null; // playerId or "GM"
+  status: "gm" | "unclaimed" | "building" | "active";
+  buildEndsAt?: number;
+};
+
+type Letter = {
+  id: string;
+  from: string;
+  fromName: string;
+  fromStationId: number; // station (or Post Office = -1) the sender was at
+  toStationId: number;
+  imageData: string; // data URL of postcard art side
+  stampId: string | null; // affixed postage stamp
+  createdAt: number;
+  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted";
+};
+
+type GalleryEntry = {
+  id: string;
+  from: string; // submitting player id (also credited as the artist on the display card)
+  fromName: string;
+  imageData: string; // composite postcard PNG data URL
+  rating: number; // total crystals committed to this postcard (5 on submission + viewer contributions)
+  submittedAt: number;
+  expiresAt: number;
+  status: "displayed" | "expired";
+  releasedLetterId: string | null;
+};
+
+type PocketCard = {
+  slot: number;
+  letterId: string;
+  from: string;
+  fromName: string;
+  imageData: string;
+  pocketedAt: number;
+};
+
+type Player = {
+  id: string;
+  sessionId: string;
+  name: string;
+  crystals: number;
+  rp: number;
+  tickets: number;
+  stationIds: number[];
+  col: number; // persisted villager appearance / location
+  row: number;
+  stationId: number;
+  ridingTo: number | null;
+  aboard: boolean;
+  stamps: Record<string, number>; // postage stamp inventory (stampId -> count)
+};
+
+type TrainState = {
+  t: number; // position 0..1
+  direction: 1;
+  stoppedAtStationId: number | null;
+  lastStoppedStationId: number | null;
+  stopUntil: number;
+  carryingLetterIds: string[];
+};
+
+// One villager (from villagers.png: 8 villager types x 11 color rows) per connected player.
+// Players stand at a specific station (or ride the train between stations).
+type Person = {
+  id: string;
+  name: string;
+  col: number; // 0..7 villager type column in villagers.png
+  row: number; // 0..10 color row in villagers.png
+  stationId: number; // station where the player stands (last station when aboard)
+  ridingTo: number | null; // destination station while waiting/riding, else null
+  aboard: boolean; // true while the player is on the train
+};
+
+// --- World setup ---
+function readWorldJson(): any | null {
+  try {
+    return JSON.parse(readFileSync(WORLD_FILE, "utf8"));
+  } catch (err) {
+    console.warn("Could not read LDtk world:", err);
+    return null;
+  }
+}
+
+function loadTrackPath(world: any | null): TrackPath | null {
+  if (!world) return null;
+  try {
+    return buildTrackPathFromLdtk(world);
+  } catch (err) {
+    console.warn("Could not trace the track path from the LDtk world:", err);
+    return null;
+  }
+}
+
+// --- Layout-aware station auto-placement ---
+type Rect = { x: number; y: number; w: number; h: number };
+type StationPlacement = { t: number; nx: number; ny: number };
+
+function rectsOverlap(a: Rect, b: Rect, pad = 0): boolean {
+  return (
+    a.x < b.x + b.w + pad &&
+    a.x + a.w > b.x - pad &&
+    a.y < b.y + b.h + pad &&
+    a.y + a.h > b.y - pad
+  );
+}
+
+type LayoutObstacles = {
+  width: number;
+  height: number;
+  trackRects: Rect[];
+  decorRects: Rect[];
+};
+
+function extractLayoutObstacles(world: any | null): LayoutObstacles {
+  const fallback: LayoutObstacles = { width: 416, height: 288, trackRects: [], decorRects: [] };
+  if (!world) return fallback;
+  const level = world.levels?.[0];
+  if (!level) return fallback;
+  const width = Number(level.pxWid) || 416;
+  const height = Number(level.pxHei) || 288;
+  const trackRects: Rect[] = [];
+  const decorRects: Rect[] = [];
+  for (const li of level.layerInstances || []) {
+    if (li.__type === "Tiles" && li.__identifier === "Tracks") {
+      const grid = Number(li.__gridSize) || 16;
+      for (const gt of li.gridTiles || []) {
+        trackRects.push({ x: gt.px[0], y: gt.px[1], w: grid, h: grid });
+      }
+    } else if (
+      li.__type === "Entities" &&
+      (li.__identifier === "Trees" || li.__identifier === "Ponds")
+    ) {
+      for (const ent of li.entityInstances || []) {
+        const w = Number(ent.width) || 0;
+        const h = Number(ent.height) || 0;
+        const piv = Array.isArray(ent.__pivot) ? ent.__pivot : [0, 0];
+        const px = Array.isArray(ent.px) ? ent.px : [0, 0];
+        decorRects.push({ x: px[0] - piv[0] * w, y: px[1] - piv[1] * h, w, h });
+      }
+    }
+  }
+  return { width, height, trackRects, decorRects };
+}
+
+// Collapse the traced centreline into straight runs (constant direction).
+function straightRuns(path: TrackPath): { dx: number; dy: number; len: number; startS: number }[] {
+  const pts = path.points;
+  const segs: { dx: number; dy: number; len: number; startS: number }[] = [];
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-6) continue;
+    segs.push({ dx: (b.x - a.x) / len, dy: (b.y - a.y) / len, len, startS: s });
+    s += len;
+  }
+  const runs: { dx: number; dy: number; len: number; startS: number }[] = [];
+  let cur: (typeof runs)[number] | null = null;
+  for (const seg of segs) {
+    if (cur && Math.abs(cur.dx - seg.dx) < 1e-3 && Math.abs(cur.dy - seg.dy) < 1e-3) {
+      cur.len += seg.len;
+    } else {
+      if (cur) runs.push(cur);
+      cur = { dx: seg.dx, dy: seg.dy, len: seg.len, startS: seg.startS };
+    }
+  }
+  if (cur) runs.push(cur);
+  // Merge a straight run that wraps across the loop start.
+  if (runs.length > 1) {
+    const first = runs[0];
+    const last = runs[runs.length - 1];
+    if (Math.abs(first.dx - last.dx) < 1e-3 && Math.abs(first.dy - last.dy) < 1e-3) {
+      runs[runs.length - 1] = { ...last, len: last.len + first.len };
+      runs.shift();
+    }
+  }
+  return runs;
+}
+
+// Pick station spots along straight sections where a 48x48 building fits beside
+// the track (inside level bounds, clear of rail tiles, decor and other stations),
+// spread around the loop as evenly as possible. Each placement carries its own
+// normal so the building can sit on whichever side is free.
+function computeStationPlacements(
+  path: TrackPath | null,
+  layout: LayoutObstacles,
+  count = TOTAL_STATIONS
+): StationPlacement[] {
+  const fallback = (): StationPlacement[] => {
+    const out: StationPlacement[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = (i + 0.5) / count;
+      let nx = 0;
+      let ny = 1;
+      if (path) {
+        const p = path.pointAt(t * path.length);
+        nx = -p.dy;
+        ny = p.dx;
+      }
+      out.push({ t, nx, ny });
+    }
+    return out;
+  };
+  if (!path || !path.points || path.points.length < 2 || path.length <= 0) return fallback();
+
+  const L = path.length;
+  const runs = straightRuns(path);
+
+  type Cand = StationPlacement & { s: number; side: number; bx: number; by: number; rect: Rect };
+
+  const buildCandidates = (avoidDecor: boolean): Cand[] => {
+    const list: Cand[] = [];
+    const seen = new Set<string>();
+    for (const run of runs) {
+      if (run.len < 8) continue;
+      for (let off = 0; off <= run.len; off += 4) {
+        const sRaw = run.startS + off;
+        const s = ((sRaw % L) + L) % L;
+        const p = path.pointAt(sRaw);
+        for (const side of [1, -1]) {
+          const nx = side * -run.dy;
+          const ny = side * run.dx;
+          const bx = p.x + nx * 32;
+          const by = p.y + ny * 32;
+          const rect: Rect = { x: bx - 24, y: by - 24, w: 48, h: 48 };
+          if (
+            rect.x < 0 ||
+            rect.y < 0 ||
+            rect.x + rect.w > layout.width ||
+            rect.y + rect.h > layout.height
+          ) {
+            continue;
+          }
+          let blocked = false;
+          for (const tr of layout.trackRects) {
+            if (rectsOverlap(rect, tr, -0.75)) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) continue;
+          if (avoidDecor) {
+            for (const dr of layout.decorRects) {
+              if (rectsOverlap(rect, dr, 2)) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) continue;
+          }
+          const key = `${Math.round(bx * 2)},${Math.round(by * 2)},${side}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          list.push({ t: s / L, nx, ny, s, side, bx, by, rect });
+        }
+      }
+    }
+    return list;
+  };
+
+  const pathDist = (a: number, b: number) => {
+    const d = Math.abs(a - b);
+    return Math.min(d, L - d);
+  };
+
+  const trySelect = (cands: Cand[], minPathDist: number, gap: number, seed: Cand): Cand[] | null => {
+    const chosen: Cand[] = [seed];
+    while (chosen.length < count) {
+      let best: Cand | null = null;
+      let bestScore = -Infinity;
+      for (const c of cands) {
+        if (chosen.includes(c)) continue;
+        let ok = true;
+        for (const ch of chosen) {
+          if (pathDist(c.s, ch.s) < minPathDist) {
+            ok = false;
+            break;
+          }
+          if (rectsOverlap(c.rect, ch.rect, gap)) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) continue;
+        let minD = Infinity;
+        for (const ch of chosen) minD = Math.min(minD, pathDist(c.s, ch.s));
+        const score = minD + (c.side === 1 ? 0.01 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+      if (!best) return null;
+      chosen.push(best);
+    }
+    return chosen;
+  };
+
+  const scoreSelection = (sel: Cand[]): number => {
+    const sorted = sel.slice().sort((a, b) => a.s - b.s);
+    const gaps: number[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const a = sorted[i].s;
+      const b = sorted[(i + 1) % sorted.length].s;
+      gaps.push((((b - a) % L) + L) % L);
+    }
+    const minGap = Math.min(...gaps);
+    const avg = L / sorted.length;
+    let variance = 0;
+    for (const g of gaps) variance += (g - avg) ** 2;
+    variance = Math.sqrt(variance / gaps.length);
+    const exterior = sel.filter((c) => c.side !== 1).length;
+    return minGap * 2 - variance - exterior * 2;
+  };
+
+  for (const avoidDecor of [true, false]) {
+    const cands = buildCandidates(avoidDecor);
+    if (cands.length < count) continue;
+    cands.sort((a, b) => a.s - b.s);
+    const seedStep = Math.max(1, Math.floor(cands.length / 24));
+    const seeds: Cand[] = [];
+    for (let i = 0; i < cands.length; i += seedStep) seeds.push(cands[i]);
+
+    let bestSel: Cand[] | null = null;
+    let bestScore = -Infinity;
+    const avg = L / count;
+    const minDistances = [avg * 0.6, avg * 0.45, avg * 0.3, avg * 0.2, avg * 0.1, 0];
+    for (const minD of minDistances) {
+      for (const gap of [8, 4, 0]) {
+        for (const seed of seeds) {
+          const sel = trySelect(cands, minD, gap, seed);
+          if (!sel) continue;
+          const score = scoreSelection(sel);
+          if (score > bestScore) {
+            bestScore = score;
+            bestSel = sel;
+          }
+        }
+      }
+      if (bestSel) break; // strictest spacing that still fits all stations
+    }
+
+    const result = bestSel as Cand[] | null;
+    if (result) {
+      return result
+        .slice()
+        .sort((a, b) => a.s - b.s)
+        .map((c) => ({ t: c.t, nx: c.nx, ny: c.ny }));
+    }
+  }
+
+  return fallback();
+}
+
+const WORLD_DATA = readWorldJson();
+const TRACK_PATH_DATA = loadTrackPath(WORLD_DATA);
+const LAYOUT_DATA = extractLayoutObstacles(WORLD_DATA);
+
+function makeStations(): Station[] {
+  const placements = computeStationPlacements(TRACK_PATH_DATA, LAYOUT_DATA);
+  // 3 GM stations, 5 claimable plots, spread around the 8 station positions.
+  const gmNames: Record<number, string> = { 0: "Grand Central", 3: "Pine Junction", 6: "Harbor Stop" };
+  const list: Station[] = placements.map((pl, i) => {
+    const isGM = i in gmNames;
+    return {
+      id: i,
+      name: isGM ? gmNames[i]! : `Station ${i}`,
+      t: pl.t,
+      nx: pl.nx,
+      ny: pl.ny,
+      owner: isGM ? "GM" : null,
+      status: isGM ? "gm" : "unclaimed",
+    };
+  });
+  return list.sort((a, b) => a.t - b.t).map((s, idx) => ({ ...s, id: idx }));
+}
+
+const stations: Station[] = makeStations();
+
+// --- Post Office: one extra building placed beside the tracks like a station ---
+type LocationDef = { id: number; name: string; t: number; nx: number; ny: number };
+
+function computePostOfficePlacement(
+  path: TrackPath | null,
+  layout: LayoutObstacles,
+  stationList: Station[]
+): { t: number; nx: number; ny: number } {
+  if (!path || !path.points || path.points.length < 2 || path.length <= 0) {
+    return { t: 0.25, nx: 1, ny: 0 };
+  }
+  const L = path.length;
+  const FOOTPRINT = 36;
+  const half = FOOTPRINT / 2;
+  const stationRects: Rect[] = stationList.map((s) => {
+    const p = path.pointAt(s.t * L);
+    const bx = Math.round(p.x + s.nx * 32);
+    const by = Math.round(p.y + s.ny * 32);
+    return { x: bx - 24, y: by - 24, w: 48, h: 48 };
+  });
+  const stationCenters = stationRects.map((r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 }));
+
+  let best: { t: number; nx: number; ny: number } | null = null;
+  let bestScore = -Infinity;
+  for (let s = 0; s < L; s += 1) {
+    const p = path.pointAt(s);
+    const pPrev = path.pointAt(s - 1);
+    const pNext = path.pointAt(s + 1);
+    let dx = pNext.x - pPrev.x;
+    let dy = pNext.y - pPrev.y;
+    const dl = Math.hypot(dx, dy);
+    if (dl < 1e-6) continue;
+    dx /= dl;
+    dy /= dl;
+    // Only near-straight track sections (same criteria as station placement).
+    const a = path.pointAt(s - 4);
+    const b = path.pointAt(s + 4);
+    const ax = b.x - a.x;
+    const ay = b.y - a.y;
+    const al = Math.hypot(ax, ay) || 1;
+    const straight = Math.abs((ax / al) * dx + (ay / al) * dy);
+    if (straight < 0.995) continue;
+    for (const side of [1, -1]) {
+      const nx = side * -dy;
+      const ny = side * dx;
+      const bx = Math.round(p.x + nx * 32);
+      const by = Math.round(p.y + ny * 32);
+      const rect: Rect = { x: bx - half, y: by - half, w: FOOTPRINT, h: FOOTPRINT };
+      if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > layout.width || rect.y + rect.h > layout.height) {
+        continue;
+      }
+      if (layout.trackRects.some((tr) => rectsOverlap(rect, tr, -0.75))) continue;
+      if (layout.decorRects.some((dr) => rectsOverlap(rect, dr, 2))) continue;
+      if (stationRects.some((sr) => rectsOverlap(rect, sr, 8))) continue;
+      let minD = Infinity;
+      for (const c of stationCenters) {
+        minD = Math.min(minD, Math.hypot(c.x - bx, c.y - by));
+      }
+      const t = s / L;
+      const score = minD + straight * 2 + (side === 1 ? 0.001 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { t, nx, ny };
+      }
+    }
+  }
+  if (best) return best;
+  // Last-resort fallback: keep clear of station centers.
+  const p = path.pointAt(0.25 * L);
+  return { t: 0.25, nx: -p.dy, ny: p.dx };
+}
+
+const postOffice: LocationDef = {
+  id: POST_OFFICE_ID,
+  name: "Post Office",
+  ...computePostOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations),
+};
+
+function computeGalleryPlacement(
+  path: TrackPath | null,
+  layout: LayoutObstacles,
+  stationList: Station[],
+  po: LocationDef
+): { t: number; nx: number; ny: number } {
+  if (!path || !path.points || path.points.length < 2 || path.length <= 0) {
+    return { t: 0.84, nx: 0, ny: -1 };
+  }
+  const L = path.length;
+  const FOOTPRINT = 32;
+  const half = FOOTPRINT / 2;
+  const fixed: { rect: Rect; cx: number; cy: number }[] = [];
+  for (const s of stationList) {
+    const p = path.pointAt(s.t * L);
+    const bx = Math.round(p.x + s.nx * 32);
+    const by = Math.round(p.y + s.ny * 32);
+    fixed.push({ rect: { x: bx - 24, y: by - 24, w: 48, h: 48 }, cx: bx, cy: by });
+  }
+  {
+    const p = path.pointAt(po.t * L);
+    const bx = Math.round(p.x + po.nx * 32);
+    const by = Math.round(p.y + po.ny * 32);
+    fixed.push({ rect: { x: bx - 18, y: by - 18, w: 36, h: 36 }, cx: bx, cy: by });
+  }
+
+  let best: { t: number; nx: number; ny: number } | null = null;
+  let bestScore = -Infinity;
+  for (let s = 0; s < L; s += 1) {
+    const p = path.pointAt(s);
+    const pPrev = path.pointAt(s - 1);
+    const pNext = path.pointAt(s + 1);
+    let dx = pNext.x - pPrev.x;
+    let dy = pNext.y - pPrev.y;
+    const dl = Math.hypot(dx, dy);
+    if (dl < 1e-6) continue;
+    dx /= dl;
+    dy /= dl;
+    const a = path.pointAt(s - 4);
+    const b = path.pointAt(s + 4);
+    const ax = b.x - a.x;
+    const ay = b.y - a.y;
+    const al = Math.hypot(ax, ay) || 1;
+    const straight = Math.abs((ax / al) * dx + (ay / al) * dy);
+    if (straight < 0.995) continue;
+    for (const side of [1, -1]) {
+      const nx = side * -dy;
+      const ny = side * dx;
+      const bx = Math.round(p.x + nx * 32);
+      const by = Math.round(p.y + ny * 32);
+      const rect: Rect = { x: bx - half, y: by - half, w: FOOTPRINT, h: FOOTPRINT };
+      // Keep a 2px margin from the level bounds so the gallery is not clipped.
+      if (
+        rect.x < 2 ||
+        rect.y < 2 ||
+        rect.x + rect.w > layout.width - 2 ||
+        rect.y + rect.h > layout.height - 2
+      ) {
+        continue;
+      }
+      if (layout.trackRects.some((tr) => rectsOverlap(rect, tr, -0.75))) continue;
+      if (layout.decorRects.some((dr) => rectsOverlap(rect, dr, 2))) continue;
+      if (fixed.some((f) => rectsOverlap(rect, f.rect, 4))) continue;
+      let minD = Infinity;
+      for (const f of fixed) {
+        minD = Math.min(minD, Math.hypot(f.cx - bx, f.cy - by));
+      }
+      const t = s / L;
+      const score = minD + straight * 2 + (side === 1 ? 0.001 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { t, nx, ny };
+      }
+    }
+  }
+  if (best) return best;
+  return { t: 0.84, nx: 0, ny: -1 };
+}
+
+const artGallery: LocationDef = {
+  id: GALLERY_ID,
+  name: "Art Gallery",
+  ...computeGalleryPlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice),
+};
+
+function placeById(id: number): LocationDef | undefined {
+  if (id === POST_OFFICE_ID) return postOffice;
+  if (id === GALLERY_ID) return artGallery;
+  const s = stations.find((st) => st.id === id);
+  return s ? { id: s.id, name: s.name, t: s.t, nx: s.nx, ny: s.ny } : undefined;
+}
+
+function placeName(id: number): string {
+  return placeById(id)?.name || `Station #${id}`;
+}
+
+// --- SQLite persistence -----------------------------------------------------
+// DATA IS PRECIOUS: this database file must never be deleted or truncated.
+// We only ever CREATE TABLE IF NOT EXISTS, INSERT and UPDATE (via upsert).
+const DATA_DIR = process.env.DATA_DIR || join(import.meta.dir, "../data");
+const DB_PATH = process.env.DB_PATH || join(DATA_DIR, "crystal-express.sqlite");
+mkdirSync(dirname(DB_PATH), { recursive: true });
+const db = new Database(DB_PATH);
+db.exec("PRAGMA journal_mode = WAL;");
+db.exec("PRAGMA synchronous = FULL;");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS players (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    crystals INTEGER NOT NULL,
+    rp INTEGER NOT NULL,
+    tickets INTEGER NOT NULL,
+    col INTEGER NOT NULL,
+    row INTEGER NOT NULL,
+    station_id INTEGER NOT NULL,
+    riding_to INTEGER,
+    aboard INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS stations (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    owner TEXT,
+    status TEXT NOT NULL,
+    build_ends_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS letters (
+    id TEXT PRIMARY KEY,
+    from_player TEXT NOT NULL,
+    from_name TEXT NOT NULL,
+    from_station_id INTEGER NOT NULL,
+    to_station_id INTEGER NOT NULL,
+    image_data TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    status TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS world_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS player_stamps (
+    player_id TEXT NOT NULL,
+    stamp_id TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (player_id, stamp_id)
+  );
+  CREATE TABLE IF NOT EXISTS gallery_entries (
+    id TEXT PRIMARY KEY,
+    from_player TEXT NOT NULL,
+    from_name TEXT NOT NULL,
+    image_data TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    submitted_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    released_letter_id TEXT
+  );
+  CREATE TABLE IF NOT EXISTS player_pocket (
+    player_id TEXT NOT NULL,
+    slot INTEGER NOT NULL,
+    letter_id TEXT,
+    active INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (player_id, slot)
+  );
+`);
+
+// Additive migration (never drops/rewrites existing data): add stamp_id to letters if missing.
+const letterCols = db.query("PRAGMA table_info(letters)").all() as { name: string }[];
+if (!letterCols.some((c) => c.name === "stamp_id")) {
+  db.exec("ALTER TABLE letters ADD COLUMN stamp_id TEXT");
+}
+
+type PlayerRow = {
+  id: string;
+  session_id: string;
+  name: string;
+  crystals: number;
+  rp: number;
+  tickets: number;
+  col: number;
+  row: number;
+  station_id: number;
+  riding_to: number | null;
+  aboard: number;
+};
+type StationRow = {
+  id: number;
+  name: string;
+  owner: string | null;
+  status: string;
+  build_ends_at: number | null;
+};
+type LetterRow = {
+  id: string;
+  from_player: string;
+  from_name: string;
+  from_station_id: number;
+  to_station_id: number;
+  image_data: string;
+  created_at: number;
+  status: string;
+  stamp_id: string | null;
+};
+type GalleryEntryRow = {
+  id: string;
+  from_player: string;
+  from_name: string;
+  image_data: string;
+  rating: number;
+  submitted_at: number;
+  expires_at: number;
+  status: string;
+  released_letter_id: string | null;
+};
+type PocketRow = {
+  slot: number;
+  letter_id: string | null;
+  active: number;
+  updated_at: number;
+};
+
+const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
+const insertPlayerStmt = db.query(
+  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, col, row, station_id, riding_to, aboard, created_at, last_seen_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+);
+const updatePlayerStmt = db.query(
+  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, last_seen_at = ?
+   WHERE id = ?`
+);
+const upsertStationStmt = db.query(
+  `INSERT INTO stations (id, name, owner, status, build_ends_at) VALUES (?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, status = excluded.status, build_ends_at = excluded.build_ends_at`
+);
+const getStationStmt = db.query("SELECT * FROM stations WHERE id = ?");
+const upsertLetterStmt = db.query(
+  `INSERT INTO letters (id, from_player, from_name, from_station_id, to_station_id, image_data, created_at, status, stamp_id)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, status = excluded.status, stamp_id = excluded.stamp_id`
+);
+const getPlayerStampsStmt = db.query("SELECT stamp_id, count FROM player_stamps WHERE player_id = ?");
+const upsertStampCountStmt = db.query(
+  `INSERT INTO player_stamps (player_id, stamp_id, count) VALUES (?, ?, ?)
+   ON CONFLICT(player_id, stamp_id) DO UPDATE SET count = excluded.count`
+);
+const allLettersStmt = db.query("SELECT * FROM letters ORDER BY created_at ASC");
+const allGalleryStmt = db.query("SELECT * FROM gallery_entries ORDER BY submitted_at ASC");
+const getPocketStmt = db.query(
+  "SELECT slot, letter_id, active, updated_at FROM player_pocket WHERE player_id = ? AND active = 1 ORDER BY slot ASC"
+);
+const upsertPocketStmt = db.query(
+  `INSERT INTO player_pocket (player_id, slot, letter_id, active, updated_at) VALUES (?, ?, ?, ?, ?)
+   ON CONFLICT(player_id, slot) DO UPDATE SET letter_id = excluded.letter_id, active = excluded.active, updated_at = excluded.updated_at`
+);
+const upsertGalleryStmt = db.query(
+  `INSERT INTO gallery_entries (id, from_player, from_name, image_data, rating, submitted_at, expires_at, status, released_letter_id)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, rating = excluded.rating, status = excluded.status, released_letter_id = excluded.released_letter_id`
+);
+const getWorldStmt = db.query("SELECT value FROM world_state WHERE key = ?");
+const setWorldStmt = db.query(
+  "INSERT INTO world_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+);
+
+const players = new Map<string, Player>(); // by stable player id (connected/known this run)
+const people = new Map<string, Person>(); // by player id (connected sockets only)
+const socketsByPlayer = new Map<string, Set<string>>();
+const playerRoom = (id: string) => `player:${id}`;
+
+const letters: Letter[] = ((allLettersStmt.all() as unknown) as LetterRow[]).map((r) => ({
+  id: r.id,
+  from: r.from_player,
+  fromName: r.from_name,
+  fromStationId: r.from_station_id,
+  toStationId: r.to_station_id,
+  imageData: r.image_data,
+  createdAt: r.created_at,
+  status: r.status as Letter["status"],
+  stampId: r.stamp_id ?? null,
+}));
+
+const galleryEntries: GalleryEntry[] = ((allGalleryStmt.all() as unknown) as GalleryEntryRow[]).map((r) => ({
+  id: r.id,
+  from: r.from_player,
+  fromName: r.from_name,
+  imageData: r.image_data,
+  rating: r.rating,
+  submittedAt: r.submitted_at,
+  expiresAt: r.expires_at,
+  status: r.status === "expired" ? "expired" : "displayed",
+  releasedLetterId: r.released_letter_id ?? null,
+}));
+
+function loadTrainT(): number {
+  const row = getWorldStmt.get("train_t") as { value: string } | null;
+  const t = row ? Number(row.value) : 0;
+  return Number.isFinite(t) ? (((t % 1) + 1) % 1) : 0;
+}
+
+const train: TrainState = {
+  t: loadTrainT(),
+  direction: 1,
+  stoppedAtStationId: null,
+  lastStoppedStationId: null,
+  stopUntil: 0,
+  carryingLetterIds: [],
+};
+
+function savePlayer(p: Player) {
+  updatePlayerStmt.run(
+    p.name,
+    p.crystals,
+    p.rp,
+    p.tickets,
+    p.col,
+    p.row,
+    p.stationId,
+    p.ridingTo,
+    p.aboard ? 1 : 0,
+    Date.now(),
+    p.id
+  );
+}
+
+function saveStation(s: Station) {
+  upsertStationStmt.run(s.id, s.name, s.owner, s.status, s.buildEndsAt ?? null);
+}
+
+function saveLetter(l: Letter) {
+  upsertLetterStmt.run(
+    l.id,
+    l.from,
+    l.fromName,
+    l.fromStationId,
+    l.toStationId,
+    l.imageData,
+    l.createdAt,
+    l.status,
+    l.stampId ?? null
+  );
+}
+
+function saveGalleryEntry(e: GalleryEntry) {
+  upsertGalleryStmt.run(
+    e.id,
+    e.from,
+    e.fromName,
+    e.imageData,
+    e.rating,
+    e.submittedAt,
+    e.expiresAt,
+    e.status,
+    e.releasedLetterId
+  );
+}
+
+function pocketCardsFor(playerId: string): (PocketCard | null)[] {
+  const slots: (PocketCard | null)[] = new Array(POCKET_SLOTS).fill(null);
+  for (const row of getPocketStmt.all(playerId) as PocketRow[]) {
+    if (!Number.isInteger(row.slot) || row.slot < 0 || row.slot >= POCKET_SLOTS) continue;
+    const letter = letters.find((l) => l.id === row.letter_id);
+    if (!letter || letter.status !== "pocketed") continue;
+    slots[row.slot] = {
+      slot: row.slot,
+      letterId: letter.id,
+      from: letter.from,
+      fromName: letter.fromName,
+      imageData: letter.imageData,
+      pocketedAt: row.updated_at,
+    };
+  }
+  return slots;
+}
+
+function savePocketSlot(playerId: string, slot: number, letterId: string | null, active: boolean) {
+  upsertPocketStmt.run(playerId, slot, letterId, active ? 1 : 0, Date.now());
+}
+
+function inboxForStation(stationId: number): Letter[] {
+  return letters.filter(
+    (l) => l.toStationId === stationId && (l.status === "delivered" || l.status === "opened")
+  );
+}
+
+function playerAtLocation(playerId: string, locationId: number): boolean {
+  const person = people.get(playerId);
+  return !!person && !person.aboard && person.stationId === locationId;
+}
+
+function setStampCount(playerId: string, stampId: string, count: number) {
+  upsertStampCountStmt.run(playerId, stampId, Math.max(0, Math.floor(count)));
+}
+
+function sortedGalleryEntries(now = Date.now()): GalleryEntry[] {
+  return galleryEntries
+    .filter((e) => e.status === "displayed" && e.expiresAt > now)
+    .sort((a, b) => {
+      if (b.rating !== a.rating) return b.rating - a.rating;
+      if (a.submittedAt !== b.submittedAt) return a.submittedAt - b.submittedAt;
+      return a.id.localeCompare(b.id);
+    });
+}
+
+function galleryState() {
+  const active = sortedGalleryEntries();
+  const slots: (null | {
+    id: string;
+    slot: number;
+    from: string;
+    fromName: string;
+    imageData: string;
+    rating: number;
+    submittedAt: number;
+    expiresAt: number;
+  })[] = new Array(GALLERY_SLOTS).fill(null);
+  active.slice(0, GALLERY_SLOTS).forEach((e, i) => {
+    slots[i] = {
+      id: e.id,
+      slot: i,
+      from: e.from,
+      fromName: e.fromName,
+      imageData: e.imageData,
+      rating: e.rating,
+      submittedAt: e.submittedAt,
+      expiresAt: e.expiresAt,
+    };
+  });
+  return {
+    slots,
+    totalSlots: GALLERY_SLOTS,
+    activeCount: active.length,
+    submitCostCrystals: GALLERY_SUBMIT_COST,
+    pedestalMs: GALLERY_PEDESTAL_MS,
+    now: Date.now(),
+  };
+}
+
+function emitGalleryUpdate() {
+  const state = galleryState();
+  const sent = new Set<string>();
+  for (const person of people.values()) {
+    if (person.stationId !== GALLERY_ID || person.aboard || sent.has(person.id)) continue;
+    sent.add(person.id);
+    io.to(playerRoom(person.id)).emit("gallery:state", state);
+  }
+}
+
+// After 20 days on a pedestal, the postcard is sent to a random active/GM station
+// through the normal train mail flow (waiting at the gallery for pickup).
+function expireGalleryEntries(now = Date.now()): boolean {
+  let changed = false;
+  for (const e of galleryEntries) {
+    if (e.status !== "displayed" || e.expiresAt > now) continue;
+    e.status = "expired";
+    const candidates = stations.filter(
+      (s) => s.status === "gm" || s.status === "active" || s.status === "building"
+    );
+    const pool = candidates.length > 0 ? candidates : stations;
+    const dest = pool[Math.floor(Math.random() * pool.length)] || stations[0];
+    const letter: Letter = {
+      id: randomUUID(),
+      from: e.from,
+      fromName: e.fromName,
+      fromStationId: GALLERY_ID,
+      toStationId: dest ? dest.id : 0,
+      imageData: e.imageData,
+      stampId: null,
+      createdAt: now,
+      status: "waiting",
+    };
+    e.releasedLetterId = letter.id;
+    letters.push(letter);
+    saveLetter(letter);
+    saveGalleryEntry(e);
+    changed = true;
+    if (dest && dest.owner && dest.owner !== "GM") {
+      io.to(playerRoom(dest.owner)).emit("letter:incoming", {
+        letterId: letter.id,
+        fromName: e.fromName,
+        toStationId: dest.id,
+      });
+    }
+  }
+  if (changed) {
+    broadcastMail();
+    emitGalleryUpdate();
+    io.emit("mail:count", { count: letters.filter((l) => l.status === "in_transit").length });
+  }
+  return changed;
+}
+
+function saveTrainT() {
+  setWorldStmt.run("train_t", String(train.t));
+}
+
+// Overlay persisted station ownership/status/names on the LDtk-derived stations.
+function syncStationsWithDb() {
+  for (const s of stations) {
+    const row = getStationStmt.get(s.id) as StationRow | null;
+    if (!row) {
+      saveStation(s);
+      continue;
+    }
+    s.name = row.name;
+    s.owner = row.owner;
+    s.status = row.status as Station["status"];
+    s.buildEndsAt = row.build_ends_at ?? undefined;
+    if (s.status === "building" && !s.buildEndsAt) s.status = "active";
+  }
+}
+
+function personFromPlayer(p: Player): Person {
+  return {
+    id: p.id,
+    name: p.name,
+    col: p.col,
+    row: p.row,
+    stationId: p.stationId,
+    ridingTo: p.ridingTo,
+    aboard: p.aboard,
+  };
+}
+
+function persistPerson(person: Person) {
+  const p = players.get(person.id);
+  if (!p) return;
+  p.name = person.name;
+  p.col = person.col;
+  p.row = person.row;
+  p.stationId = person.stationId;
+  p.ridingTo = person.ridingTo;
+  p.aboard = person.aboard;
+  savePlayer(p);
+}
+
+function playerFromRow(row: PlayerRow): Player {
+  const gmStations = stations.filter((s) => s.status === "gm");
+  const fallback = gmStations[0] ?? stations[0];
+  let stationId = row.station_id;
+  if (!placeById(stationId)) stationId = fallback?.id ?? 0;
+  let ridingTo = row.riding_to;
+  if (ridingTo != null && !placeById(ridingTo)) ridingTo = null;
+  let aboard = !!row.aboard;
+  if (aboard && ridingTo == null) aboard = false;
+  const stamps: Record<string, number> = {};
+  for (const sr of getPlayerStampsStmt.all(row.id) as { stamp_id: string; count: number }[]) {
+    if (sr.count > 0 && stampById.has(sr.stamp_id)) stamps[sr.stamp_id] = sr.count;
+  }
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    name: row.name,
+    crystals: row.crystals,
+    rp: row.rp,
+    tickets: row.tickets,
+    stationIds: stations.filter((s) => s.owner === row.id).map((s) => s.id),
+    col: Math.max(0, Math.min(7, row.col)),
+    row: Math.max(0, Math.min(10, row.row)),
+    stationId,
+    ridingTo,
+    aboard,
+    stamps,
+  };
+}
+
+function createPlayer(sessionId: string | null): Player {
+  const id = randomUUID();
+  const sid = sessionId || randomUUID();
+  const gmStations = stations.filter((s) => s.status === "gm");
+  const pool = gmStations.length > 0 ? gmStations : stations;
+  const counts = new Map<number, number>();
+  for (const p of people.values()) {
+    counts.set(p.stationId, (counts.get(p.stationId) || 0) + 1);
+  }
+  let minCount = Infinity;
+  for (const s of pool) minCount = Math.min(minCount, counts.get(s.id) || 0);
+  const choices = pool.filter((s) => (counts.get(s.id) || 0) === minCount);
+  const start = choices[Math.floor(Math.random() * choices.length)] ?? stations[0];
+
+  const p: Player = {
+    id,
+    sessionId: sid,
+    name: `Player-${id.slice(0, 4)}`,
+    crystals: 1000, // starter crystals for testing
+    rp: 100, // starter recycled paper for testing
+    tickets: 0,
+    stationIds: [],
+    col: Math.floor(Math.random() * 8),
+    row: Math.floor(Math.random() * 11),
+    stationId: start?.id ?? 0,
+    ridingTo: null,
+    aboard: false,
+    stamps: {},
+  };
+  const now = Date.now();
+  insertPlayerStmt.run(
+    p.id,
+    p.sessionId,
+    p.name,
+    p.crystals,
+    p.rp,
+    p.tickets,
+    p.col,
+    p.row,
+    p.stationId,
+    p.ridingTo,
+    p.aboard ? 1 : 0,
+    now,
+    now
+  );
+  return p;
+}
+
+function findOrCreatePlayer(sessionId: string | null): Player {
+  const row = sessionId ? (findPlayerBySessionStmt.get(sessionId) as PlayerRow | null) : null;
+  if (row) return playerFromRow(row);
+  return createPlayer(sessionId);
+}
+
+function socketPlayer(socket: Socket): Player {
+  const p = players.get(socket.data.playerId);
+  if (!p) throw new Error("player not loaded");
+  return p;
+}
+
+function peopleList(): Person[] {
+  return Array.from(people.values());
+}
+
+// Letters waiting at their origin station to be picked up by the train.
+function mailSummary(): { waiting: Record<number, number> } {
+  const waiting: Record<number, number> = {};
+  for (const l of letters) {
+    if (l.status === "waiting") {
+      waiting[l.fromStationId] = (waiting[l.fromStationId] || 0) + 1;
+    }
+  }
+  return { waiting };
+}
+
+function broadcastMail() {
+  io.emit("mail:update", mailSummary());
+}
+
+syncStationsWithDb();
+
+function stationById(id: number): Station | undefined {
+  return stations.find((s) => s.id === id);
+}
+
+// Called whenever the train stops at a station:
+// - delivers in-transit letters addressed here
+// - picks up waiting letters created here
+// - lets riding players off and waiting players on
+function handleTrainStop(stationId: number) {
+  let lettersChanged = false;
+  for (const l of letters) {
+    if (l.status === "in_transit" && l.toStationId === stationId) {
+      l.status = "delivered";
+      saveLetter(l);
+      lettersChanged = true;
+    } else if (l.status === "waiting" && l.fromStationId === stationId) {
+      l.status = "in_transit";
+      saveLetter(l);
+      lettersChanged = true;
+    }
+  }
+
+  const stationName = placeName(stationId);
+  let peopleChanged = false;
+  for (const person of people.values()) {
+    if (person.aboard && person.ridingTo === stationId) {
+      // Arrived at their destination station.
+      person.stationId = stationId;
+      person.ridingTo = null;
+      person.aboard = false;
+      persistPerson(person);
+      peopleChanged = true;
+      io.to(playerRoom(person.id)).emit("travel:update", { message: `Arrived at ${stationName}!` });
+    } else if (!person.aboard && person.ridingTo != null && person.stationId === stationId) {
+      // Boarding the train at their current station.
+      person.aboard = true;
+      persistPerson(person);
+      peopleChanged = true;
+      const destName = placeName(person.ridingTo);
+      io.to(playerRoom(person.id)).emit("travel:update", { message: `All aboard! Riding the train to ${destName}.` });
+    }
+  }
+
+  if (lettersChanged) broadcastMail();
+  if (peopleChanged) io.emit("people:update", peopleList());
+  return lettersChanged || peopleChanged;
+}
+
+function distanceForward(from: number, to: number) {
+  // forward distance along the loop from `from` to `to`
+  return (to - from + 1) % 1;
+}
+
+// --- Train simulation ---
+let lastTick = Date.now();
+function tick() {
+  const now = Date.now();
+  const dt = Math.min(now - lastTick, 500); // clamp to avoid huge jumps after pause
+  lastTick = now;
+
+  // finish builds
+  for (const s of stations) {
+    if (s.status === "building" && s.buildEndsAt && now >= s.buildEndsAt) {
+      s.status = "active";
+      delete s.buildEndsAt;
+      saveStation(s);
+      io.emit("station:update", s);
+    }
+  }
+
+  if (train.stoppedAtStationId !== null) {
+    if (now >= train.stopUntil) {
+      // nudge past current stop so we don't immediately re-trigger it
+      const stopped = placeById(train.stoppedAtStationId);
+      train.lastStoppedStationId = train.stoppedAtStationId;
+      train.t = (((stopped?.t ?? train.t) + 0.002) % 1);
+      train.stoppedAtStationId = null;
+      train.stopUntil = 0;
+    }
+    return;
+  }
+
+  const prevT = train.t;
+  train.t = (train.t + TRAIN_SPEED * dt) % 1;
+
+  // find stops crossed this tick (in forward direction): stations + post office
+  type StopPoint = { id: number; t: number; station?: Station };
+  const stopPoints: StopPoint[] = stations.map((s) => ({ id: s.id, t: s.t, station: s }));
+  stopPoints.push({ id: postOffice.id, t: postOffice.t });
+  stopPoints.push({ id: artGallery.id, t: artGallery.t });
+
+  let chosen: StopPoint | null = null;
+  let chosenDist = Infinity;
+  const moved = distanceForward(prevT, train.t);
+  for (const loc of stopPoints) {
+    const d = distanceForward(prevT, loc.t);
+    // crossed if the stop lies within the segment we moved this tick (small epsilon)
+    const crossed = d <= moved + 0.000001;
+    if (!crossed) continue;
+    // don't immediately re-stop at the stop we just left
+    if (train.lastStoppedStationId === loc.id && d < 0.003) continue;
+
+    const hasDelivery = letters.some(
+      (l) => l.status === "in_transit" && l.toStationId === loc.id
+    );
+    const hasMailPickup = letters.some(
+      (l) => l.status === "waiting" && l.fromStationId === loc.id
+    );
+    const hasRiders = Array.from(people.values()).some((p) =>
+      p.aboard ? p.ridingTo === loc.id : p.ridingTo != null && p.stationId === loc.id
+    );
+    const isActive = loc.station
+      ? loc.station.status === "gm" || loc.station.status === "active" || loc.station.status === "building"
+      : false;
+    if (isActive || hasDelivery || hasMailPickup || hasRiders) {
+      if (d < chosenDist) {
+        chosenDist = d;
+        chosen = loc;
+      }
+    }
+  }
+
+  // clear lastStopped once we've moved far enough away
+  if (train.lastStoppedStationId !== null) {
+    const last = placeById(train.lastStoppedStationId);
+    if (last && distanceForward(last.t, train.t) > 0.01) {
+      train.lastStoppedStationId = null;
+    }
+  }
+
+  if (chosen) {
+    train.t = chosen.t;
+    train.stoppedAtStationId = chosen.id;
+    train.stopUntil = now + STATION_STOP_MS;
+    train.lastStoppedStationId = chosen.id;
+    handleTrainStop(chosen.id);
+    saveTrainT();
+    io.emit("train:stopped", { stationId: chosen.id, t: train.t });
+  }
+}
+
+setInterval(tick, 100);
+
+// --- Static file server ---
+const mime: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".ldtk": "application/json",
+  ".ico": "image/x-icon",
+  ".otf": "font/otf",
+  ".ttf": "font/ttf",
+  ".mp3": "audio/mpeg",
+};
+
+const httpServer = createServer((req, res) => {
+  const url = new URL(req.url || "/", `http://localhost:${PORT}`);
+
+  // Minimal API for btcpay webhook / crystal packs (prototype)
+  if (url.pathname === "/api/packs") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      packs: [
+        { id: "p300", crystals: 300, label: "300 Crystals" },
+        { id: "p3000", crystals: 3000, label: "3000 Crystals" },
+        { id: "p30000", crystals: 30000, label: "30000 Crystals" },
+      ],
+      btcpay: "https://btcpayserver.grimtech.net"
+    }));
+    return;
+  }
+
+  if (url.pathname === "/api/btcpay/create-invoice" && req.method === "POST") {
+    // Prototype stub: in real setup this would call BTCPayServer API to create an invoice
+    // and return a checkout link. For now return a placeholder.
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      try {
+        const { packId, playerId } = JSON.parse(body || "{}");
+        const packs: Record<string, number> = { p300: 300, p3000: 3000, p30000: 30000 };
+        const crystals = packs[packId];
+        if (!crystals) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "unknown pack" }));
+          return;
+        }
+        // STUB: auto-credit for prototype dev. Replace with real BTCPay invoice creation.
+        const p = players.get(playerId);
+        if (p) {
+          p.crystals += crystals;
+          savePlayer(p);
+          io.to(playerRoom(playerId)).emit("player:update", p);
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          ok: true,
+          stub: true,
+          message: "BTCPay invoice creation stubbed in prototype. Crystals credited directly.",
+          checkoutUrl: `https://btcpayserver.grimtech.net/i/STUB-${packId}-${playerId}`,
+          credited: crystals,
+        }));
+      } catch {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "bad request" }));
+      }
+    });
+    return;
+  }
+
+  // Static files
+  let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
+  // prevent path traversal
+  const safePath = join(CLIENT_DIR, filePath.replace(/\.\./g, ""));
+  if (existsSync(safePath) && statSync(safePath).isFile()) {
+    const ext = extname(safePath);
+    res.writeHead(200, { "content-type": mime[ext] || "application/octet-stream" });
+    res.end(readFileSync(safePath));
+    return;
+  }
+  res.writeHead(404);
+  res.end("Not found");
+});
+
+const io = new Server(httpServer, {
+  cors: { origin: "*" },
+});
+
+io.on("connection", (socket) => {
+  const rawSession =
+    socket.handshake.auth && typeof socket.handshake.auth.sessionId === "string"
+      ? socket.handshake.auth.sessionId.trim().slice(0, 64)
+      : "";
+  const player = findOrCreatePlayer(rawSession || null);
+  socket.data.playerId = player.id;
+  players.set(player.id, player);
+
+  let socketSet = socketsByPlayer.get(player.id);
+  if (!socketSet) {
+    socketSet = new Set<string>();
+    socketsByPlayer.set(player.id, socketSet);
+  }
+  socketSet.add(socket.id);
+  socket.join(playerRoom(player.id));
+
+  if (!people.has(player.id)) {
+    people.set(player.id, personFromPlayer(player));
+  }
+  savePlayer(player); // last_seen_at
+
+  socket.emit("init", {
+    player,
+    sessionId: player.sessionId,
+    stations,
+    postOffice,
+    postOfficeId: POST_OFFICE_ID,
+    gallery: artGallery,
+    galleryConfig: {
+      slots: GALLERY_SLOTS,
+      submitCostCrystals: GALLERY_SUBMIT_COST,
+      pedestalMs: GALLERY_PEDESTAL_MS,
+    },
+    postage: POSTAGE,
+    pocket: pocketCardsFor(player.id),
+    train,
+    people: peopleList(),
+    mail: mailSummary(),
+    letters: letters.filter((l) => l.from === player.id || stationOwnedBy(l.toStationId, player.id)),
+    config: { CRYSTAL_COST_LETTER, CRYSTAL_COST_STATION, RP_PER_TICKET, BUILD_TIME_MS, TRAIN_SPEED, POCKET_SLOTS },
+  });
+  io.emit("people:update", peopleList());
+
+  socket.on("player:rename", (name: string) => {
+    const p = socketPlayer(socket);
+    p.name = String(name || "").slice(0, 24) || p.name;
+    const person = people.get(p.id);
+    if (person) {
+      person.name = p.name;
+      persistPerson(person);
+    } else {
+      savePlayer(p);
+    }
+    socket.emit("player:update", p);
+    io.emit("people:update", peopleList());
+  });
+
+  socket.on("station:claim", ({ stationId }: { stationId: number }) => {
+    const p = socketPlayer(socket);
+    const s = stationById(Number(stationId));
+    if (!s) return socket.emit("error:msg", "Station not found");
+    if (s.status !== "unclaimed") return socket.emit("error:msg", "Station not available");
+    if (p.crystals < CRYSTAL_COST_STATION) return socket.emit("error:msg", "Not enough crystals (need 500)");
+    p.crystals -= CRYSTAL_COST_STATION;
+    s.owner = p.id;
+    s.status = "building";
+    s.buildEndsAt = Date.now() + BUILD_TIME_MS;
+    p.stationIds.push(s.id);
+    s.name = `${p.name}'s Station`;
+    saveStation(s);
+    savePlayer(p);
+    io.emit("station:update", s);
+    socket.emit("player:update", p);
+  });
+
+  socket.on("postage:buy", ({ packId }: { packId: string }) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.stationId !== POST_OFFICE_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the Post Office to buy postage packs");
+    }
+    const pack = POSTAGE.packs.find((pk) => pk.id === packId);
+    if (!pack) return socket.emit("error:msg", "Unknown postage pack");
+    if (p.crystals < pack.costCrystals) {
+      return socket.emit("error:msg", `Not enough crystals (need ${pack.costCrystals})`);
+    }
+    const rarities = POSTAGE.rarities.filter((r) => (stampsByRarity.get(r.id) || []).length > 0);
+    const totalWeight = rarities.reduce((sum, r) => sum + r.weight, 0);
+    const rollOne = (): StampDef => {
+      let roll = Math.random() * totalWeight;
+      let chosenRarity = rarities[rarities.length - 1];
+      for (const r of rarities) {
+        roll -= r.weight;
+        if (roll <= 0) {
+          chosenRarity = r;
+          break;
+        }
+      }
+      const list = stampsByRarity.get(chosenRarity.id) || [];
+      return list[Math.floor(Math.random() * list.length)];
+    };
+
+    p.crystals -= pack.costCrystals;
+    const gained: string[] = [];
+    for (let i = 0; i < pack.stamps; i++) {
+      const stamp = rollOne();
+      gained.push(stamp.id);
+      p.stamps[stamp.id] = (p.stamps[stamp.id] || 0) + 1;
+    }
+    // persist each stamp count
+    for (const sid of new Set(gained)) setStampCount(p.id, sid, p.stamps[sid] || 0);
+    savePlayer(p);
+    socket.emit("player:update", p);
+    socket.emit("postage:result", { packId: pack.id, stamps: gained, crystals: p.crystals });
+  });
+
+  socket.on("gallery:browse", () => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.stationId !== GALLERY_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the Art Gallery to browse the display pedestals");
+    }
+    expireGalleryEntries();
+    socket.emit("gallery:state", galleryState());
+  });
+
+  socket.on("gallery:submit", ({ slot }: { slot?: number }) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.stationId !== GALLERY_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the Art Gallery to submit a postcard");
+    }
+    expireGalleryEntries();
+    const pocketSlot = Number(slot);
+    if (!Number.isInteger(pocketSlot) || pocketSlot < 0 || pocketSlot >= POCKET_SLOTS) {
+      return socket.emit("error:msg", "Choose a postcard from your pocket to submit");
+    }
+    const pocket = pocketCardsFor(p.id);
+    const card = pocket[pocketSlot];
+    if (!card) return socket.emit("error:msg", "That pocket slot is empty");
+    const letter = letters.find((l) => l.id === card.letterId);
+    if (!letter || letter.status !== "pocketed") {
+      return socket.emit("error:msg", "Postcard not found in your pocket");
+    }
+    const activeCount = galleryEntries.filter((e) => e.status === "displayed").length;
+    if (activeCount >= GALLERY_SLOTS) {
+      return socket.emit("error:msg", "The Art Gallery is full (99 pedestals) — try again after a postcard expires");
+    }
+    if (p.crystals < GALLERY_SUBMIT_COST) {
+      return socket.emit("error:msg", `Not enough crystals (need ${GALLERY_SUBMIT_COST})`);
+    }
+    const now = Date.now();
+    p.crystals -= GALLERY_SUBMIT_COST;
+    const entry: GalleryEntry = {
+      id: randomUUID(),
+      from: letter.from,
+      fromName: letter.fromName,
+      imageData: letter.imageData,
+      rating: GALLERY_SUBMIT_COST, // submission crystals count toward rating
+      submittedAt: now,
+      expiresAt: now + GALLERY_PEDESTAL_MS,
+      status: "displayed",
+      releasedLetterId: null,
+    };
+    galleryEntries.push(entry);
+    saveGalleryEntry(entry);
+    letter.status = "submitted";
+    saveLetter(letter);
+    savePocketSlot(p.id, pocketSlot, null, false);
+    savePlayer(p);
+    socket.emit("player:update", p);
+    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    const ranked = sortedGalleryEntries(now);
+    const gallerySlot = ranked.findIndex((e) => e.id === entry.id);
+    socket.emit("gallery:submitted", {
+      entryId: entry.id,
+      slot: gallerySlot,
+      rating: entry.rating,
+      expiresAt: entry.expiresAt,
+      crystals: p.crystals,
+    });
+    emitGalleryUpdate();
+  });
+
+  socket.on("gallery:contribute", ({ entryId, amount }: { entryId?: string; amount?: number }) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.stationId !== GALLERY_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the Art Gallery to contribute crystals to a postcard");
+    }
+    expireGalleryEntries();
+    const entry = galleryEntries.find((e) => e.id === entryId && e.status === "displayed");
+    if (!entry) return socket.emit("error:msg", "That postcard is no longer on display");
+    const amt = Number(amount);
+    if (!Number.isInteger(amt) || amt < 1 || amt > 1000) {
+      return socket.emit("error:msg", "Invalid crystal contribution");
+    }
+    if (p.crystals < amt) {
+      return socket.emit("error:msg", `Not enough crystals (need ${amt})`);
+    }
+    p.crystals -= amt;
+    entry.rating += amt;
+    saveGalleryEntry(entry);
+    savePlayer(p);
+    socket.emit("player:update", p);
+    socket.emit("gallery:contributed", {
+      entryId: entry.id,
+      amount: amt,
+      rating: entry.rating,
+      crystals: p.crystals,
+    });
+    emitGalleryUpdate();
+  });
+
+  socket.on("letter:send", ({ toStationId, imageData, toRandom, stampId }: { toStationId?: number; imageData: string; toRandom?: boolean; stampId?: string }) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.aboard) return socket.emit("error:msg", "You're on the train — wait until you arrive to send postcards");
+    if (!imageData || typeof imageData !== "string" || imageData.length < 50) {
+      return socket.emit("error:msg", "Draw a postcard first");
+    }
+    const stamp = typeof stampId === "string" ? stampById.get(stampId) : undefined;
+    if (!stamp) return socket.emit("error:msg", "Affix a postage stamp before sending your postcard");
+    const have = p.stamps[stamp.id] || 0;
+    if (have < 1) return socket.emit("error:msg", "You don't have that stamp in your inventory");
+    let targetId = toStationId;
+    if (toRandom || targetId === undefined || targetId === null) {
+      const candidates = stations.filter((s) => s.status === "gm" || s.status === "active");
+      const pick = candidates[Math.floor(Math.random() * candidates.length)];
+      targetId = pick?.id ?? 0;
+    }
+    const target = stationById(Number(targetId));
+    if (!target || (target.status !== "gm" && target.status !== "active" && target.status !== "building")) {
+      return socket.emit("error:msg", "Destination station not available");
+    }
+    // Sending a postcard costs no crystals — the affixed stamp is consumed instead.
+    p.stamps[stamp.id] = have - 1;
+    setStampCount(p.id, stamp.id, have - 1);
+    const letter: Letter = {
+      id: randomUUID(),
+      from: p.id,
+      fromName: p.name,
+      fromStationId: person.stationId,
+      toStationId: target.id,
+      imageData,
+      stampId: stamp.id,
+      createdAt: Date.now(),
+      status: "waiting",
+    };
+    letters.push(letter);
+    saveLetter(letter);
+    savePlayer(p);
+    socket.emit("player:update", p);
+    socket.emit("letter:sent", {
+      letterId: letter.id,
+      fromStationId: letter.fromStationId,
+      toStationId: target.id,
+    });
+    broadcastMail();
+    // notify station owner if online
+    if (target.owner && target.owner !== "GM") {
+      io.to(playerRoom(target.owner)).emit("letter:incoming", { letterId: letter.id, fromName: p.name, toStationId: target.id });
+    }
+    io.emit("mail:count", { count: letters.filter((l) => l.status === "in_transit").length });
+  });
+
+  socket.on("player:travel", ({ toStationId }: { toStationId: number }) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.aboard) return socket.emit("error:msg", "You're already aboard the train");
+    if (person.ridingTo != null) return socket.emit("error:msg", "You're already waiting for a train");
+    const dest = placeById(Number(toStationId));
+    if (!dest) return socket.emit("error:msg", "Station not found");
+    if (dest.id === person.stationId) return socket.emit("error:msg", "You're already there");
+    if (p.tickets < 1) {
+      return socket.emit("error:msg", "You need 1 ticket to travel (exchange 50 RP for a ticket)");
+    }
+    p.tickets -= 1;
+    person.ridingTo = dest.id;
+    persistPerson(person);
+    socket.emit("player:update", p);
+    io.emit("people:update", peopleList());
+    const hereName = placeName(person.stationId);
+    socket.emit("travel:update", {
+      message: `Ticket used! Wait at ${hereName} for the train to ${dest.name}.`,
+    });
+  });
+
+  socket.on("letter:open", ({ letterId }: { letterId: string }) => {
+    const p = socketPlayer(socket);
+    const l = letters.find((x) => x.id === letterId);
+    if (!l) return socket.emit("error:msg", "Postcard not found");
+    if (l.from !== p.id) {
+      if (!canUseMailbox(l.toStationId, p.id)) {
+        return socket.emit("error:msg", "Not your postcard");
+      }
+      if (!playerAtLocation(p.id, l.toStationId)) {
+        return socket.emit("error:msg", "You must be at that station to check its mailbox");
+      }
+    }
+    if (l.status === "delivered") {
+      l.status = "opened";
+      saveLetter(l);
+    }
+    socket.emit("letter:content", l);
+  });
+
+  socket.on("letter:recycle", ({ letterId }: { letterId: string }) => {
+    const p = socketPlayer(socket);
+    const l = letters.find((x) => x.id === letterId);
+    if (!l) return socket.emit("error:msg", "Postcard not found");
+    if (l.from !== p.id) {
+      if (!canUseMailbox(l.toStationId, p.id)) {
+        return socket.emit("error:msg", "Not your postcard");
+      }
+      if (!playerAtLocation(p.id, l.toStationId)) {
+        return socket.emit("error:msg", "You must be at that station to check its mailbox");
+      }
+    }
+    if (l.status === "recycled" || l.status === "pocketed" || l.status === "submitted") return;
+    l.status = "recycled";
+    saveLetter(l);
+    p.rp += 10; // recycle yields RP
+    savePlayer(p);
+    socket.emit("player:update", p);
+    socket.emit("letter:recycled", { letterId, rp: p.rp });
+  });
+
+  socket.on("letter:pocket", ({ letterId }: { letterId: string }) => {
+    const p = socketPlayer(socket);
+    const l = letters.find((x) => x.id === letterId);
+    if (!l) return socket.emit("error:msg", "Postcard not found");
+    if (!canUseMailbox(l.toStationId, p.id)) {
+      return socket.emit("error:msg", "Not your mailbox");
+    }
+    if (!playerAtLocation(p.id, l.toStationId)) {
+      return socket.emit("error:msg", "You must be at that station to check its mailbox");
+    }
+    if (l.status !== "delivered" && l.status !== "opened") {
+      return socket.emit("error:msg", "Only delivered postcards can be pocketed");
+    }
+    const pocket = pocketCardsFor(p.id);
+    const freeSlot = pocket.findIndex((x) => !x);
+    if (freeSlot < 0) {
+      return socket.emit("error:msg", `Your pocket is full (${POCKET_SLOTS} postcards)`);
+    }
+    l.status = "pocketed";
+    saveLetter(l);
+    savePocketSlot(p.id, freeSlot, l.id, true);
+    socket.emit("letter:pocketed", { letterId: l.id, slot: freeSlot });
+    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    socket.emit("station:inbox", { stationId: l.toStationId, letters: inboxForStation(l.toStationId) });
+  });
+
+  socket.on("station:collect", ({ stationId }: { stationId: number }) => {
+    const p = socketPlayer(socket);
+    const sid = Number(stationId);
+    const station = stationById(sid);
+    if (!station) return socket.emit("error:msg", "Station not found");
+    if (!canUseMailbox(sid, p.id)) return socket.emit("error:msg", "Not your mailbox");
+    if (!playerAtLocation(p.id, sid)) {
+      return socket.emit("error:msg", "You must be at that station to check its mailbox");
+    }
+    socket.emit("station:inbox", { stationId: sid, letters: inboxForStation(sid) });
+  });
+
+  socket.on("rp:exchange", () => {
+    const p = socketPlayer(socket);
+    if (p.rp < RP_PER_TICKET) return socket.emit("error:msg", `Need ${RP_PER_TICKET} RP for 1 ticket`);
+    p.rp -= RP_PER_TICKET;
+    p.tickets += 1;
+    savePlayer(p);
+    socket.emit("player:update", p);
+    socket.emit("rp:exchanged", { rp: p.rp, tickets: p.tickets });
+  });
+
+  socket.on("minigame:reward", ({ rpEarned }: { rpEarned: number }) => {
+    const p = socketPlayer(socket);
+    const amount = Math.max(0, Math.min(50, Math.floor(Number(rpEarned) || 0)));
+    p.rp += amount;
+    savePlayer(p);
+    socket.emit("player:update", p);
+  });
+
+  socket.on("disconnect", () => {
+    const pid = socket.data.playerId as string | undefined;
+    if (!pid) return;
+    const set = socketsByPlayer.get(pid);
+    if (set) {
+      set.delete(socket.id);
+      if (set.size > 0) return;
+      socketsByPlayer.delete(pid);
+    }
+    const person = people.get(pid);
+    if (person) persistPerson(person);
+    if (people.delete(pid)) io.emit("people:update", peopleList());
+    const p = players.get(pid);
+    if (p) savePlayer(p);
+  });
+});
+
+function stationOwnedBy(stationId: number, playerId: string): boolean {
+  const s = stationById(stationId);
+  return !!s && s.owner === playerId;
+}
+
+// A station's mailbox can be used by its owner, and by anyone for GM stations.
+function canUseMailbox(stationId: number, playerId: string): boolean {
+  const s = stationById(stationId);
+  return !!s && (s.owner === playerId || s.owner === "GM");
+}
+
+// Persist the train position periodically (precious world state).
+setInterval(saveTrainT, 1000);
+
+// Release gallery postcards whose 20-day pedestal run has ended.
+setInterval(() => expireGalleryEntries(), 30_000);
+
+// Broadcast train position at ~15fps
+setInterval(() => {
+  io.emit("train:tick", {
+    t: train.t,
+    stoppedAtStationId: train.stoppedAtStationId,
+    stopUntil: train.stopUntil,
+    carrying: letters.filter((l) => l.status === "in_transit").length,
+  });
+}, 66);
+
+expireGalleryEntries();
+httpServer.listen(PORT, () => {
+  console.log(`Crystal Express: Postcard Pals running on http://localhost:${PORT}`);
+});

@@ -1,0 +1,234 @@
+{
+ "note": "RAILYARD demo TileSet index: source 0 = ry_tiles_16_demo.png, atlas coords (id % 16, id // 16) = the same Tiled ids as the full kit; source 2 = sample ground (4 variants); no source 1 (the demo has no animated tiles). Patterns: get_pattern(i) == patterns[i].",
+ "sources": {
+  "0": "ry_tiles_16_demo.png",
+  "2": "ry_sample_ground_16.png"
+ },
+ "patterns": [
+  {
+   "index": 0,
+   "stamp": "ry_track_bigcurve_ne_32",
+   "cells": [
+    [
+     0,
+     0,
+     0,
+     9,
+     3
+    ],
+    [
+     1,
+     0,
+     0,
+     10,
+     3
+    ],
+    [
+     0,
+     1,
+     0,
+     11,
+     3
+    ],
+    [
+     1,
+     1,
+     0,
+     12,
+     3
+    ]
+   ]
+  },
+  {
+   "index": 1,
+   "stamp": "ry_track_bigcurve_es_32",
+   "cells": [
+    [
+     0,
+     0,
+     0,
+     13,
+     3
+    ],
+    [
+     1,
+     0,
+     0,
+     14,
+     3
+    ],
+    [
+     0,
+     1,
+     0,
+     15,
+     3
+    ],
+    [
+     1,
+     1,
+     0,
+     0,
+     4
+    ]
+   ]
+  },
+  {
+   "index": 2,
+   "stamp": "ry_track_bigcurve_sw_32",
+   "cells": [
+    [
+     0,
+     0,
+     0,
+     1,
+     4
+    ],
+    [
+     1,
+     0,
+     0,
+     2,
+     4
+    ],
+    [
+     0,
+     1,
+     0,
+     3,
+     4
+    ],
+    [
+     1,
+     1,
+     0,
+     4,
+     4
+    ]
+   ]
+  },
+  {
+   "index": 3,
+   "stamp": "ry_track_bigcurve_nw_32",
+   "cells": [
+    [
+     0,
+     0,
+     0,
+     5,
+     4
+    ],
+    [
+     1,
+     0,
+     0,
+     6,
+     4
+    ],
+    [
+     0,
+     1,
+     0,
+     7,
+     4
+    ],
+    [
+     1,
+     1,
+     0,
+     8,
+     4
+    ]
+   ]
+  }
+ ],
+ "custom_data_layers": [
+  [
+   "kind",
+   "string"
+  ],
+  [
+   "conn",
+   "int"
+  ],
+  [
+   "routes",
+   "string"
+  ],
+  [
+   "switch_set",
+   "int"
+  ],
+  [
+   "signal",
+   "bool"
+  ],
+  [
+   "platform",
+   "bool"
+  ],
+  [
+   "name",
+   "string"
+  ],
+  [
+   "frame",
+   "int"
+  ],
+  [
+   "state",
+   "string"
+  ],
+  [
+   "stamp",
+   "string"
+  ],
+  [
+   "part",
+   "string"
+  ],
+  [
+   "dir",
+   "string"
+  ],
+  [
+   "facing",
+   "string"
+  ],
+  [
+   "signal_type",
+   "string"
+  ],
+  [
+   "platform_mask",
+   "int"
+  ],
+  [
+   "stop_px",
+   "float"
+  ],
+  [
+   "cell",
+   "string"
+  ],
+  [
+   "footprint",
+   "string"
+  ],
+  [
+   "animated",
+   "bool"
+  ],
+  [
+   "tiled_id",
+   "int"
+  ],
+  [
+   "anim_row",
+   "int"
+  ]
+ ],
+ "terrain_sets": {
+  "0": "rail"
+ }
+}

@@ -1,0 +1,654 @@
+{
+ "pack": "RAILYARD (pixelmerchant) (free demo subset)",
+ "schema_version": 1,
+ "canvas": [
+  32,
+  32
+ ],
+ "pivot": [
+  16,
+  16
+ ],
+ "frames": 4,
+ "frame_ms": 80,
+ "dirs": [
+  "n",
+  "e",
+  "s",
+  "w"
+ ],
+ "units": "px. *_offset = (x, y) from the pivot in screen px (x right, y down); *_tl / *_px = px inside the 32x32 frame; heading_deg is screen degrees (0 = east, 90 = south / down)",
+ "sprite_pattern": "sprites/vehicles/ry_veh_<vehicle>_<dir>_32x4.png (4 wheel frames side by side)",
+ "heading_pick": "DEMO (4 directions): dir = dirs_by_angle[round(angle / 90) % 4] with angle in screen degrees (0 e, 90 s, 180 w, 270 n). The full kit has 8 directions (dirs_by_angle has 8 entries, step 45 degrees); rail_follow.gd handles both.",
+ "dirs_by_angle": [
+  "e",
+  "s",
+  "w",
+  "n"
+ ],
+ "animation": "frames 0-3 = wheels turning while moving forward (1 px per frame hub glint step, period 4); body pixels are identical in all frames, only the wheel zone (bogie side frames / end faces) changes; play reversed for backwards motion; hold frame 0 when stopped",
+ "spacing": {
+  "loco_wagon_px": 25.0,
+  "wagon_wagon_px": 24.0,
+  "rule": "centre-to-centre pivot distance = front car coupler_dist + rear car coupler_dist, measured as a straight line (chord) between the two pivots on the track centreline; see TRAIN_SPACING.md",
+  "draw_order": "sort cars by pivot screen y (north first), draw each car then its cargo"
+ },
+ "cargo_types": {
+  "heaps": [
+   "iron_ore",
+   "copper_ore",
+   "gold_ore",
+   "coal",
+   "stone",
+   "sand"
+  ],
+  "heap_pattern": "sprites/cargo/ry_cargo_heap_<ore>_<dir>_32.png",
+  "items": {
+   "iron_ore": "sprites/items/bw_item_iron_ore_8.png",
+   "copper_ore": "sprites/items/bw_item_copper_ore_8.png",
+   "gold_ore": "sprites/items/bw_item_gold_ore_8.png",
+   "coal": "sprites/items/bw_item_coal_8.png",
+   "stone": "sprites/items/bw_item_stone_8.png",
+   "sand": "sprites/items/bw_item_sand_8.png",
+   "log": "sprites/items/bw_item_log_8.png",
+   "iron_ingot": "sprites/items/bw_item_iron_ingot_8.png",
+   "copper_ingot": "sprites/items/bw_item_copper_ingot_8.png",
+   "gold_ingot": "sprites/items/bw_item_gold_ingot_8.png",
+   "steel_ingot": "sprites/items/bw_item_steel_ingot_8.png",
+   "glass": "sprites/items/bw_item_glass_8.png",
+   "plank": "sprites/items/bw_item_plank_8.png",
+   "iron_plate": "sprites/items/bw_item_iron_plate_8.png",
+   "copper_plate": "sprites/items/bw_item_copper_plate_8.png",
+   "gear": "sprites/items/bw_item_gear_8.png",
+   "screw": "sprites/items/bw_item_screw_8.png",
+   "pipe": "sprites/items/bw_item_pipe_8.png",
+   "copper_wire": "sprites/items/bw_item_copper_wire_8.png",
+   "circuit": "sprites/items/bw_item_circuit_8.png",
+   "battery": "sprites/items/bw_item_battery_8.png"
+  }
+ },
+ "vehicles": {
+  "loco": {
+   "description": "diesel road-switcher loco: 26x10 deck on 2 bogies, long hood (roof vents), cab with windscreen (steel glass seen from above + on the front face), short nose with a gold hazard band and gold_1 headlamp at the front",
+   "length": 26,
+   "width": 10,
+   "bogie_dist": 7.5,
+   "coupler_dist": 13.0,
+   "symmetric_front_back": false,
+   "cargo": null,
+   "headings": {
+    "n": {
+     "sprite": "sprites/vehicles/ry_veh_loco_n_32x4.png",
+     "heading_deg": 270,
+     "heading_vec": [
+      -0.0,
+      -1.0
+     ],
+     "bogies_offset": {
+      "front": [
+       0.0,
+       -7.5
+      ],
+      "rear": [
+       0.0,
+       7.5
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       0.0,
+       -13.0
+      ],
+      "rear": [
+       0.0,
+       13.0
+      ]
+     },
+     "body_length": 26,
+     "silhouette_length_px": 28,
+     "bbox": [
+      10,
+      0,
+      21,
+      28
+     ],
+     "wheel_zone_bbox": [
+      11,
+      26,
+      20,
+      26
+     ],
+     "lamp": {
+      "px": [
+       [
+        15,
+        1
+       ],
+       [
+        16,
+        1
+       ]
+      ],
+      "point_offset": [
+       0.0,
+       -14.5
+      ]
+     }
+    },
+    "e": {
+     "sprite": "sprites/vehicles/ry_veh_loco_e_32x4.png",
+     "heading_deg": 0,
+     "heading_vec": [
+      1.0,
+      0.0
+     ],
+     "bogies_offset": {
+      "front": [
+       7.5,
+       0.0
+      ],
+      "rear": [
+       -7.5,
+       0.0
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       13.0,
+       0.0
+      ],
+      "rear": [
+       -13.0,
+       0.0
+      ]
+     },
+     "body_length": 26,
+     "silhouette_length_px": 27,
+     "bbox": [
+      2,
+      5,
+      29,
+      21
+     ],
+     "wheel_zone_bbox": [
+      5,
+      19,
+      26,
+      20
+     ],
+     "lamp": {
+      "px": [
+       [
+        26,
+        11
+       ],
+       [
+        26,
+        12
+       ]
+      ],
+      "point_offset": [
+       10.5,
+       -4.0
+      ]
+     }
+    },
+    "s": {
+     "sprite": "sprites/vehicles/ry_veh_loco_s_32x4.png",
+     "heading_deg": 90,
+     "heading_vec": [
+      0.0,
+      1.0
+     ],
+     "bogies_offset": {
+      "front": [
+       0.0,
+       7.5
+      ],
+      "rear": [
+       0.0,
+       -7.5
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       0.0,
+       13.0
+      ],
+      "rear": [
+       0.0,
+       -13.0
+      ]
+     },
+     "body_length": 26,
+     "silhouette_length_px": 28,
+     "bbox": [
+      10,
+      0,
+      21,
+      28
+     ],
+     "wheel_zone_bbox": [
+      11,
+      26,
+      20,
+      26
+     ],
+     "lamp": {
+      "px": [
+       [
+        15,
+        22
+       ],
+       [
+        16,
+        22
+       ],
+       [
+        15,
+        23
+       ],
+       [
+        16,
+        23
+       ]
+      ],
+      "point_offset": [
+       0.0,
+       6.5
+      ]
+     }
+    },
+    "w": {
+     "sprite": "sprites/vehicles/ry_veh_loco_w_32x4.png",
+     "heading_deg": 180,
+     "heading_vec": [
+      -1.0,
+      0.0
+     ],
+     "bogies_offset": {
+      "front": [
+       -7.5,
+       0.0
+      ],
+      "rear": [
+       7.5,
+       0.0
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       -13.0,
+       0.0
+      ],
+      "rear": [
+       13.0,
+       0.0
+      ]
+     },
+     "body_length": 26,
+     "silhouette_length_px": 27,
+     "bbox": [
+      2,
+      5,
+      29,
+      21
+     ],
+     "wheel_zone_bbox": [
+      5,
+      19,
+      26,
+      20
+     ],
+     "lamp": {
+      "px": [
+       [
+        5,
+        11
+       ],
+       [
+        5,
+        12
+       ]
+      ],
+      "point_offset": [
+       -10.5,
+       -4.0
+      ]
+     }
+    }
+   }
+  },
+  "van": {
+   "description": "box van: 22x10 green planked body, sliding door with gold handle on both sides, roof walkway, dark headstocks",
+   "length": 22,
+   "width": 10,
+   "bogie_dist": 6.5,
+   "coupler_dist": 12.0,
+   "symmetric_front_back": true,
+   "cargo": "items (closed: door anchors)",
+   "headings": {
+    "n": {
+     "sprite": "sprites/vehicles/ry_veh_van_n_32x4.png",
+     "heading_deg": 270,
+     "heading_vec": [
+      -0.0,
+      -1.0
+     ],
+     "bogies_offset": {
+      "front": [
+       0.0,
+       -6.5
+      ],
+      "rear": [
+       0.0,
+       6.5
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       0.0,
+       -12.0
+      ],
+      "rear": [
+       0.0,
+       12.0
+      ]
+     },
+     "body_length": 22,
+     "silhouette_length_px": 27,
+     "bbox": [
+      10,
+      1,
+      21,
+      28
+     ],
+     "wheel_zone_bbox": [
+      11,
+      24,
+      20,
+      25
+     ],
+     "cargo": {
+      "doors": [
+       {
+        "side": "right",
+        "door_offset": [
+         5.0,
+         -2.5
+        ],
+        "visible": false,
+        "handover_offset": [
+         10.0,
+         0.0
+        ],
+        "item_tl": [
+         22,
+         12
+        ],
+        "draw": "before_van"
+       },
+       {
+        "side": "left",
+        "door_offset": [
+         -5.0,
+         -2.5
+        ],
+        "visible": false,
+        "handover_offset": [
+         -10.0,
+         0.0
+        ],
+        "item_tl": [
+         2,
+         12
+        ],
+        "draw": "before_van"
+       }
+      ]
+     }
+    },
+    "e": {
+     "sprite": "sprites/vehicles/ry_veh_van_e_32x4.png",
+     "heading_deg": 0,
+     "heading_vec": [
+      1.0,
+      0.0
+     ],
+     "bogies_offset": {
+      "front": [
+       6.5,
+       0.0
+      ],
+      "rear": [
+       -6.5,
+       0.0
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       12.0,
+       0.0
+      ],
+      "rear": [
+       -12.0,
+       0.0
+      ]
+     },
+     "body_length": 22,
+     "silhouette_length_px": 25,
+     "bbox": [
+      3,
+      6,
+      28,
+      21
+     ],
+     "wheel_zone_bbox": [
+      6,
+      19,
+      25,
+      20
+     ],
+     "cargo": {
+      "doors": [
+       {
+        "side": "right",
+        "door_offset": [
+         0.0,
+         2.5
+        ],
+        "visible": true,
+        "handover_offset": [
+         0.0,
+         10.0
+        ],
+        "item_tl": [
+         12,
+         22
+        ],
+        "draw": "after_van"
+       },
+       {
+        "side": "left",
+        "door_offset": [
+         0.0,
+         -7.5
+        ],
+        "visible": false,
+        "handover_offset": [
+         0.0,
+         -10.0
+        ],
+        "item_tl": [
+         12,
+         2
+        ],
+        "draw": "before_van"
+       }
+      ]
+     }
+    },
+    "s": {
+     "sprite": "sprites/vehicles/ry_veh_van_s_32x4.png",
+     "heading_deg": 90,
+     "heading_vec": [
+      0.0,
+      1.0
+     ],
+     "bogies_offset": {
+      "front": [
+       0.0,
+       6.5
+      ],
+      "rear": [
+       0.0,
+       -6.5
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       0.0,
+       12.0
+      ],
+      "rear": [
+       0.0,
+       -12.0
+      ]
+     },
+     "body_length": 22,
+     "silhouette_length_px": 27,
+     "bbox": [
+      10,
+      1,
+      21,
+      28
+     ],
+     "wheel_zone_bbox": [
+      11,
+      24,
+      20,
+      25
+     ],
+     "cargo": {
+      "doors": [
+       {
+        "side": "right",
+        "door_offset": [
+         -5.0,
+         -2.5
+        ],
+        "visible": false,
+        "handover_offset": [
+         -10.0,
+         0.0
+        ],
+        "item_tl": [
+         2,
+         12
+        ],
+        "draw": "before_van"
+       },
+       {
+        "side": "left",
+        "door_offset": [
+         5.0,
+         -2.5
+        ],
+        "visible": false,
+        "handover_offset": [
+         10.0,
+         0.0
+        ],
+        "item_tl": [
+         22,
+         12
+        ],
+        "draw": "before_van"
+       }
+      ]
+     }
+    },
+    "w": {
+     "sprite": "sprites/vehicles/ry_veh_van_w_32x4.png",
+     "heading_deg": 180,
+     "heading_vec": [
+      -1.0,
+      0.0
+     ],
+     "bogies_offset": {
+      "front": [
+       -6.5,
+       0.0
+      ],
+      "rear": [
+       6.5,
+       0.0
+      ]
+     },
+     "couplers_offset": {
+      "front": [
+       -12.0,
+       0.0
+      ],
+      "rear": [
+       12.0,
+       0.0
+      ]
+     },
+     "body_length": 22,
+     "silhouette_length_px": 25,
+     "bbox": [
+      3,
+      6,
+      28,
+      21
+     ],
+     "wheel_zone_bbox": [
+      6,
+      19,
+      25,
+      20
+     ],
+     "cargo": {
+      "doors": [
+       {
+        "side": "right",
+        "door_offset": [
+         0.0,
+         -7.5
+        ],
+        "visible": false,
+        "handover_offset": [
+         0.0,
+         -10.0
+        ],
+        "item_tl": [
+         12,
+         2
+        ],
+        "draw": "before_van"
+       },
+       {
+        "side": "left",
+        "door_offset": [
+         0.0,
+         2.5
+        ],
+        "visible": true,
+        "handover_offset": [
+         0.0,
+         10.0
+        ],
+        "item_tl": [
+         12,
+         22
+        ],
+        "draw": "after_van"
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

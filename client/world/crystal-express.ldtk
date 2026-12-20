@@ -1,0 +1,3688 @@
+{
+	"__header__": {
+		"fileType": "LDtk Project JSON",
+		"app": "LDtk",
+		"doc": "https://ldtk.io/json",
+		"schema": "https://ldtk.io/files/JSON_SCHEMA.json",
+		"appAuthor": "Sebastien 'deepnight' Benard",
+		"appVersion": "1.5.3",
+		"url": "https://ldtk.io"
+	},
+	"iid": "af336072-5893-4340-b061-67619eef7ce6",
+	"jsonVersion": "1.5.3",
+	"appBuildId": 496374,
+	"nextUid": 1000,
+	"identifierStyle": "Capitalize",
+	"toc": [],
+	"worldLayout": "Free",
+	"worldGridWidth": 256,
+	"worldGridHeight": 256,
+	"defaultLevelWidth": 256,
+	"defaultLevelHeight": 256,
+	"defaultPivotX": 0,
+	"defaultPivotY": 0,
+	"defaultGridSize": 16,
+	"defaultEntityWidth": 16,
+	"defaultEntityHeight": 16,
+	"bgColor": "#111D35",
+	"defaultLevelBgColor": "#00B543",
+	"minifyJson": false,
+	"externalLevels": false,
+	"exportTiled": false,
+	"simplifiedExport": false,
+	"imageExportMode": "None",
+	"exportLevelBg": true,
+	"pngFilePattern": null,
+	"backupOnSave": false,
+	"backupLimit": 10,
+	"backupRelPath": null,
+	"levelNamePattern": "Level_%idx",
+	"tutorialDesc": null,
+	"customCommands": [],
+	"flags": [],
+	"defs": {
+		"layers": [
+			{
+				"__type": "Tiles",
+				"identifier": "Tracks",
+				"type": "Tiles",
+				"uid": 2,
+				"doc": "Paint the rail loop with the RAILYARD track tiles. Smooth curves are 2x2 stamps of the bigcurve part tiles.",
+				"uiColor": "#FF6C24",
+				"gridSize": 16,
+				"guideGridWid": 0,
+				"guideGridHei": 0,
+				"displayOpacity": 1,
+				"inactiveOpacity": 1,
+				"hideInList": false,
+				"hideFieldsWhenInactive": false,
+				"canSelectWhenInactive": true,
+				"renderInWorldView": true,
+				"pxOffsetX": 0,
+				"pxOffsetY": 0,
+				"parallaxFactorX": 0,
+				"parallaxFactorY": 0,
+				"parallaxScaling": true,
+				"requiredTags": [],
+				"excludedTags": [],
+				"autoTilesKilledByOtherLayerUid": null,
+				"uiFilterTags": [],
+				"useAsyncRender": false,
+				"intGridValues": [],
+				"intGridValuesGroups": [],
+				"autoRuleGroups": [],
+				"autoSourceLayerDefUid": null,
+				"tilesetDefUid": 1,
+				"tilePivotX": 0,
+				"tilePivotY": 0,
+				"biomeFieldUid": null
+			},
+			{
+				"__type": "Entities",
+				"identifier": "Trees",
+				"type": "Entities",
+				"uid": 11,
+				"doc": null,
+				"uiColor": "#008751",
+				"gridSize": 16,
+				"guideGridWid": 0,
+				"guideGridHei": 0,
+				"displayOpacity": 1,
+				"inactiveOpacity": 1,
+				"hideInList": false,
+				"hideFieldsWhenInactive": false,
+				"canSelectWhenInactive": true,
+				"renderInWorldView": true,
+				"pxOffsetX": 0,
+				"pxOffsetY": 0,
+				"parallaxFactorX": 0,
+				"parallaxFactorY": 0,
+				"parallaxScaling": true,
+				"requiredTags": [],
+				"excludedTags": [],
+				"autoTilesKilledByOtherLayerUid": null,
+				"uiFilterTags": [],
+				"useAsyncRender": false,
+				"intGridValues": [],
+				"intGridValuesGroups": [],
+				"autoRuleGroups": [],
+				"autoSourceLayerDefUid": null,
+				"tilesetDefUid": null,
+				"tilePivotX": 0,
+				"tilePivotY": 0,
+				"biomeFieldUid": null
+			},
+			{
+				"__type": "Entities",
+				"identifier": "Ponds",
+				"type": "Entities",
+				"uid": 12,
+				"doc": null,
+				"uiColor": "#29adff",
+				"gridSize": 16,
+				"guideGridWid": 0,
+				"guideGridHei": 0,
+				"displayOpacity": 1,
+				"inactiveOpacity": 1,
+				"hideInList": false,
+				"hideFieldsWhenInactive": false,
+				"canSelectWhenInactive": true,
+				"renderInWorldView": true,
+				"pxOffsetX": 0,
+				"pxOffsetY": 0,
+				"parallaxFactorX": 0,
+				"parallaxFactorY": 0,
+				"parallaxScaling": true,
+				"requiredTags": [],
+				"excludedTags": [],
+				"autoTilesKilledByOtherLayerUid": null,
+				"uiFilterTags": [],
+				"useAsyncRender": false,
+				"intGridValues": [],
+				"intGridValuesGroups": [],
+				"autoRuleGroups": [],
+				"autoSourceLayerDefUid": null,
+				"tilesetDefUid": null,
+				"tilePivotX": 0,
+				"tilePivotY": 0,
+				"biomeFieldUid": null
+			},
+			{
+				"__type": "Entities",
+				"identifier": "Flowers",
+				"type": "Entities",
+				"uid": 13,
+				"doc": null,
+				"uiColor": "#ffec27",
+				"gridSize": 16,
+				"guideGridWid": 0,
+				"guideGridHei": 0,
+				"displayOpacity": 1,
+				"inactiveOpacity": 1,
+				"hideInList": false,
+				"hideFieldsWhenInactive": false,
+				"canSelectWhenInactive": true,
+				"renderInWorldView": true,
+				"pxOffsetX": 0,
+				"pxOffsetY": 0,
+				"parallaxFactorX": 0,
+				"parallaxFactorY": 0,
+				"parallaxScaling": true,
+				"requiredTags": [],
+				"excludedTags": [],
+				"autoTilesKilledByOtherLayerUid": null,
+				"uiFilterTags": [],
+				"useAsyncRender": false,
+				"intGridValues": [],
+				"intGridValuesGroups": [],
+				"autoRuleGroups": [],
+				"autoSourceLayerDefUid": null,
+				"tilesetDefUid": null,
+				"tilePivotX": 0,
+				"tilePivotY": 0,
+				"biomeFieldUid": null
+			}
+		],
+		"entities": [
+			{
+				"identifier": "Tree1",
+				"uid": 21,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 48,
+				"height": 48,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#008751",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 2,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 2,
+					"x": 0,
+					"y": 0,
+					"w": 48,
+					"h": 48
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Tree2",
+				"uid": 22,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 48,
+				"height": 48,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#008751",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 2,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 2,
+					"x": 48,
+					"y": 0,
+					"w": 48,
+					"h": 48
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Tree3",
+				"uid": 23,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 48,
+				"height": 48,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#008751",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 2,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 2,
+					"x": 0,
+					"y": 48,
+					"w": 48,
+					"h": 48
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Tree4",
+				"uid": 24,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 48,
+				"height": 48,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#008751",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 2,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 2,
+					"x": 48,
+					"y": 48,
+					"w": 48,
+					"h": 48
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Pond",
+				"uid": 25,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#29adff",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 3,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 3,
+					"x": 0,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower01",
+				"uid": 31,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 0,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower02",
+				"uid": 32,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 32,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower03",
+				"uid": 33,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 64,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower04",
+				"uid": 34,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 96,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower05",
+				"uid": 35,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 128,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower06",
+				"uid": 36,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 160,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower07",
+				"uid": 37,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 192,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower08",
+				"uid": 38,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 224,
+					"y": 0,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower09",
+				"uid": 39,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 0,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower10",
+				"uid": 40,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 32,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower11",
+				"uid": 41,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 64,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower12",
+				"uid": 42,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 96,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower13",
+				"uid": 43,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 128,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower14",
+				"uid": 44,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 160,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower15",
+				"uid": 45,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 192,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower16",
+				"uid": 46,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 224,
+					"y": 32,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower17",
+				"uid": 47,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 0,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower18",
+				"uid": 48,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 32,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower19",
+				"uid": 49,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 64,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower20",
+				"uid": 50,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 96,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower21",
+				"uid": 51,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 128,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower22",
+				"uid": 52,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 160,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower23",
+				"uid": 53,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 192,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			},
+			{
+				"identifier": "Flower24",
+				"uid": 54,
+				"tags": [],
+				"exportToToc": false,
+				"allowOutOfBounds": false,
+				"doc": null,
+				"width": 32,
+				"height": 32,
+				"resizableX": false,
+				"resizableY": false,
+				"minWidth": null,
+				"maxWidth": null,
+				"minHeight": null,
+				"maxHeight": null,
+				"keepAspectRatio": false,
+				"tileOpacity": 1,
+				"fillOpacity": 0.3,
+				"lineOpacity": 0.44,
+				"hollow": false,
+				"color": "#ffec27",
+				"renderMode": "Tile",
+				"showName": false,
+				"tilesetId": 4,
+				"tileRenderMode": "Cover",
+				"tileRect": {
+					"tilesetUid": 4,
+					"x": 224,
+					"y": 64,
+					"w": 32,
+					"h": 32
+				},
+				"uiTileRect": null,
+				"nineSliceBorders": [],
+				"maxCount": 0,
+				"limitScope": "PerWorld",
+				"limitBehavior": "MoveLastOne",
+				"pivotX": 0,
+				"pivotY": 0,
+				"fieldDefs": []
+			}
+		],
+		"tilesets": [
+			{
+				"__cWid": 16,
+				"__cHei": 5,
+				"identifier": "RailyardTracks",
+				"uid": 1,
+				"relPath": "../assets/track/ry_tiles_16_demo.png",
+				"embedAtlas": null,
+				"pxWid": 256,
+				"pxHei": 80,
+				"tileGridSize": 16,
+				"spacing": 0,
+				"padding": 0,
+				"tags": [],
+				"tagsSourceEnumUid": null,
+				"enumTags": [],
+				"customData": [],
+				"savedSelections": [],
+				"cachedPixelData": {
+					"opaqueTiles": "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+					"averageColors": "d8660000d8660000a866a867a867a8660000b866c966b866b866b866b966b866b8660000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d86728674866d8674867d867d8672766d86748662867d8672877d867d86748660000000000000000000000000000"
+				}
+			},
+			{
+				"__cWid": 2,
+				"__cHei": 2,
+				"identifier": "Trees",
+				"uid": 2,
+				"relPath": "../assets/trees.png",
+				"embedAtlas": null,
+				"pxWid": 96,
+				"pxHei": 96,
+				"tileGridSize": 48,
+				"spacing": 0,
+				"padding": 0,
+				"tags": [],
+				"tagsSourceEnumUid": null,
+				"enumTags": [],
+				"customData": [],
+				"savedSelections": []
+			},
+			{
+				"__cWid": 6,
+				"__cHei": 5,
+				"identifier": "Ponds",
+				"uid": 3,
+				"relPath": "../assets/ponds.png",
+				"embedAtlas": null,
+				"pxWid": 192,
+				"pxHei": 160,
+				"tileGridSize": 32,
+				"spacing": 0,
+				"padding": 0,
+				"tags": [],
+				"tagsSourceEnumUid": null,
+				"enumTags": [],
+				"customData": [],
+				"savedSelections": []
+			},
+			{
+				"__cWid": 8,
+				"__cHei": 3,
+				"identifier": "Flowers",
+				"uid": 4,
+				"relPath": "../assets/flowers.png",
+				"embedAtlas": null,
+				"pxWid": 256,
+				"pxHei": 96,
+				"tileGridSize": 32,
+				"spacing": 0,
+				"padding": 0,
+				"tags": [],
+				"tagsSourceEnumUid": null,
+				"enumTags": [],
+				"customData": [],
+				"savedSelections": []
+			}
+		],
+		"enums": [],
+		"externalEnums": [],
+		"levelFields": []
+	},
+	"levels": [
+		{
+			"identifier": "Level_0",
+			"iid": "9f5046af-4646-4350-a71a-351f110da87f",
+			"uid": 0,
+			"worldX": 0,
+			"worldY": 0,
+			"worldDepth": 0,
+			"pxWid": 416,
+			"pxHei": 288,
+			"__bgColor": "#00B543",
+			"bgColor": null,
+			"useAutoIdentifier": true,
+			"bgRelPath": null,
+			"bgPos": null,
+			"bgPivotX": 0.5,
+			"bgPivotY": 0.5,
+			"__smartColor": "#73D698",
+			"__bgPos": null,
+			"externalRelPath": null,
+			"fieldInstances": [],
+			"layerInstances": [
+				{
+					"__identifier": "Flowers",
+					"__type": "Entities",
+					"__cWid": 26,
+					"__cHei": 18,
+					"__gridSize": 16,
+					"__opacity": 1,
+					"__pxTotalOffsetX": 0,
+					"__pxTotalOffsetY": 0,
+					"__tilesetDefUid": null,
+					"__tilesetRelPath": null,
+					"iid": "789aec96-a288-41e2-b180-25b49da51cb0",
+					"levelId": 0,
+					"layerDefUid": 13,
+					"pxOffsetX": 0,
+					"pxOffsetY": 0,
+					"visible": true,
+					"optionalRules": [],
+					"intGridCsv": [],
+					"autoLayerTiles": [],
+					"seed": 77123,
+					"overrideTilesetUid": null,
+					"gridTiles": [],
+					"entityInstances": [
+						{
+							"__identifier": "Flower01",
+							"__grid": [
+								2,
+								0
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 0,
+								"y": 0,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "313bd04a-7a00-4e03-8cca-b48244f8613e",
+							"width": 32,
+							"height": 32,
+							"defUid": 31,
+							"px": [
+								32,
+								0
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower03",
+							"__grid": [
+								8,
+								0
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 64,
+								"y": 0,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "1c528443-a6f1-430e-a8a3-f6f5edc0e22a",
+							"width": 32,
+							"height": 32,
+							"defUid": 33,
+							"px": [
+								128,
+								0
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower05",
+							"__grid": [
+								13,
+								0
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 128,
+								"y": 0,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "c78b30ad-a23c-460c-8f28-d81aea78275b",
+							"width": 32,
+							"height": 32,
+							"defUid": 35,
+							"px": [
+								208,
+								0
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower08",
+							"__grid": [
+								17,
+								0
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 224,
+								"y": 0,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "572d7983-8620-4241-b6a5-1a1355547618",
+							"width": 32,
+							"height": 32,
+							"defUid": 38,
+							"px": [
+								272,
+								0
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower09",
+							"__grid": [
+								8,
+								3
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 0,
+								"y": 32,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "8110b069-ecb7-4d76-a97f-f0c8f3ec0367",
+							"width": 32,
+							"height": 32,
+							"defUid": 39,
+							"px": [
+								128,
+								48
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower11",
+							"__grid": [
+								12,
+								4
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 64,
+								"y": 32,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "60cd2d52-b2e4-448c-a420-24773803b057",
+							"width": 32,
+							"height": 32,
+							"defUid": 41,
+							"px": [
+								192,
+								64
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower13",
+							"__grid": [
+								4,
+								6
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 128,
+								"y": 32,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "b6ba7fb5-11fb-4190-b063-1a0f180cac84",
+							"width": 32,
+							"height": 32,
+							"defUid": 43,
+							"px": [
+								64,
+								96
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower15",
+							"__grid": [
+								12,
+								6
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 192,
+								"y": 32,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "a6824de5-426c-4561-a08d-2c5e51531e7a",
+							"width": 32,
+							"height": 32,
+							"defUid": 45,
+							"px": [
+								192,
+								96
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower17",
+							"__grid": [
+								17,
+								11
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 0,
+								"y": 64,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "3575575c-e7cb-4892-9151-9044cb0e81a3",
+							"width": 32,
+							"height": 32,
+							"defUid": 47,
+							"px": [
+								272,
+								176
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower19",
+							"__grid": [
+								20,
+								11
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 64,
+								"y": 64,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "ecb99b94-484b-4c4f-ab8e-17d5debc5355",
+							"width": 32,
+							"height": 32,
+							"defUid": 49,
+							"px": [
+								320,
+								176
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower20",
+							"__grid": [
+								17,
+								14
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 96,
+								"y": 64,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "d0d9c8dd-8a7c-4701-97bf-6c6e978ef4dd",
+							"width": 32,
+							"height": 32,
+							"defUid": 50,
+							"px": [
+								272,
+								224
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower22",
+							"__grid": [
+								4,
+								15
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 160,
+								"y": 64,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "af0ef50d-f439-4416-ab65-8941cf36f2e6",
+							"width": 32,
+							"height": 32,
+							"defUid": 52,
+							"px": [
+								64,
+								240
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower23",
+							"__grid": [
+								0,
+								5
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 192,
+								"y": 64,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "1cd5401d-4eb6-46c4-a5c6-7caeb3630d5b",
+							"width": 32,
+							"height": 32,
+							"defUid": 53,
+							"px": [
+								0,
+								80
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower16",
+							"__grid": [
+								0,
+								10
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 224,
+								"y": 32,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "552f6e9e-9afd-4d66-a0be-14f760329c2a",
+							"width": 32,
+							"height": 32,
+							"defUid": 46,
+							"px": [
+								0,
+								160
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower07",
+							"__grid": [
+								0,
+								0
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 192,
+								"y": 0,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "a2293001-1885-4673-b64d-9eef1fd52b55",
+							"width": 32,
+							"height": 32,
+							"defUid": 37,
+							"px": [
+								0,
+								0
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Flower24",
+							"__grid": [
+								0,
+								14
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 4,
+								"x": 224,
+								"y": 64,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#ffec27",
+							"iid": "74b52bb0-357c-4ffe-8a3d-2073eeb866d9",
+							"width": 32,
+							"height": 32,
+							"defUid": 54,
+							"px": [
+								0,
+								224
+							],
+							"fieldInstances": []
+						}
+					]
+				},
+				{
+					"__identifier": "Trees",
+					"__type": "Entities",
+					"__cWid": 26,
+					"__cHei": 18,
+					"__gridSize": 16,
+					"__opacity": 1,
+					"__pxTotalOffsetX": 0,
+					"__pxTotalOffsetY": 0,
+					"__tilesetDefUid": null,
+					"__tilesetRelPath": null,
+					"iid": "48f640e6-b7a9-4dd1-b551-88f8a72d38a0",
+					"levelId": 0,
+					"layerDefUid": 11,
+					"pxOffsetX": 0,
+					"pxOffsetY": 0,
+					"visible": true,
+					"optionalRules": [],
+					"intGridCsv": [],
+					"autoLayerTiles": [],
+					"seed": 481516,
+					"overrideTilesetUid": null,
+					"gridTiles": [],
+					"entityInstances": [
+						{
+							"__identifier": "Tree1",
+							"__grid": [
+								7,
+								10
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 2,
+								"x": 0,
+								"y": 0,
+								"w": 48,
+								"h": 48
+							},
+							"__smartColor": "#008751",
+							"iid": "2859c64f-707d-4c5f-9b2e-e00a387a3a7a",
+							"width": 48,
+							"height": 48,
+							"defUid": 21,
+							"px": [
+								104,
+								152
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Tree2",
+							"__grid": [
+								18,
+								8
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 2,
+								"x": 48,
+								"y": 0,
+								"w": 48,
+								"h": 48
+							},
+							"__smartColor": "#008751",
+							"iid": "7e157332-eef9-4770-8bfd-9f16e59b176f",
+							"width": 48,
+							"height": 48,
+							"defUid": 22,
+							"px": [
+								280,
+								120
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Tree3",
+							"__grid": [
+								20,
+								1
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 2,
+								"x": 0,
+								"y": 48,
+								"w": 48,
+								"h": 48
+							},
+							"__smartColor": "#008751",
+							"iid": "8f8b329c-2560-4308-a074-3541b1b76ec4",
+							"width": 48,
+							"height": 48,
+							"defUid": 23,
+							"px": [
+								320,
+								16
+							],
+							"fieldInstances": []
+						},
+						{
+							"__identifier": "Tree4",
+							"__grid": [
+								1,
+								14
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 2,
+								"x": 48,
+								"y": 48,
+								"w": 48,
+								"h": 48
+							},
+							"__smartColor": "#008751",
+							"iid": "e3ccf561-8204-485d-ace6-ed75b8067295",
+							"width": 48,
+							"height": 48,
+							"defUid": 24,
+							"px": [
+								16,
+								224
+							],
+							"fieldInstances": []
+						}
+					]
+				},
+				{
+					"__identifier": "Ponds",
+					"__type": "Entities",
+					"__cWid": 26,
+					"__cHei": 18,
+					"__gridSize": 16,
+					"__opacity": 1,
+					"__pxTotalOffsetX": 0,
+					"__pxTotalOffsetY": 0,
+					"__tilesetDefUid": null,
+					"__tilesetRelPath": null,
+					"iid": "ab76df4b-d61c-4a1b-b86b-8cb1c536e35f",
+					"levelId": 0,
+					"layerDefUid": 12,
+					"pxOffsetX": 0,
+					"pxOffsetY": 0,
+					"visible": true,
+					"optionalRules": [],
+					"intGridCsv": [],
+					"autoLayerTiles": [],
+					"seed": 481517,
+					"overrideTilesetUid": null,
+					"gridTiles": [],
+					"entityInstances": [
+						{
+							"__identifier": "Pond",
+							"__grid": [
+								10,
+								5
+							],
+							"__pivot": [
+								0,
+								0
+							],
+							"__tags": [],
+							"__tile": {
+								"tilesetUid": 3,
+								"x": 0,
+								"y": 0,
+								"w": 32,
+								"h": 32
+							},
+							"__smartColor": "#29adff",
+							"iid": "91f3620d-cdb7-4fa7-9f95-3ed7c8aab54c",
+							"width": 32,
+							"height": 32,
+							"defUid": 25,
+							"px": [
+								160,
+								80
+							],
+							"fieldInstances": []
+						}
+					]
+				},
+				{
+					"__identifier": "Tracks",
+					"__type": "Tiles",
+					"__cWid": 26,
+					"__cHei": 18,
+					"__gridSize": 16,
+					"__opacity": 1,
+					"__pxTotalOffsetX": 0,
+					"__pxTotalOffsetY": 0,
+					"__tilesetDefUid": 1,
+					"__tilesetRelPath": "../assets/track/ry_tiles_16_demo.png",
+					"iid": "7df889b1-7081-4b4c-aa41-3499d9f9abf5",
+					"levelId": 0,
+					"layerDefUid": 2,
+					"pxOffsetX": 0,
+					"pxOffsetY": 0,
+					"visible": true,
+					"optionalRules": [],
+					"intGridCsv": [],
+					"autoLayerTiles": [],
+					"seed": 1337,
+					"overrideTilesetUid": null,
+					"gridTiles": [
+						{
+							"px": [
+								32,
+								32
+							],
+							"src": [
+								208,
+								48
+							],
+							"f": 0,
+							"t": 61,
+							"d": [
+								54
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								48,
+								32
+							],
+							"src": [
+								224,
+								48
+							],
+							"f": 0,
+							"t": 62,
+							"d": [
+								55
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								64,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								56
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								80,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								57
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								96,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								58
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								112,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								59
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								128,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								60
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								144,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								61
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								160,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								62
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								176,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								63
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								192,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								64
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								65
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								224,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								66
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								240,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								67
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								256,
+								32
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								68
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								272,
+								32
+							],
+							"src": [
+								16,
+								64
+							],
+							"f": 0,
+							"t": 65,
+							"d": [
+								69
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								288,
+								32
+							],
+							"src": [
+								32,
+								64
+							],
+							"f": 0,
+							"t": 66,
+							"d": [
+								70
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								32,
+								48
+							],
+							"src": [
+								240,
+								48
+							],
+							"f": 0,
+							"t": 63,
+							"d": [
+								80
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								48,
+								48
+							],
+							"src": [
+								0,
+								64
+							],
+							"f": 0,
+							"t": 64,
+							"d": [
+								81
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								272,
+								48
+							],
+							"src": [
+								48,
+								64
+							],
+							"f": 0,
+							"t": 67,
+							"d": [
+								95
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								288,
+								48
+							],
+							"src": [
+								64,
+								64
+							],
+							"f": 0,
+							"t": 68,
+							"d": [
+								96
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								32,
+								64
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								106
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								288,
+								64
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								122
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								32,
+								80
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								132
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								288,
+								80
+							],
+							"src": [
+								144,
+								48
+							],
+							"f": 0,
+							"t": 57,
+							"d": [
+								148
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								304,
+								80
+							],
+							"src": [
+								160,
+								48
+							],
+							"f": 0,
+							"t": 58,
+							"d": [
+								149
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								32,
+								96
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								158
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								288,
+								96
+							],
+							"src": [
+								176,
+								48
+							],
+							"f": 0,
+							"t": 59,
+							"d": [
+								174
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								304,
+								96
+							],
+							"src": [
+								192,
+								48
+							],
+							"f": 0,
+							"t": 60,
+							"d": [
+								175
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								320,
+								96
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								176
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								336,
+								96
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								177
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								352,
+								96
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								178
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								368,
+								96
+							],
+							"src": [
+								16,
+								64
+							],
+							"f": 0,
+							"t": 65,
+							"d": [
+								179
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								96
+							],
+							"src": [
+								32,
+								64
+							],
+							"f": 0,
+							"t": 66,
+							"d": [
+								180
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								32,
+								112
+							],
+							"src": [
+								144,
+								48
+							],
+							"f": 0,
+							"t": 57,
+							"d": [
+								184
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								48,
+								112
+							],
+							"src": [
+								160,
+								48
+							],
+							"f": 0,
+							"t": 58,
+							"d": [
+								185
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								368,
+								112
+							],
+							"src": [
+								48,
+								64
+							],
+							"f": 0,
+							"t": 67,
+							"d": [
+								205
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								112
+							],
+							"src": [
+								64,
+								64
+							],
+							"f": 0,
+							"t": 68,
+							"d": [
+								206
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								32,
+								128
+							],
+							"src": [
+								176,
+								48
+							],
+							"f": 0,
+							"t": 59,
+							"d": [
+								210
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								48,
+								128
+							],
+							"src": [
+								192,
+								48
+							],
+							"f": 0,
+							"t": 60,
+							"d": [
+								211
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								64,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								212
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								80,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								213
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								96,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								214
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								112,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								215
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								128,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								216
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								144,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								217
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								160,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								218
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								176,
+								128
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								219
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								192,
+								128
+							],
+							"src": [
+								16,
+								64
+							],
+							"f": 0,
+							"t": 65,
+							"d": [
+								220
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								128
+							],
+							"src": [
+								32,
+								64
+							],
+							"f": 0,
+							"t": 66,
+							"d": [
+								221
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								128
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								232
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								192,
+								144
+							],
+							"src": [
+								48,
+								64
+							],
+							"f": 0,
+							"t": 67,
+							"d": [
+								246
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								144
+							],
+							"src": [
+								64,
+								64
+							],
+							"f": 0,
+							"t": 68,
+							"d": [
+								247
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								144
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								258
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								160
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								273
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								160
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								284
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								176
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								299
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								176
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								310
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								192
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								325
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								192
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								336
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								208
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								351
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								208
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								362
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								96,
+								224
+							],
+							"src": [
+								80,
+								0
+							],
+							"f": 0,
+							"t": 5,
+							"d": [
+								370
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								112,
+								224
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								371
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								128,
+								224
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								372
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								144,
+								224
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								373
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								160,
+								224
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								374
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								176,
+								224
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								375
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								192,
+								224
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								376
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								224
+							],
+							"src": [
+								112,
+								0
+							],
+							"f": 0,
+							"t": 7,
+							"d": [
+								377
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								224
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								388
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								96,
+								240
+							],
+							"src": [
+								0,
+								0
+							],
+							"f": 0,
+							"t": 0,
+							"d": [
+								396
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								368,
+								240
+							],
+							"src": [
+								80,
+								64
+							],
+							"f": 0,
+							"t": 69,
+							"d": [
+								413
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								240
+							],
+							"src": [
+								96,
+								64
+							],
+							"f": 0,
+							"t": 70,
+							"d": [
+								414
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								96,
+								256
+							],
+							"src": [
+								64,
+								0
+							],
+							"f": 0,
+							"t": 4,
+							"d": [
+								422
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								112,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								423
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								128,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								424
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								144,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								425
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								160,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								426
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								176,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								427
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								192,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								428
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								208,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								429
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								224,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								430
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								240,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								431
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								256,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								432
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								272,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								433
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								288,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								434
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								304,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								435
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								320,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								436
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								336,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								437
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								352,
+								256
+							],
+							"src": [
+								32,
+								0
+							],
+							"f": 0,
+							"t": 2,
+							"d": [
+								438
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								368,
+								256
+							],
+							"src": [
+								112,
+								64
+							],
+							"f": 0,
+							"t": 71,
+							"d": [
+								439
+							],
+							"a": 1
+						},
+						{
+							"px": [
+								384,
+								256
+							],
+							"src": [
+								128,
+								64
+							],
+							"f": 0,
+							"t": 72,
+							"d": [
+								440
+							],
+							"a": 1
+						}
+					],
+					"entityInstances": []
+				}
+			],
+			"__neighbours": []
+		}
+	],
+	"worlds": [],
+	"dummyWorldIid": "bbdf733c-62b8-4186-8087-e5fd308c8d40"
+}
