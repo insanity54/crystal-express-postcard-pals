@@ -1056,3 +1056,74 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   transform: translateY(0);
   pointer-events: auto;
 }
+
+/* Phone / narrow responsive layout: game on the upper half, controls on the lower half */
+@media (max-width: 820px) {
+  #app {
+    height: 100vh;
+    height: 100dvh;
+  }
+  #game-container {
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 50vh;
+    height: 50dvh;
+  }
+  .layout {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    gap: 0;
+  }
+  .game-panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 50vh;
+    height: 50dvh;
+    padding: 6px;
+    z-index: 1;
+  }
+  .game-panel .hint {
+    font-size: 10px;
+    padding: 4px 6px;
+    max-width: 100%;
+  }
+  .side-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100vw;
+    height: 50vh;
+    height: 50dvh;
+    margin: 0;
+    z-index: 3;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    box-shadow: none;
+  }
+  .topbar {
+    padding: 6px 10px;
+    gap: 4px;
+    border-radius: 0;
+  }
+  .player-bar { gap: 4px 8px; }
+  .stat { font-size: 11px; }
+  .stat-label { margin-right: 2px; }
+  .stat-val { font-size: 13px; }
+  .rp-icon, .stat .crystal-icon {
+    height: 13px;
+    margin-left: 1px;
+    vertical-align: -2px;
+  }
+  .tab { padding: 7px 4px; font-size: 10px; }
+  .tab .crystal-icon { height: 11px; vertical-align: -1px; }
+  .tab-body { padding: 10px; }
+  .footer { display: none; }
+  .postcard-stage { max-width: min(384px, 100%); }
+}

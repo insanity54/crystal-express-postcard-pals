@@ -557,6 +557,7 @@ async function loadPocketPostcardIntoEditor(card) {
       ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
     }
   }
+  resetUndoHistory();
   const postcardTab = document.querySelector('.tab[data-tab="letter"]');
   if (postcardTab) postcardTab.click();
   setMsg($("letterMsg"), "Loaded pocketed postcard. Draw over it, press Finish Drawing, then affix a new stamp and send.", "ok");
@@ -1121,11 +1122,11 @@ function refreshPostageUI() {
     if (!postOffice) {
       loc.textContent = "Post Office location unavailable.";
     } else if (isAtPostOffice()) {
-      loc.innerHTML = `<b>You are at the Post Office.</b><br><span class="muted">Buy postage packs below — each pack gives random stamps according to the rarity table.</span>`;
+      loc.innerHTML = `<b>You are at the Post Office.</b><br><span class="muted">Open the <b>YOU ARE HERE</b> tab to buy postage packs.</span>`;
     } else if (person?.aboard) {
-      loc.innerHTML = `<b>You are riding the train to ${escapeHtml(stationName(person.ridingTo))}.</b><br><span class="muted">Travel to the <b>Post Office</b> (Station tab → destination) to buy postage packs.</span>`;
+      loc.innerHTML = `<b>You are riding the train to ${escapeHtml(stationName(person.ridingTo))}.</b><br><span class="muted">Postage packs are sold at the <b>Post Office</b>. Travel there and buy them from the YOU ARE HERE tab.</span>`;
     } else {
-      loc.innerHTML = `<b>You are at ${escapeHtml(stationName(person?.stationId))}.</b><br><span class="muted">Travel to the <b>Post Office</b> (Station tab → destination) to buy postage packs.</span>`;
+      loc.innerHTML = `<b>You are at ${escapeHtml(stationName(person?.stationId))}.</b><br><span class="muted">Postage packs are sold at the <b>Post Office</b>. Travel there and buy them from the YOU ARE HERE tab.</span>`;
     }
   }
   renderPostagePacks();
@@ -1355,6 +1356,7 @@ function resetPostcard(keepMessage = false) {
   const slider = $("spinSlider");
   if (slider) slider.value = "0";
   clearCanvas();
+  resetUndoHistory();
   refreshStampSelect();
   updateSendState();
   const msg = $("letterMsg");
@@ -1542,6 +1544,10 @@ let tool = "pencil";
 let drawing = false;
 let startX = 0, startY = 0;
 let snapshot = null;
+let undoBefore = null;
+let undoAfter = null;
+let undoShowingBefore = false;
+let pendingUndoBefore = null;
 let currentColor = "#000000";
 let brushSize = 3;
 
@@ -1586,6 +1592,49 @@ ctx.strokeStyle = currentColor;
 ctx.fillStyle = currentColor;
 ctx.lineWidth = brushSize;
 
+function captureCanvas() {
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+function updateUndoButton() {
+  const btn = $("btnUndo");
+  if (!btn) return;
+  const hasHistory = !!(undoBefore && undoAfter);
+  btn.disabled = !hasHistory;
+  btn.textContent = hasHistory && undoShowingBefore ? "Redo" : "Undo";
+  btn.title = hasHistory && undoShowingBefore ? "Redo the undone action" : "Undo the last action";
+}
+
+function resetUndoHistory() {
+  undoBefore = null;
+  undoAfter = null;
+  undoShowingBefore = false;
+  pendingUndoBefore = null;
+  updateUndoButton();
+}
+
+function commitUndoAction(before) {
+  if (!before) return;
+  undoBefore = before;
+  undoAfter = captureCanvas();
+  undoShowingBefore = false;
+  pendingUndoBefore = null;
+  updateUndoButton();
+}
+
+function toggleUndo() {
+  if (!undoBefore || !undoAfter) return;
+  if (!undoShowingBefore) {
+    ctx.putImageData(undoBefore, 0, 0);
+    undoShowingBefore = true;
+  } else {
+    ctx.putImageData(undoAfter, 0, 0);
+    undoShowingBefore = false;
+  }
+  updateUndoButton();
+}
+updateUndoButton();
+
 document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tool[data-tool]").forEach((b) => b.classList.remove("active"));
@@ -1603,7 +1652,12 @@ $("brushSize").addEventListener("input", (e) => {
   brushSize = Number(e.target.value);
   ctx.lineWidth = brushSize;
 });
-$("btnClear").addEventListener("click", clearCanvas);
+$("btnClear").addEventListener("click", () => {
+  const before = captureCanvas();
+  clearCanvas();
+  commitUndoAction(before);
+});
+$("btnUndo").addEventListener("click", toggleUndo);
 
 function posFromEvent(e) {
   const r = canvas.getBoundingClientRect();
@@ -1666,11 +1720,14 @@ canvas.addEventListener("mousedown", (e) => {
     return;
   }
   if (tool === "fill") {
+    const before = captureCanvas();
     floodFill(p.x, p.y, currentColor);
+    commitUndoAction(before);
     return;
   }
   drawing = true;
   startX = p.x; startY = p.y;
+  pendingUndoBefore = captureCanvas();
   ctx.strokeStyle = tool === "eraser" ? "#fff1e8" : currentColor;
   ctx.fillStyle = currentColor;
   ctx.lineWidth = brushSize;
@@ -1704,6 +1761,9 @@ window.addEventListener("mouseup", (e) => {
   if (!drawing) return;
   drawing = false;
   if (tool === "pencil" || tool === "eraser") ctx.closePath();
+  const before = pendingUndoBefore;
+  pendingUndoBefore = null;
+  commitUndoAction(before);
 });
 
 function drawEllipse(x1, y1, x2, y2) {
@@ -1731,12 +1791,14 @@ function placeTextInput(x, y) {
     if (ev.key === "Enter") {
       const text = input.value.trim();
       if (text) {
+        const before = captureCanvas();
         ctx.save();
         ctx.fillStyle = currentColor;
         ctx.font = `${Math.max(14, brushSize * 5)}px Astonpoliz, sans-serif`;
         ctx.textBaseline = "top";
         ctx.fillText(text, x, y);
         ctx.restore();
+        commitUndoAction(before);
       }
       input.style.display = "none";
       input.value = "";

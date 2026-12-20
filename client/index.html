@@ -69,8 +69,11 @@
           <div id="herePostOfficePanel" style="display:none">
             <div class="section-title">At the Post Office</div>
             <div class="station-info">You are at the Post Office. You can buy postage packs and stamps here.</div>
+            <div class="section-title">Post Office Packs</div>
+            <div id="postagePacks" class="pack-cards"></div>
+            <div id="postageMsg" class="msg"></div>
             <div class="station-actions">
-              <button id="btnHerePostage" class="btn primary" type="button">Open Postage tab</button>
+              <button id="btnHerePostage" class="btn" type="button">Open Postage tab</button>
             </div>
           </div>
 
@@ -111,6 +114,7 @@
             </div>
             <div class="tool-group">
               <label class="size-label">Size <input id="brushSize" type="range" min="1" max="16" value="3"/></label>
+              <button id="btnUndo" class="btn small" type="button" disabled title="Undo the last action">Undo</button>
               <button id="btnClear" class="btn small">Clear</button>
             </div>
           </div>
@@ -161,10 +165,8 @@
           <div class="section-title">Your Postage Stamps</div>
           <div id="postageOdds" class="muted small"></div>
           <div id="stampInventory" class="stamp-grid"></div>
-          <div class="section-title">Post Office Packs</div>
-          <div id="postageLocation" class="station-info">Checking location...</div>
-          <div id="postagePacks" class="pack-cards"></div>
-          <div id="postageMsg" class="msg"></div>
+          <div class="section-title">Buy Postage Packs</div>
+          <div id="postageLocation" class="station-info">Postage packs are sold at the Post Office. Travel there and open YOU ARE HERE to buy packs.</div>
         </div>
 
         <div id="tab-pocket" class="tab-body">
