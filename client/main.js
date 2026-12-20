@@ -908,6 +908,7 @@ socket.on("pocket:stamp-lifted", ({ stampName, letterId, stamps, cancels }) => {
 
 async function loadPocketPostcardIntoEditor(card) {
   if (!card) return;
+  cancelActiveTextEdit();
   // If the Postcard tab is still showing a previous send's mailbox animation,
   // dismiss it immediately so the pocketed postcard is not hidden or reset.
   dismissPostcardSentState({ resetEditor: false });
@@ -3057,12 +3058,14 @@ function setPostcardRotation(deg, animate = true) {
   el.classList.toggle("flipped", postcardRotation >= 90);
   el.classList.toggle("front-flat", postcardRotation < 1);
   if (postcardRotation >= 1) {
+    if (activeTextEdit) commitActiveTextEdit();
     const input = $("textInput");
     if (input) input.style.display = "none";
   }
 }
 
 function resetPostcard(keepMessage = false) {
+  cancelActiveTextEdit();
   affixedStampId = null;
   postcardStampStack = [];
   postcardCancels = [];
@@ -3230,7 +3233,7 @@ async function composePostcardImage() {
   if (!stage) return;
   let spinDrag = null;
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("#drawCanvas, #stationSelect, #postcardStampSlot")) return;
+    if (e.target.closest("#drawCanvas, #textInput, #textBoxDraft, #stationSelect, #postcardStampSlot")) return;
     if (postcardRotation < 1 && e.target.closest(".postcard-canvas-wrap")) return;
     spinDrag = { id: e.pointerId, startX: e.clientX, startRot: postcardRotation };
     try {
@@ -3291,8 +3294,16 @@ let undoBefore = null;
 let undoAfter = null;
 let undoShowingBefore = false;
 let pendingUndoBefore = null;
-let currentColor = "#000000";
+let fgColor = "#000000";
+let bgColor = "#fff1e8";
 let brushSize = 3;
+let rectShapeMode = "stroke";
+let ellipseShapeMode = "stroke";
+let drawPrimaryColor = fgColor;
+let drawSecondaryColor = bgColor;
+let drawShapeMode = "stroke";
+let textDrag = null;
+let activeTextEdit = null;
 
 // PICO-8 Secret Palette (policy: only these colors allowed)
 const palette = [
@@ -3302,25 +3313,130 @@ const palette = [
   "#be1250","#ff6c24","#a8e72e","#00b543","#065ab5","#754665","#ff6e59","#ff9d81"
 ];
 
+const SHAPE_CONTEXT_OPTIONS = {
+  rect: [
+    { mode: "stroke", label: "stroke only", title: "Box with foreground stroke only" },
+    { mode: "fill", label: "fill only", title: "Box filled with the drawing color" },
+    { mode: "both", label: "fill and stroke", title: "Box filled with background and stroked with foreground" },
+  ],
+  ellipse: [
+    { mode: "stroke", label: "stroke only", title: "Circle with foreground stroke only" },
+    { mode: "both", label: "stroke & fill", title: "Circle filled with background and stroked with foreground" },
+    { mode: "fill", label: "fill only", title: "Circle filled with the drawing color" },
+  ],
+};
+
+function isMobileEditor() {
+  try {
+    return window.matchMedia("(max-width: 820px), (pointer: coarse)").matches;
+  } catch {
+    return false;
+  }
+}
+
+function eventDrawColors(e) {
+  const rightClick = e.button === 2 && !isMobileEditor();
+  return {
+    rightClick,
+    primary: rightClick ? bgColor : fgColor,
+    secondary: rightClick ? fgColor : bgColor,
+  };
+}
+
+function renderShapeContextOptions() {
+  const container = $("shapeContextOptions");
+  if (!container) return;
+  const shape = tool === "rect" ? "rect" : tool === "ellipse" ? "ellipse" : null;
+  if (!shape) {
+    container.style.display = "none";
+    container.innerHTML = "";
+    return;
+  }
+  const currentMode = shape === "rect" ? rectShapeMode : ellipseShapeMode;
+  container.style.display = "flex";
+  container.innerHTML = "";
+  const label = document.createElement("span");
+  label.className = "shape-context-label";
+  label.textContent = shape === "rect" ? "Box" : "Circle";
+  container.appendChild(label);
+  for (const opt of SHAPE_CONTEXT_OPTIONS[shape]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "shape-option-btn" + (opt.mode === currentMode ? " active" : "");
+    btn.dataset.shapeMode = opt.mode;
+    btn.title = opt.title;
+    btn.style.setProperty("--shape-fg", fgColor);
+    btn.style.setProperty("--shape-bg", bgColor);
+    const preview = document.createElement("span");
+    preview.className = `shape-option-preview${shape === "ellipse" ? " circle" : ""} mode-${opt.mode}`;
+    preview.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.textContent = opt.label;
+    btn.append(preview, text);
+    btn.addEventListener("click", () => {
+      if (shape === "rect") rectShapeMode = opt.mode;
+      else ellipseShapeMode = opt.mode;
+      renderShapeContextOptions();
+    });
+    container.appendChild(btn);
+  }
+}
+
+function refreshColorSelector() {
+  const fgSwatch = $("fgSwatch");
+  const bgSwatch = $("bgSwatch");
+  if (fgSwatch) fgSwatch.style.background = fgColor;
+  if (bgSwatch) bgSwatch.style.background = bgColor;
+  const wrap = $("colorPalette");
+  if (wrap) {
+    wrap.querySelectorAll(".color-swatch").forEach((sw) => {
+      const c = sw.dataset.color;
+      sw.classList.toggle("active", c === fgColor);
+      sw.classList.toggle("bg-active", c === bgColor);
+    });
+  }
+  renderShapeContextOptions();
+}
+
+function setFgColor(color) {
+  fgColor = color;
+  refreshColorSelector();
+}
+
+function setBgColor(color) {
+  bgColor = color;
+  refreshColorSelector();
+}
+
 function buildPalette() {
   const wrap = $("colorPalette");
   wrap.innerHTML = "";
-  palette.forEach((c, i) => {
+  palette.forEach((c) => {
     const b = document.createElement("button");
-    b.className = "color-swatch" + (i === 0 ? " active" : "");
+    b.type = "button";
+    b.className = "color-swatch";
+    b.dataset.color = c;
     b.style.background = c;
-    b.title = c;
-    b.addEventListener("click", () => {
-      currentColor = c;
-      wrap.querySelectorAll(".color-swatch").forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
-      ctx.strokeStyle = currentColor;
-      ctx.fillStyle = currentColor;
+    b.title = `${c} — left click: foreground, right click: background`;
+    b.addEventListener("click", () => setFgColor(c));
+    b.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (isMobileEditor()) return;
+      setBgColor(c);
     });
     wrap.appendChild(b);
   });
+  refreshColorSelector();
 }
 buildPalette();
+
+const postcardEditorEl = $("postcardEditor");
+postcardEditorEl?.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+});
+canvas.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+});
 
 function clearCanvas() {
   ctx.save();
@@ -3331,8 +3447,8 @@ function clearCanvas() {
 clearCanvas();
 ctx.lineCap = "round";
 ctx.lineJoin = "round";
-ctx.strokeStyle = currentColor;
-ctx.fillStyle = currentColor;
+ctx.strokeStyle = fgColor;
+ctx.fillStyle = fgColor;
 ctx.lineWidth = brushSize;
 
 function captureCanvas() {
@@ -3383,14 +3499,12 @@ updateUndoButton();
 
 document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (activeTextEdit) commitActiveTextEdit();
     document.querySelectorAll(".tool[data-tool]").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     tool = btn.dataset.tool;
-    if (tool === "text") {
-      canvas.style.cursor = "text";
-    } else {
-      canvas.style.cursor = "crosshair";
-    }
+    canvas.style.cursor = tool === "text" ? "text" : "crosshair";
+    renderShapeContextOptions();
   });
 });
 
@@ -3454,23 +3568,276 @@ function hexToRgba(hex) {
   return [(n>>16)&255, (n>>8)&255, n&255, 255];
 }
 
+function drawRectShape(x1, y1, x2, y2, mode, primary, secondary) {
+  const x = Math.min(x1, x2);
+  const y = Math.min(y1, y2);
+  const w = Math.abs(x2 - x1);
+  const h = Math.abs(y2 - y1);
+  ctx.save();
+  ctx.lineWidth = brushSize;
+  if (mode === "fill") {
+    ctx.fillStyle = primary;
+    ctx.fillRect(x, y, w, h);
+  } else if (mode === "both") {
+    ctx.fillStyle = secondary;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = primary;
+    ctx.strokeRect(x, y, w, h);
+  } else {
+    ctx.strokeStyle = primary;
+    ctx.strokeRect(x, y, w, h);
+  }
+  ctx.restore();
+}
+
+function drawEllipseShape(x1, y1, x2, y2, mode, primary, secondary) {
+  const cx = (x1 + x2) / 2;
+  const cy = (y1 + y2) / 2;
+  const rx = Math.abs(x2 - x1) / 2;
+  const ry = Math.abs(y2 - y1) / 2;
+  ctx.save();
+  ctx.lineWidth = brushSize;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, Math.PI * 2);
+  if (mode === "fill") {
+    ctx.fillStyle = primary;
+    ctx.fill();
+  } else if (mode === "both") {
+    ctx.fillStyle = secondary;
+    ctx.fill();
+    ctx.strokeStyle = primary;
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = primary;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function updateTextBoxDraft() {
+  const draft = $("textBoxDraft");
+  if (!draft || !textDrag) return;
+  const r = canvas.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const scaleX = r.width / canvas.width;
+  const scaleY = r.height / canvas.height;
+  let x = Math.min(textDrag.startX, textDrag.curX);
+  let y = Math.min(textDrag.startY, textDrag.curY);
+  let w = Math.abs(textDrag.curX - textDrag.startX);
+  let h = Math.abs(textDrag.curY - textDrag.startY);
+  x = Math.max(0, Math.min(canvas.width, x));
+  y = Math.max(0, Math.min(canvas.height, y));
+  w = Math.max(0, Math.min(canvas.width - x, w));
+  h = Math.max(0, Math.min(canvas.height - y, h));
+  draft.style.display = "block";
+  draft.style.left = `${x * scaleX}px`;
+  draft.style.top = `${y * scaleY}px`;
+  draft.style.width = `${w * scaleX}px`;
+  draft.style.height = `${h * scaleY}px`;
+}
+
+function cancelTextBoxDraft() {
+  textDrag = null;
+  const draft = $("textBoxDraft");
+  if (draft) draft.style.display = "none";
+}
+
+function cancelActiveTextEdit() {
+  cancelTextBoxDraft();
+  activeTextEdit = null;
+  const input = $("textInput");
+  if (input) {
+    input.style.display = "none";
+    input.value = "";
+  }
+}
+
+function wrapCanvasText(text, maxWidth) {
+  const lines = [];
+  const paragraphs = String(text ?? "").replace(/\r\n/g, "\n").split("\n");
+  for (const para of paragraphs) {
+    if (para === "") {
+      lines.push("");
+      continue;
+    }
+    const words = para.split(/\s+/).filter(Boolean);
+    let line = "";
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        line = candidate;
+        continue;
+      }
+      if (line) {
+        lines.push(line);
+        line = "";
+      }
+      if (ctx.measureText(word).width <= maxWidth) {
+        line = word;
+      } else {
+        let chunk = "";
+        for (const ch of word) {
+          if (ctx.measureText(chunk + ch).width <= maxWidth || !chunk) {
+            chunk += ch;
+          } else {
+            lines.push(chunk);
+            chunk = ch;
+          }
+        }
+        line = chunk;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function drawTextBoxText(text, edit) {
+  const padX = 5;
+  const padY = 4;
+  const maxWidth = Math.max(1, edit.width - padX * 2);
+  const lineHeight = Math.max(1, Math.round(edit.fontSize * 1.18));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(edit.x, edit.y, edit.width, edit.height);
+  ctx.clip();
+  ctx.fillStyle = edit.color;
+  ctx.font = `${edit.fontSize}px Astonpoliz, sans-serif`;
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  const lines = wrapCanvasText(text, maxWidth);
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, edit.x + padX, edit.y + padY + idx * lineHeight);
+  });
+  ctx.restore();
+}
+
+function finishTextBoxDrag(drag) {
+  const draft = $("textBoxDraft");
+  if (draft) draft.style.display = "none";
+  let x = Math.min(drag.startX, drag.curX);
+  let y = Math.min(drag.startY, drag.curY);
+  let w = Math.abs(drag.curX - drag.startX);
+  let h = Math.abs(drag.curY - drag.startY);
+  x = Math.max(0, Math.min(canvas.width - 1, x));
+  y = Math.max(0, Math.min(canvas.height - 1, y));
+  if (w < 10 || h < 10) {
+    w = Math.min(140, canvas.width - x);
+    h = Math.min(48, canvas.height - y);
+  }
+  w = Math.max(24, Math.min(canvas.width - x, Math.round(w)));
+  h = Math.max(20, Math.min(canvas.height - y, Math.round(h)));
+  x = Math.round(x);
+  y = Math.round(y);
+  const fontSize = Math.min(48, Math.max(14, Math.round(brushSize * 5)));
+  const input = $("textInput");
+  if (!input) return;
+  const r = canvas.getBoundingClientRect();
+  const scaleX = r.width > 0 ? r.width / canvas.width : 1;
+  const scaleY = r.height > 0 ? r.height / canvas.height : 1;
+  activeTextEdit = {
+    x,
+    y,
+    width: w,
+    height: h,
+    color: drag.color,
+    fontSize,
+    before: drag.before,
+  };
+  input.style.display = "block";
+  input.style.left = `${x * scaleX}px`;
+  input.style.top = `${y * scaleY}px`;
+  input.style.width = `${w * scaleX}px`;
+  input.style.height = `${h * scaleY}px`;
+  input.style.fontSize = `${fontSize * scaleY}px`;
+  input.style.lineHeight = "1.18";
+  input.style.color = drag.color;
+  input.style.caretColor = drag.color;
+  input.value = "";
+  input.focus();
+}
+
+function commitActiveTextEdit() {
+  if (!activeTextEdit) return;
+  const edit = activeTextEdit;
+  const input = $("textInput");
+  const value = input ? input.value : "";
+  activeTextEdit = null;
+  if (input) {
+    input.style.display = "none";
+    input.value = "";
+  }
+  const draft = $("textBoxDraft");
+  if (draft) draft.style.display = "none";
+  if (value.trim() && edit.before) {
+    ctx.putImageData(edit.before, 0, 0);
+    drawTextBoxText(value, edit);
+    commitUndoAction(edit.before);
+  }
+}
+
+const textInputEl = $("textInput");
+textInputEl?.addEventListener("keydown", (e) => {
+  if (!activeTextEdit) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    cancelActiveTextEdit();
+    return;
+  }
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    commitActiveTextEdit();
+  }
+});
+textInputEl?.addEventListener("blur", () => {
+  if (activeTextEdit) commitActiveTextEdit();
+});
+textInputEl?.addEventListener("input", () => {
+  textInputEl.scrollTop = 0;
+});
+textInputEl?.addEventListener("scroll", () => {
+  textInputEl.scrollTop = 0;
+});
+
 canvas.addEventListener("mousedown", (e) => {
+  if (e.button !== 0 && e.button !== 2) return;
+  if (e.button === 2 && isMobileEditor()) return;
+  const colors = eventDrawColors(e);
   const p = posFromEvent(e);
   if (tool === "text") {
-    placeTextInput(p.x, p.y);
+    e.preventDefault();
+    if (activeTextEdit) commitActiveTextEdit();
+    cancelTextBoxDraft();
+    textDrag = {
+      startX: p.x,
+      startY: p.y,
+      curX: p.x,
+      curY: p.y,
+      color: colors.primary,
+      before: captureCanvas(),
+    };
+    drawing = true;
+    updateTextBoxDraft();
     return;
   }
   if (tool === "fill") {
+    e.preventDefault();
     const before = captureCanvas();
-    floodFill(p.x, p.y, currentColor);
+    floodFill(p.x, p.y, colors.primary);
     commitUndoAction(before);
     return;
   }
+  e.preventDefault();
   drawing = true;
-  startX = p.x; startY = p.y;
+  startX = p.x;
+  startY = p.y;
+  drawPrimaryColor = colors.primary;
+  drawSecondaryColor = colors.secondary;
+  drawShapeMode =
+    tool === "rect" ? rectShapeMode : tool === "ellipse" ? ellipseShapeMode : "stroke";
   pendingUndoBefore = captureCanvas();
-  ctx.strokeStyle = tool === "eraser" ? "#fff1e8" : currentColor;
-  ctx.fillStyle = currentColor;
+  ctx.strokeStyle = tool === "eraser" ? "#fff1e8" : drawPrimaryColor;
+  ctx.fillStyle = drawSecondaryColor;
   ctx.lineWidth = brushSize;
   if (tool === "pencil" || tool === "eraser") {
     ctx.beginPath();
@@ -3483,72 +3850,49 @@ canvas.addEventListener("mousedown", (e) => {
 canvas.addEventListener("mousemove", (e) => {
   if (!drawing) return;
   const p = posFromEvent(e);
+  if (tool === "text" && textDrag) {
+    textDrag.curX = p.x;
+    textDrag.curY = p.y;
+    updateTextBoxDraft();
+    return;
+  }
   if (tool === "pencil" || tool === "eraser") {
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
   } else if (tool === "line") {
     restoreSnapshot();
-    ctx.beginPath(); ctx.moveTo(startX, startY); ctx.lineTo(p.x, p.y); ctx.stroke();
+    ctx.strokeStyle = drawPrimaryColor;
+    ctx.lineWidth = brushSize;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
   } else if (tool === "rect") {
     restoreSnapshot();
-    ctx.strokeRect(startX, startY, p.x - startX, p.y - startY);
+    drawRectShape(startX, startY, p.x, p.y, drawShapeMode, drawPrimaryColor, drawSecondaryColor);
   } else if (tool === "ellipse") {
     restoreSnapshot();
-    drawEllipse(startX, startY, p.x, p.y);
+    drawEllipseShape(startX, startY, p.x, p.y, drawShapeMode, drawPrimaryColor, drawSecondaryColor);
   }
 });
 
 window.addEventListener("resize", scheduleBuildingPopupPosition);
 window.addEventListener("mouseup", (e) => {
   if (!drawing) return;
+  if (tool === "text" && textDrag) {
+    const drag = textDrag;
+    textDrag = null;
+    drawing = false;
+    pendingUndoBefore = null;
+    finishTextBoxDrag(drag);
+    return;
+  }
   drawing = false;
   if (tool === "pencil" || tool === "eraser") ctx.closePath();
   const before = pendingUndoBefore;
   pendingUndoBefore = null;
   commitUndoAction(before);
 });
-
-function drawEllipse(x1, y1, x2, y2) {
-  const cx = (x1 + x2) / 2;
-  const cy = (y1 + y2) / 2;
-  const rx = Math.abs(x2 - x1) / 2;
-  const ry = Math.abs(y2 - y1) / 2;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, Math.PI * 2);
-  ctx.stroke();
-}
-
-function placeTextInput(x, y) {
-  const input = $("textInput");
-  const r = canvas.getBoundingClientRect();
-  const scaleX = r.width / canvas.width;
-  const scaleY = r.height / canvas.height;
-  input.style.display = "block";
-  input.style.left = (x * scaleX) + "px";
-  input.style.top = (y * scaleY) + "px";
-  input.style.color = currentColor;
-  input.value = "";
-  input.focus();
-  input.onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      const text = input.value.trim();
-      if (text) {
-        const before = captureCanvas();
-        ctx.save();
-        ctx.fillStyle = currentColor;
-        ctx.font = `${Math.max(14, brushSize * 5)}px Astonpoliz, sans-serif`;
-        ctx.textBaseline = "top";
-        ctx.fillText(text, x, y);
-        ctx.restore();
-        commitUndoAction(before);
-      }
-      input.style.display = "none";
-      input.value = "";
-    } else if (ev.key === "Escape") {
-      input.style.display = "none";
-    }
-  };
-}
 
 // ---------- Phaser scene (LDtk track + top-down train + stations) ----------
 let phaserScene = null;

@@ -150,12 +150,19 @@
               <button class="tool" data-tool="fill" title="Fill">🪣</button>
               <button id="btnUndo" class="tool undo-tool" type="button" disabled title="Undo the last action" aria-label="Undo the last action"><img src="/assets/undo.png" alt="" draggable="false" /></button>
             </div>
-            <div class="tool-group colors" id="colorPalette">
-              <!-- colors injected by JS -->
+            <div class="tool-group palette-group">
+              <div id="fgBgSelector" class="fg-bg-selector" title="Foreground and background colors" aria-label="Foreground and background colors">
+                <div id="bgSwatch" class="fg-bg-swatch bg-swatch" title="Background color (right click a palette swatch)"></div>
+                <div id="fgSwatch" class="fg-bg-swatch fg-swatch" title="Foreground color (left click a palette swatch)"></div>
+              </div>
+              <div class="colors" id="colorPalette">
+                <!-- colors injected by JS -->
+              </div>
             </div>
             <div class="tool-group">
               <label class="size-label">Size <input id="brushSize" type="range" min="1" max="16" value="3"/></label>
             </div>
+            <div id="shapeContextOptions" class="shape-context-options" style="display:none" role="group" aria-label="Shape drawing style"></div>
           </div>
 
           <div class="postcard-stage" id="postcardStage">
@@ -163,7 +170,8 @@
               <div class="postcard-face postcard-front">
                 <div class="postcard-canvas-wrap">
                   <canvas id="drawCanvas" width="264" height="176"></canvas>
-                  <input id="textInput" class="text-input-overlay" type="text" placeholder="Type and press Enter" style="display:none" />
+                  <div id="textBoxDraft" class="text-box-draft" style="display:none"></div>
+                  <textarea id="textInput" class="text-input-overlay" rows="1" placeholder="Type here..." style="display:none"></textarea>
                 </div>
               </div>
               <div class="postcard-face postcard-back">
