@@ -980,7 +980,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .stamp-cancel-mark img {
   flex: 0 0 auto;
-  width: 200%;
+  width: calc(200% - 5px);
   height: auto;
   max-width: none;
   max-height: none;
