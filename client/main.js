@@ -52,6 +52,8 @@ const CANCELLED_LINES_IMG = new Image();
 CANCELLED_LINES_IMG.src = CANCELLED_LINES_SRC;
 const STAMP2_IMG = new Image();
 STAMP2_IMG.src = "/assets/stamp2.png";
+const STAMP_MASK_IMG = new Image();
+STAMP_MASK_IMG.src = "/assets/stamp.png";
 const CANCELLED_MARK_WIDTH_RATIO = 1.8;
 const MAILBOX_ANIM_FRAMES = [1, 2, 3, 4, 5, 6].map(
   (n) => `/assets/mailbox-close-anim/mailbox-close-anim0${n}.png`
@@ -635,8 +637,6 @@ async function loadPocketPostcardIntoEditor(card) {
   const hint = $("postcardHint");
   if (hint) hint.textContent = "Draw over the existing postcard, then spin to the postage side, affix a new stamp, and send it again.";
   setPostcardRotation(0, false);
-  const slider = $("spinSlider");
-  if (slider) slider.value = "0";
   refreshStampSelect();
   updateSendState();
 
@@ -1407,7 +1407,7 @@ function waitForImage(img) {
 }
 
 async function makeCancelledLinesCanvas(cancel) {
-  await Promise.all([waitForImage(CANCELLED_LINES_IMG), waitForImage(STAMP2_IMG)]);
+  await Promise.all([waitForImage(CANCELLED_LINES_IMG), waitForImage(STAMP_MASK_IMG)]);
   const W = 192;
   const H = 206;
   const canvas = document.createElement("canvas");
@@ -1415,7 +1415,7 @@ async function makeCancelledLinesCanvas(cancel) {
   canvas.height = H;
   canvas.className = "stamp-cancelled-lines";
   const c = canvas.getContext("2d");
-  if (!c || !CANCELLED_LINES_IMG.naturalWidth || !STAMP2_IMG.naturalWidth) return canvas;
+  if (!c || !CANCELLED_LINES_IMG.naturalWidth || !STAMP_MASK_IMG.naturalWidth) return canvas;
   c.imageSmoothingEnabled = false;
   const markW = W * CANCELLED_MARK_WIDTH_RATIO;
   const x = Number.isFinite(Number(cancel?.x)) ? Number(cancel.x) : 0;
@@ -1429,7 +1429,7 @@ async function makeCancelledLinesCanvas(cancel) {
   // Keep the cancellation lines only above the solid pixels of the stamp and
   // clipped to the stamp image dimensions (transparent outside the stamp alpha).
   c.globalCompositeOperation = "destination-in";
-  c.drawImage(STAMP2_IMG, 0, 0, W, H);
+  c.drawImage(STAMP_MASK_IMG, 0, 0, W, H);
   c.globalCompositeOperation = "source-over";
   return canvas;
 }
@@ -1845,11 +1845,14 @@ function renderStampModal() {
     const topStamp = stampMeta(topStampId);
     const title = document.createElement("div");
     title.className = "modal-stamp-section-title";
-    title.textContent = `Latest cancelled stamp on this postcard (${stackCount} stacked):`;
+    title.textContent =
+      stackCount > 1
+        ? `Latest cancelled stamp on this postcard (${stackCount} stacked):`
+        : "Latest cancelled stamp on this postcard:";
     grid.appendChild(title);
     if (topStamp) {
       const stackWrap = document.createElement("div");
-      stackWrap.className = "stamp-lift-stack";
+      stackWrap.className = "stamp-lift-stack" + (stackCount > 1 ? " stacked" : "");
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "stamp-card stamp-lift-btn";
@@ -1859,7 +1862,24 @@ function renderStampModal() {
       btn.title = canAfford
         ? "Lift the latest cancelled stamp for 100 RP"
         : "Need 100 RP to lift a stamp";
-      btn.appendChild(makeStampElement(topStamp, { showName: true, showStars: true }));
+      const stampEl = makeStampElement(topStamp, { showName: true, showStars: true });
+      stampEl.classList.add("stamp-alpha");
+      let topCancel = null;
+      for (let i = postcardCancels.length - 1; i >= 0; i--) {
+        if (!postcardCancels[i].masked) {
+          topCancel = postcardCancels[i];
+          break;
+        }
+      }
+      if (!topCancel && postcardCancels.length > 0) {
+        topCancel = postcardCancels[postcardCancels.length - 1];
+      }
+      if (topCancel) {
+        makeCancelledLinesCanvas(topCancel).then((canvas) => {
+          stampEl.appendChild(canvas);
+        });
+      }
+      btn.appendChild(stampEl);
       const action = document.createElement("div");
       action.className = "stamp-lift-action";
       action.textContent = canAfford
@@ -1872,16 +1892,21 @@ function renderStampModal() {
         renderStampModal();
         socket.emit("pocket:lift-stamp", { letterId: reusedPocketCard.letterId });
       });
-      const countBadge = document.createElement("div");
-      countBadge.className = "stamp-lift-count";
-      countBadge.textContent = `×${stackCount}`;
-      countBadge.title = `${stackCount} cancelled stamp${stackCount === 1 ? "" : "s"} stacked`;
-      stackWrap.append(btn, countBadge);
-      grid.appendChild(stackWrap);
-      const sub = document.createElement("div");
-      sub.className = "muted small stamp-stack-note";
-      sub.textContent = "Older cancelled stamps are hidden beneath the latest one. All cancellation lines remain visible on the postcard.";
-      grid.appendChild(sub);
+      stackWrap.appendChild(btn);
+      if (stackCount > 1) {
+        const countBadge = document.createElement("div");
+        countBadge.className = "stamp-lift-count";
+        countBadge.textContent = `×${stackCount}`;
+        countBadge.title = `${stackCount} cancelled stamps stacked`;
+        stackWrap.appendChild(countBadge);
+        const sub = document.createElement("div");
+        sub.className = "muted small stamp-stack-note";
+        sub.textContent = "Older cancelled stamps are hidden beneath the latest one. All cancellation lines remain visible on the postcard.";
+        grid.appendChild(stackWrap);
+        grid.appendChild(sub);
+      } else {
+        grid.appendChild(stackWrap);
+      }
     }
     const title2 = document.createElement("div");
     title2.className = "modal-stamp-section-title";
@@ -1962,8 +1987,6 @@ function setPostcardRotation(deg, animate = true) {
   el.style.setProperty("--pc-rot", `${postcardRotation}deg`);
   el.classList.toggle("flipped", postcardRotation >= 90);
   el.classList.toggle("front-flat", postcardRotation < 1);
-  const slider = $("spinSlider");
-  if (slider) slider.value = String(Math.round(postcardRotation));
   if (postcardRotation >= 1) {
     const input = $("textInput");
     if (input) input.style.display = "none";
@@ -1984,8 +2007,6 @@ function resetPostcard(keepMessage = false) {
     el.style.setProperty("--pc-rot", "0deg");
     el.classList.add("front-flat");
   }
-  const slider = $("spinSlider");
-  if (slider) slider.value = "0";
   clearCanvas();
   resetUndoHistory();
   refreshStampSelect();
@@ -2163,7 +2184,6 @@ async function composePostcardImage() {
   stage.addEventListener("pointercancel", endSpin);
   $("btnSpinArt")?.addEventListener("click", () => setPostcardRotation(0, true));
   $("btnSpinPostage")?.addEventListener("click", () => setPostcardRotation(180, true));
-  $("spinSlider")?.addEventListener("input", (e) => setPostcardRotation(Number(e.target.value), false));
   const stampSlot = $("postcardStampSlot");
   const openModalFromSlot = () => {
     if (postcardRotation < 90) return;
