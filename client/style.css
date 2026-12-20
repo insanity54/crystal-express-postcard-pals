@@ -380,14 +380,60 @@ body {
 .inbox-item .meta { color: var(--ink-soft); font-size: 12px; }
 .mail-modal-card { width: min(560px, 100%); }
 .mail-modal-title { font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
-.mail-modal-image {
-  display: block;
+.mail-art-wrap {
+  position: relative;
   width: 100%;
   max-width: 444px;
   margin: 0 auto;
+}
+.mail-modal-image {
+  display: block;
+  width: 100%;
   border: 1px solid var(--p-lt-gray);
   background: var(--p-white);
   image-rendering: pixelated;
+}
+.mail-art-wrap .mail-modal-image { max-width: none; margin: 0; }
+.recycle-art-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(41, 24, 20, 0.62);
+}
+.recycle-overlay-btn {
+  min-height: 42px;
+  padding: 0 9px;
+  font-size: 14px;
+  border-width: 12px 24px;
+}
+.recycle-overlay-btn .recycle-btn-icon {
+  width: 18px;
+  height: 18px;
+  margin-right: 5px;
+  vertical-align: 0;
+}
+.pocket-recycle-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(41, 24, 20, 0.62);
+  border-radius: 4px;
+}
+.pocket-recycle-confirm-btn {
+  padding: 3px 5px;
+  font-size: 10px;
+}
+.pocket-recycle-confirm-btn .recycle-btn-icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 3px;
+  vertical-align: -2px;
 }
 .mail-modal-actions {
   display: flex;
@@ -1119,36 +1165,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   pointer-events: none;
 }
 .stamp-stack-note { grid-column: 1 / -1; line-height: 1.35; }
-.recycle-confirm-backdrop { z-index: 5500; }
-.recycle-confirm-card { width: min(500px, 100%); }
-.recycle-confirm-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 14px;
-}
-.recycle-confirm-image {
-  display: block;
-  width: 100%;
-  max-width: 444px;
-  border: 1px solid var(--p-lt-gray);
-  background: var(--p-white);
-  image-rendering: pixelated;
-}
-.recycle-confirm-text {
-  font-size: 14px;
-  font-weight: 800;
-  text-align: center;
-  color: var(--ink);
-}
-.recycle-confirm-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 .recycle-btn-icon {
   width: 16px;
   height: 16px;
@@ -1423,10 +1439,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-#btnWhistle.playing {
-  opacity: 0.65;
 }
 
 /* Recycle postcard animation: fade/scale out while 5-frame particles play at 256x256 (nearest-neighbor crisp) */
@@ -2162,7 +2174,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .station-info,
 .inbox,
 .modal-card,
-.recycle-confirm-card,
 .pack-card,
 .shop-card,
 .pocket-special-slot,
@@ -2183,8 +2194,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border-color: var(--p-yellow);
   box-shadow: inset 0 0 0 2px var(--p-orange), 0 2px 0 var(--p-dk-brown);
 }
-.modal-card,
-.recycle-confirm-card {
+.modal-card {
   border-width: 3px;
   box-shadow: inset 0 0 0 2px var(--p-tan), 0 6px 0 var(--p-dk-brown), 0 12px 24px rgba(17, 29, 53, 0.35);
 }

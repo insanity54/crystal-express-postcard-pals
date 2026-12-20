@@ -41,7 +41,8 @@ let postcardStampStack = [];
 let postcardCancels = [];
 let reusedPocketCard = null;
 let activeRecycleAnimation = null;
-let pendingRecycle = null;
+let pendingLetterRecycleId = null;
+let pendingPocketRecycle = null;
 let stampModalBusy = false;
 let pocketingPostcard = false;
 let pocketFlippedLetters = new Set();
@@ -107,29 +108,15 @@ function finishTrainWhistle(audio) {
   if (currentTrainWhistle !== audio) return;
   trainWhistlePlaying = false;
   currentTrainWhistle = null;
-  const btn = $("btnWhistle");
-  if (btn) {
-    btn.classList.remove("playing");
-    btn.setAttribute("aria-busy", "false");
-    btn.title = "";
-  }
 }
 
 function playTrainWhistle() {
-  const person = currentPerson();
-  if (!person || !person.aboard) return;
   if (trainWhistlePlaying) return; // ignore presses until the current whistle finishes
   const src = TRAIN_WHISTLE_SOUNDS[Math.floor(Math.random() * TRAIN_WHISTLE_SOUNDS.length)];
   const audio = new Audio(src);
   audio.volume = 0.85;
   trainWhistlePlaying = true;
   currentTrainWhistle = audio;
-  const btn = $("btnWhistle");
-  if (btn) {
-    btn.classList.add("playing");
-    btn.setAttribute("aria-busy", "true");
-    btn.title = "Train whistle is playing...";
-  }
   const ended = () => finishTrainWhistle(audio);
   audio.addEventListener("ended", ended, { once: true });
   audio.addEventListener("error", ended, { once: true });
@@ -1069,6 +1056,7 @@ function restoreRecycleAnimation() {
 }
 
 function closeLetterViewer() {
+  cancelLetterRecycleOverlay();
   const modal = $("letterViewer");
   if (modal) modal.style.display = "none";
   selectedLetterId = null;
@@ -1102,6 +1090,7 @@ function advanceMailboxViewer(removedLetterId) {
 }
 
 socket.on("letter:content", (letter) => {
+  cancelLetterRecycleOverlay();
   const viewer = $("letterViewer");
   const wasOpen = viewer.style.display === "flex";
   selectedLetterId = letter.id;
@@ -1307,21 +1296,48 @@ $("btnHerePostage")?.addEventListener("click", () => {
   document.querySelector('.tab[data-tab="postage"]')?.click();
 });
 
-$("btnWhistle")?.addEventListener("click", playTrainWhistle);
-
-function openRecycleConfirm(ctx) {
-  if (!ctx || !$("recycleConfirmModal")) return;
-  pendingRecycle = ctx;
-  const img = $("recycleConfirmImage");
-  if (img) img.src = ctx.imageSrc || "";
-  $("recycleConfirmModal").style.display = "flex";
-  $("btnCancelRecycle")?.focus();
+function cancelLetterRecycleOverlay() {
+  pendingLetterRecycleId = null;
+  const overlay = $("letterRecycleOverlay");
+  if (overlay) overlay.style.display = "none";
+  const btn = $("btnRecycle");
+  if (btn) {
+    btn.textContent = "Recycle (+10 RP)";
+    btn.title = "Recycle this postcard for 10 RP";
+  }
 }
 
-function closeRecycleConfirm() {
-  pendingRecycle = null;
-  const modal = $("recycleConfirmModal");
-  if (modal) modal.style.display = "none";
+function showLetterRecycleOverlay() {
+  if (!selectedLetterId) return;
+  pendingLetterRecycleId = selectedLetterId;
+  const overlay = $("letterRecycleOverlay");
+  if (overlay) overlay.style.display = "flex";
+  const btn = $("btnRecycle");
+  if (btn) {
+    btn.textContent = "Cancel";
+    btn.title = "Cancel recycling";
+  }
+}
+
+function cancelPendingPocketRecycle() {
+  if (!pendingPocketRecycle) return;
+  const { overlay, button } = pendingPocketRecycle;
+  if (overlay) overlay.style.display = "none";
+  if (button) {
+    button.textContent = "Recycle (+10 RP)";
+    button.title = "Recycle this postcard for 10 RP";
+  }
+  pendingPocketRecycle = null;
+}
+
+function showPocketRecycleOverlay(slot, letterId, slotEl, overlay, button) {
+  cancelPendingPocketRecycle();
+  if (overlay) overlay.style.display = "flex";
+  if (button) {
+    button.textContent = "Cancel";
+    button.title = "Cancel recycling";
+  }
+  pendingPocketRecycle = { slot, letterId, slotEl, overlay, button };
 }
 
 async function beginLetterRecycle(letterId) {
@@ -1363,29 +1379,23 @@ async function beginPocketRecycle(slot, slotEl, letterId) {
 
 $("btnRecycle").addEventListener("click", () => {
   if (!selectedLetterId || activeRecycleAnimation) return;
-  openRecycleConfirm({
-    kind: "letter",
-    letterId: selectedLetterId,
-    imageSrc: $("letterImage")?.src || "",
-  });
+  if (pendingLetterRecycleId === selectedLetterId) {
+    cancelLetterRecycleOverlay();
+    return;
+  }
+  showLetterRecycleOverlay();
 });
 
-$("btnConfirmRecycle").addEventListener("click", () => {
-  const ctx = pendingRecycle;
-  closeRecycleConfirm();
-  if (!ctx) return;
-  if (ctx.kind === "letter") beginLetterRecycle(ctx.letterId);
-  else if (ctx.kind === "pocket") beginPocketRecycle(ctx.slot, ctx.slotEl, ctx.letterId);
-});
-
-$("btnCancelRecycle").addEventListener("click", closeRecycleConfirm);
-
-$("recycleConfirmModal").addEventListener("click", (e) => {
-  if (e.target === $("recycleConfirmModal")) closeRecycleConfirm();
+$("btnConfirmLetterRecycle")?.addEventListener("click", () => {
+  const letterId = pendingLetterRecycleId || selectedLetterId;
+  if (!letterId || activeRecycleAnimation) return;
+  cancelLetterRecycleOverlay();
+  beginLetterRecycle(letterId);
 });
 
 $("btnPocket").addEventListener("click", async () => {
   if (!selectedLetterId || activeRecycleAnimation) return;
+  cancelLetterRecycleOverlay();
   const letterId = selectedLetterId;
   const target = $("letterImage");
   activeRecycleAnimation = { kind: "letter-pocket", letterId, target };
@@ -1416,9 +1426,12 @@ $("letterViewer").addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if ($("recycleConfirmModal")?.style.display === "flex") {
-    e.stopImmediatePropagation();
-    closeRecycleConfirm();
+  if (pendingPocketRecycle) {
+    cancelPendingPocketRecycle();
+    return;
+  }
+  if ($("letterViewer")?.style.display === "flex" && pendingLetterRecycleId != null) {
+    cancelLetterRecycleOverlay();
     return;
   }
   if ($("regradeConfirmModal")?.style.display === "flex") {
@@ -2528,6 +2541,27 @@ function makePocketSlotElement(slot, card) {
       toggleFlip();
     }
   });
+  const recycleOverlay = document.createElement("div");
+  recycleOverlay.className = "pocket-recycle-overlay";
+  recycleOverlay.style.display = "none";
+  const confirmPocketRecycleBtn = document.createElement("button");
+  confirmPocketRecycleBtn.type = "button";
+  confirmPocketRecycleBtn.className = "btn small primary pocket-recycle-confirm-btn";
+  const confirmRecycleIcon = document.createElement("img");
+  confirmRecycleIcon.src = "/assets/recycle.png";
+  confirmRecycleIcon.alt = "";
+  confirmRecycleIcon.className = "recycle-btn-icon";
+  confirmRecycleIcon.draggable = false;
+  confirmPocketRecycleBtn.append(confirmRecycleIcon, document.createTextNode("Recycle"));
+  confirmPocketRecycleBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (activeRecycleAnimation) return;
+    cancelPendingPocketRecycle();
+    beginPocketRecycle(slot, el, card.letterId);
+  });
+  recycleOverlay.addEventListener("click", (e) => e.stopPropagation());
+  recycleOverlay.appendChild(confirmPocketRecycleBtn);
+  imgWrap.appendChild(recycleOverlay);
 
   const from = document.createElement("div");
   from.className = "pocket-from";
@@ -2542,6 +2576,7 @@ function makePocketSlotElement(slot, card) {
   sendBtn.title = "Edit this postcard in the Postcard editor";
   sendBtn.addEventListener("click", () => {
     if (activeRecycleAnimation) return;
+    cancelPendingPocketRecycle();
     socket.emit("pocket:edit", { slot });
   });
 
@@ -2552,13 +2587,11 @@ function makePocketSlotElement(slot, card) {
   recycleBtn.title = "Recycle this postcard for 10 RP";
   recycleBtn.addEventListener("click", () => {
     if (activeRecycleAnimation) return;
-    openRecycleConfirm({
-      kind: "pocket",
-      slot,
-      letterId: card.letterId,
-      slotEl: el,
-      imageSrc: card.imageData,
-    });
+    if (pendingPocketRecycle?.slot === slot && pendingPocketRecycle?.slotEl === el) {
+      cancelPendingPocketRecycle();
+      return;
+    }
+    showPocketRecycleOverlay(slot, card.letterId, el, recycleOverlay, recycleBtn);
   });
 
   actions.append(sendBtn, recycleBtn);
@@ -2568,6 +2601,7 @@ function makePocketSlotElement(slot, card) {
 
 function renderPocketGrid(grid) {
   if (!grid) return;
+  cancelPendingPocketRecycle();
   grid.innerHTML = "";
   const capacity = pocketCapacity();
   for (let i = 0; i < capacity; i++) {
@@ -3807,6 +3841,11 @@ class MainScene extends Phaser.Scene {
       const sprite = this.add
         .image(0, 0, `${car.kind}_e`, 0)
         .setOrigin(0.5, 0.5); // pivot = pixel (16, 16) of the 32x32 frame
+      sprite.setInteractive({ useHandCursor: true });
+      sprite.on("pointerdown", () => {
+        if (isAnyModalOpen()) return;
+        playTrainWhistle();
+      });
       container.add(sprite);
       const bags = [];
       if (car.kind === "van") {
