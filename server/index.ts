@@ -61,7 +61,7 @@ type Letter = {
   imageData: string; // data URL of postcard art side
   stampId: string | null; // affixed postage stamp
   createdAt: number;
-  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted";
+  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing";
 };
 
 type GalleryEntry = {
@@ -82,6 +82,7 @@ type PocketCard = {
   from: string;
   fromName: string;
   imageData: string;
+  stampId: string | null;
   pocketedAt: number;
 };
 
@@ -878,6 +879,7 @@ function pocketCardsFor(playerId: string): (PocketCard | null)[] {
       from: letter.from,
       fromName: letter.fromName,
       imageData: letter.imageData,
+      stampId: letter.stampId,
       pocketedAt: row.updated_at,
     };
   }
@@ -1517,63 +1519,8 @@ io.on("connection", (socket) => {
     socket.emit("gallery:state", galleryState());
   });
 
-  socket.on("gallery:submit", ({ slot }: { slot?: number }) => {
-    const p = socketPlayer(socket);
-    const person = people.get(p.id);
-    if (!person) return socket.emit("error:msg", "Player not found");
-    if (person.stationId !== GALLERY_ID || person.aboard) {
-      return socket.emit("error:msg", "You must be at the Art Gallery to submit a postcard");
-    }
-    expireGalleryEntries();
-    const pocketSlot = Number(slot);
-    if (!Number.isInteger(pocketSlot) || pocketSlot < 0 || pocketSlot >= POCKET_SLOTS) {
-      return socket.emit("error:msg", "Choose a postcard from your pocket to submit");
-    }
-    const pocket = pocketCardsFor(p.id);
-    const card = pocket[pocketSlot];
-    if (!card) return socket.emit("error:msg", "That pocket slot is empty");
-    const letter = letters.find((l) => l.id === card.letterId);
-    if (!letter || letter.status !== "pocketed") {
-      return socket.emit("error:msg", "Postcard not found in your pocket");
-    }
-    const activeCount = galleryEntries.filter((e) => e.status === "displayed").length;
-    if (activeCount >= GALLERY_SLOTS) {
-      return socket.emit("error:msg", "The Art Gallery is full (99 pedestals) — try again after a postcard expires");
-    }
-    if (p.crystals < GALLERY_SUBMIT_COST) {
-      return socket.emit("error:msg", `Not enough crystals (need ${GALLERY_SUBMIT_COST})`);
-    }
-    const now = Date.now();
-    p.crystals -= GALLERY_SUBMIT_COST;
-    const entry: GalleryEntry = {
-      id: randomUUID(),
-      from: letter.from,
-      fromName: letter.fromName,
-      imageData: letter.imageData,
-      rating: GALLERY_SUBMIT_COST, // submission crystals count toward rating
-      submittedAt: now,
-      expiresAt: now + GALLERY_PEDESTAL_MS,
-      status: "displayed",
-      releasedLetterId: null,
-    };
-    galleryEntries.push(entry);
-    saveGalleryEntry(entry);
-    letter.status = "submitted";
-    saveLetter(letter);
-    savePocketSlot(p.id, pocketSlot, null, false);
-    savePlayer(p);
-    socket.emit("player:update", p);
-    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
-    const ranked = sortedGalleryEntries(now);
-    const gallerySlot = ranked.findIndex((e) => e.id === entry.id);
-    socket.emit("gallery:submitted", {
-      entryId: entry.id,
-      slot: gallerySlot,
-      rating: entry.rating,
-      expiresAt: entry.expiresAt,
-      crystals: p.crystals,
-    });
-    emitGalleryUpdate();
+  socket.on("gallery:submit", () => {
+    return socket.emit("error:msg", "Submitting postcards to the gallery is not available");
   });
 
   socket.on("gallery:contribute", ({ entryId, amount }: { entryId?: string; amount?: number }) => {
@@ -1747,6 +1694,56 @@ io.on("connection", (socket) => {
     socket.emit("letter:pocketed", { letterId: l.id, slot: freeSlot });
     io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
     socket.emit("station:inbox", { stationId: l.toStationId, letters: inboxForStation(l.toStationId) });
+  });
+
+  socket.on("pocket:edit", ({ slot }: { slot?: number }) => {
+    const p = socketPlayer(socket);
+    const slotIdx = Number(slot);
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= POCKET_SLOTS) {
+      return socket.emit("error:msg", "Choose a postcard from your pocket");
+    }
+    const pocket = pocketCardsFor(p.id);
+    const card = pocket[slotIdx];
+    if (!card) return socket.emit("error:msg", "That pocket slot is empty");
+    const letter = letters.find((l) => l.id === card.letterId);
+    if (!letter || letter.status !== "pocketed") {
+      return socket.emit("error:msg", "Postcard not found in your pocket");
+    }
+    letter.status = "editing";
+    saveLetter(letter);
+    savePocketSlot(p.id, slotIdx, null, false);
+    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    socket.emit("pocket:editing", {
+      slot: slotIdx,
+      letterId: letter.id,
+      from: letter.from,
+      fromName: letter.fromName,
+      imageData: letter.imageData,
+      stampId: letter.stampId,
+    });
+  });
+
+  socket.on("pocket:recycle", ({ slot }: { slot?: number }) => {
+    const p = socketPlayer(socket);
+    const slotIdx = Number(slot);
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= POCKET_SLOTS) {
+      return socket.emit("error:msg", "Choose a postcard from your pocket");
+    }
+    const pocket = pocketCardsFor(p.id);
+    const card = pocket[slotIdx];
+    if (!card) return socket.emit("error:msg", "That pocket slot is empty");
+    const letter = letters.find((l) => l.id === card.letterId);
+    if (!letter || letter.status !== "pocketed") {
+      return socket.emit("error:msg", "Postcard not found in your pocket");
+    }
+    letter.status = "recycled";
+    saveLetter(letter);
+    savePocketSlot(p.id, slotIdx, null, false);
+    p.rp += 10;
+    savePlayer(p);
+    socket.emit("player:update", p);
+    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    socket.emit("pocket:recycled", { slot: slotIdx, rp: p.rp });
   });
 
   socket.on("station:collect", ({ stationId }: { stationId: number }) => {

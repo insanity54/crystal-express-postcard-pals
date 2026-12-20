@@ -34,6 +34,8 @@ let postage = { rarities: [], stamps: [], packs: [] };
 let postcardFinished = false;
 let postcardRotation = 0;
 let affixedStampId = null;
+let reusedPreviousStampId = null;
+let reusedPocketCard = null;
 const POSTCARD_FRAME = new Image();
 POSTCARD_FRAME.src = "/assets/postcard-art-side.png";
 let config = {};
@@ -488,17 +490,66 @@ socket.on("gallery:contributed", ({ entryId, amount, rating }) => {
   setMsg($("galleryMsg"), `Contributed ${amount} {crystal} — postcard rating is now ${rating} {crystal}.`, "ok");
 });
 
-socket.on("gallery:submitted", ({ slot, rating }) => {
-  const text = `Postcard submitted to the Art Gallery! On display in slot ${slot} with rating ${rating} {crystal}.`;
-  setMsg($("galleryMsg"), text, "ok");
-  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
-});
-
 socket.on("pocket:update", (slots) => {
   pocketSlots = Array.isArray(slots)
     ? slots
     : Array.from({ length: Number(config.POCKET_SLOTS) || 16 }, () => null);
   refreshPocketUI();
+});
+
+socket.on("pocket:recycled", ({ slot, rp }) => {
+  const text = `Postcard recycled. RP: ${rp}`;
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+  if ($("mailboxMsg")) setMsg($("mailboxMsg"), text, "ok");
+});
+
+async function loadPocketPostcardIntoEditor(card) {
+  if (!card) return;
+  // Reset editor state without clearing the canvas yet.
+  postcardFinished = false;
+  affixedStampId = null;
+  reusedPreviousStampId = card.stampId || null;
+  reusedPocketCard = card;
+  const finish = $("btnFinish");
+  if (finish) finish.style.display = "inline-block";
+  const spin = $("spinControls");
+  if (spin) spin.style.display = "none";
+  const hint = $("postcardHint");
+  if (hint) hint.textContent = "Draw over the existing postcard, then press Finish Drawing and affix a new stamp to send it again.";
+  setPostcardRotation(0, false);
+  const slider = $("spinSlider");
+  if (slider) slider.value = "0";
+  refreshStampSelect();
+  updateSendState();
+
+  // Load the existing art into the canvas (crop the 296x206 composite back to 264x176).
+  const img = new Image();
+  await new Promise((resolve) => {
+    img.onload = resolve;
+    img.onerror = resolve;
+    img.src = card.imageData;
+  });
+  ctx.fillStyle = "#fff1e8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false;
+  if (img.naturalWidth > 0) {
+    if (img.naturalWidth === 296 && img.naturalHeight === 206) {
+      ctx.drawImage(img, 16, 16, 264, 176, 0, 0, 264, 176);
+    } else {
+      const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    }
+  }
+  const postcardTab = document.querySelector('.tab[data-tab="letter"]');
+  if (postcardTab) postcardTab.click();
+  setMsg($("letterMsg"), "Loaded pocketed postcard. Draw over it, press Finish Drawing, then affix a new stamp and send.", "ok");
+}
+
+socket.on("pocket:editing", (card) => {
+  if ($("pocketMsg")) setMsg($("pocketMsg"), "", "");
+  loadPocketPostcardIntoEditor(card);
 });
 
 socket.on("letter:sent", ({ letterId, fromStationId, toStationId }) => {
@@ -847,7 +898,7 @@ function refreshGalleryUI() {
     const where = person?.aboard
       ? `riding the train to ${escapeHtml(stationName(person.ridingTo))}`
       : `at ${escapeHtml(stationName(person?.stationId))}`;
-    loc.innerHTML = `<b>You are ${where}.</b><br><span class="muted">Travel to the <b>${escapeHtml(galleryLoc.name || "Art Gallery")}</b> (Station tab → destination) to browse the 99 display pedestals and contribute crystals to postcards.</span>`;
+    loc.innerHTML = `<b>You are ${where}.</b><br><span class="muted">Travel to the <b>${escapeHtml(galleryLoc.name || "Art Gallery")}</b> (YOU ARE HERE tab → destination) to browse the 99 display pedestals and contribute crystals to postcards.</span>`;
     if (info) info.textContent = "";
     if (grid) grid.innerHTML = "";
     return;
@@ -861,39 +912,27 @@ function refreshGalleryUI() {
   }
   if (info) {
     const occupied = (galleryState.slots || []).filter(Boolean).length;
-    const cost = Number(galleryConfig?.submitCostCrystals) || 5;
-    setTextWithIcons(info, `${occupied} / ${totalSlots} pedestals occupied · Submit a pocketed postcard from the Pocket tab while at the gallery for ${cost} {crystal} (counts toward its rating).`);
+    info.textContent = `${occupied} / ${totalSlots} pedestals occupied · Postcards stay for 20 days, then are sent to a random station.`;
   }
   renderGallerySlots();
 }
 
-// ---------- Pocket & gallery submissions ----------
-function pocketCost() {
-  return Number(galleryConfig?.submitCostCrystals) || 5;
-}
-
+// ---------- Pocket ----------
 function pocketCapacity() {
   if (Array.isArray(pocketSlots) && pocketSlots.length > 0) return pocketSlots.length;
   return Math.max(1, Number(config.POCKET_SLOTS) || 16);
 }
 
-function submitPocketCard(slot) {
-  const cost = pocketCost();
-  if (!isAtGallery()) {
-    const msg = "You must be at the Art Gallery to submit a postcard";
-    setMsg($("pocketMsg"), msg, "error");
-    if ($("galleryMsg")) setMsg($("galleryMsg"), msg, "error");
-    return;
-  }
-  if (!me || (me.crystals || 0) < cost) {
-    const msg = `Not enough crystals (need ${cost})`;
-    setMsg($("pocketMsg"), msg, "error");
-    if ($("galleryMsg")) setMsg($("galleryMsg"), msg, "error");
-    return;
-  }
-  if (!pocketSlots || !pocketSlots[slot]) return;
-  setMsg($("pocketMsg"), `Submitting pocket postcard ${slot + 1} to the Art Gallery...`, "");
-  socket.emit("gallery:submit", { slot });
+function makeCancelMark() {
+  const mark = document.createElement("div");
+  mark.className = "stamp-cancel-mark";
+  mark.setAttribute("aria-label", "Cancelled stamp");
+  const img = document.createElement("img");
+  img.src = "/assets/cancelled-lines.png";
+  img.alt = "";
+  img.draggable = false;
+  mark.appendChild(img);
+  return mark;
 }
 
 function makePocketSlotElement(slot, card) {
@@ -917,86 +956,67 @@ function makePocketSlotElement(slot, card) {
   num.textContent = `Slot ${slot + 1}`;
   head.appendChild(num);
 
+  const imgWrap = document.createElement("div");
+  imgWrap.className = "pocket-image-wrap";
   const img = document.createElement("img");
   img.className = "pocket-postcard-img";
   img.src = card.imageData;
   img.alt = `Pocketed postcard by ${card.fromName || "Unknown"}`;
   img.draggable = false;
+  imgWrap.appendChild(img);
+  if (card.stampId) {
+    const meta = stampMeta(card.stampId);
+    if (meta) {
+      const usedStamp = makeStampElement(meta);
+      usedStamp.classList.add("pocket-stamp-badge", "cancelled");
+      usedStamp.appendChild(makeCancelMark());
+      usedStamp.title = "Previously used stamp (cancelled)";
+      imgWrap.appendChild(usedStamp);
+    }
+  }
 
   const from = document.createElement("div");
   from.className = "pocket-from";
   from.textContent = `From ${card.fromName || "Unknown"}`;
 
-  const cost = pocketCost();
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "btn small pocket-submit-btn";
-  setTextWithIcons(btn, `Submit (${cost} {crystal})`);
-  const atGallery = isAtGallery();
-  const enough = !!me && (me.crystals || 0) >= cost;
-  btn.disabled = !atGallery || !enough;
-  btn.title = !atGallery
-    ? "Travel to the Art Gallery to submit this postcard"
-    : !enough
-      ? `Not enough crystals (need ${cost})`
-      : "Submit this postcard to the Art Gallery";
-  btn.addEventListener("click", () => submitPocketCard(slot));
-  el.append(head, img, from, btn);
+  const actions = document.createElement("div");
+  actions.className = "pocket-actions";
+  const sendBtn = document.createElement("button");
+  sendBtn.type = "button";
+  sendBtn.className = "btn small primary pocket-send-btn";
+  sendBtn.textContent = "Send";
+  sendBtn.title = "Move this postcard to the Postcard tab to draw over it, affix a new stamp, and send it";
+  sendBtn.addEventListener("click", () => socket.emit("pocket:edit", { slot }));
+
+  const recycleBtn = document.createElement("button");
+  recycleBtn.type = "button";
+  recycleBtn.className = "btn small pocket-recycle-btn";
+  recycleBtn.textContent = "Recycle (+10 RP)";
+  recycleBtn.title = "Recycle this postcard for 10 RP";
+  recycleBtn.addEventListener("click", () => socket.emit("pocket:recycle", { slot }));
+
+  actions.append(sendBtn, recycleBtn);
+  el.append(head, imgWrap, from, actions);
   return el;
 }
 
-function renderPocketGridInto(grid, { occupiedOnly = false } = {}) {
+function renderPocketGrid(grid) {
   if (!grid) return;
   grid.innerHTML = "";
   const capacity = pocketCapacity();
-  let any = false;
   for (let i = 0; i < capacity; i++) {
-    const card = pocketSlots?.[i] || null;
-    if (occupiedOnly && !card) continue;
-    if (card) any = true;
-    grid.appendChild(makePocketSlotElement(i, card));
+    grid.appendChild(makePocketSlotElement(i, pocketSlots?.[i] || null));
   }
-  if (occupiedOnly && !any) {
-    const empty = document.createElement("div");
-    empty.className = "muted small";
-    empty.textContent = "Your pocket is empty. Pocket delivered postcards from a station mailbox while at that station.";
-    grid.appendChild(empty);
-  }
-}
-
-function renderGalleryPocketPanel() {
-  const panel = $("galleryPocketPanel");
-  if (!panel) return;
-  const atGallery = isAtGallery();
-  panel.style.display = atGallery ? "block" : "none";
-  if (!atGallery) return;
-  const info = $("galleryPocketInfo");
-  if (info) {
-    const cost = pocketCost();
-    info.innerHTML = `Submit a pocketed postcard to the gallery for ${cost} ${CRYSTAL_ICON_HTML} — the crystals count toward its rating.`;
-  }
-  renderPocketGridInto($("galleryPocketGrid"), { occupiedOnly: true });
 }
 
 function refreshPocketUI() {
   const info = $("pocketInfo");
   const grid = $("pocketGrid");
   if (!info || !grid) return;
-  const person = currentPerson();
-  const cost = pocketCost();
   const occupied = (pocketSlots || []).filter(Boolean).length;
   const capacity = pocketCapacity();
-  let locationLine;
-  if (isAtGallery()) {
-    locationLine = `<b>You are at the Art Gallery.</b><br><span class="muted">Submit a pocketed postcard below for ${cost} ${CRYSTAL_ICON_HTML} — counts toward its rating.</span>`;
-  } else if (person?.aboard) {
-    locationLine = `<b>You are riding the train to ${escapeHtml(stationName(person.ridingTo))}.</b><br><span class="muted">Pocketed postcards can only be submitted while at the Art Gallery.</span>`;
-  } else {
-    locationLine = `<b>You are at ${escapeHtml(stationName(person?.stationId))}.</b><br><span class="muted">Pocket delivered postcards from a station mailbox while physically at that station. Travel to the Art Gallery to submit pocketed postcards.</span>`;
-  }
-  info.innerHTML = `${locationLine}<br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
-  renderPocketGridInto(grid);
-  renderGalleryPocketPanel();
+  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Send puts a postcard into the Postcard tab so you can draw over the existing art, affix a new stamp, and send it again. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
+  renderPocketGrid(grid);
 }
 
 // ---------- Postage, stamps & 3D postcard ----------
@@ -1189,9 +1209,16 @@ function renderAffixedStamp() {
   if (!slot) return;
   slot.innerHTML = "";
   const meta = affixedStampId ? stampMeta(affixedStampId) : null;
+  const cancelledMeta = !meta && reusedPreviousStampId ? stampMeta(reusedPreviousStampId) : null;
   if (meta) {
     slot.appendChild(makeStampElement(meta));
     slot.title = `Affixed: ${meta.name} — click to change`;
+  } else if (cancelledMeta) {
+    const cancelledStamp = makeStampElement(cancelledMeta);
+    cancelledStamp.classList.add("cancelled");
+    cancelledStamp.appendChild(makeCancelMark());
+    slot.appendChild(cancelledStamp);
+    slot.title = `Previous stamp cancelled: ${cancelledMeta.name} — click to affix a new stamp`;
   } else {
     const plus = document.createElement("div");
     plus.className = "stamp-slot-empty";
@@ -1204,7 +1231,9 @@ function renderAffixedStamp() {
   if (summary) {
     summary.textContent = meta
       ? `Affixed: ${meta.name}`
-      : "Click the stamp box on the postage side to choose a stamp.";
+      : cancelledMeta
+        ? `Previous stamp cancelled (${cancelledMeta.name}). Click the stamp box to affix a new stamp.`
+        : "Click the stamp box on the postage side to choose a stamp.";
   }
 }
 
@@ -1305,6 +1334,8 @@ function finishPostcard() {
 function resetPostcard() {
   postcardFinished = false;
   affixedStampId = null;
+  reusedPreviousStampId = null;
+  reusedPocketCard = null;
   const finish = $("btnFinish");
   if (finish) finish.style.display = "inline-block";
   const spin = $("spinControls");
