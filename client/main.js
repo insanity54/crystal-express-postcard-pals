@@ -948,7 +948,7 @@ function makeCancelMark() {
   mark.className = "stamp-cancel-mark";
   mark.setAttribute("aria-label", "Cancelled stamp");
   const img = document.createElement("img");
-  img.src = "/assets/cancelled-lines.png";
+  img.src = "/assets/cancelled-lines-2.png";
   img.alt = "";
   img.draggable = false;
   mark.appendChild(img);
