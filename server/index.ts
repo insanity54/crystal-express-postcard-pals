@@ -52,6 +52,12 @@ type Station = {
   buildEndsAt?: number;
 };
 
+type CancelTransform = {
+  x: number; // percentage translate of the cancellation mark image
+  y: number;
+  rot: number; // degrees
+};
+
 type Letter = {
   id: string;
   from: string;
@@ -59,9 +65,19 @@ type Letter = {
   fromStationId: number; // station (or Post Office = -1) the sender was at
   toStationId: number;
   imageData: string; // data URL of postcard art side
-  stampId: string | null; // affixed postage stamp
+  stampId: string | null; // topmost/current affixed postage stamp
+  stamps: string[]; // stamp stack bottom -> top (all mailed stamps stay on the card)
+  cancel: CancelTransform | null; // permanent cancellation-mark placement for this postcard
   createdAt: number;
   status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused";
+};
+
+type CancelledStamp = {
+  id: string;
+  stampId: string;
+  cancel: CancelTransform;
+  sourceLetterId: string | null;
+  liftedAt: number;
 };
 
 type GalleryEntry = {
@@ -83,6 +99,8 @@ type PocketCard = {
   fromName: string;
   imageData: string;
   stampId: string | null;
+  stamps: string[];
+  cancel: CancelTransform | null;
   pocketedAt: number;
 };
 
@@ -100,6 +118,7 @@ type Player = {
   ridingTo: number | null;
   aboard: boolean;
   stamps: Record<string, number>; // postage stamp inventory (stampId -> count)
+  cancelledStamps: CancelledStamp[]; // lifted collectible cancelled stamps
 };
 
 type TrainState = {
@@ -675,12 +694,26 @@ db.exec(`
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (player_id, slot)
   );
+  CREATE TABLE IF NOT EXISTS player_cancelled_stamps (
+    id TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL,
+    stamp_id TEXT NOT NULL,
+    cancel_json TEXT NOT NULL,
+    source_letter_id TEXT,
+    lifted_at INTEGER NOT NULL
+  );
 `);
 
-// Additive migration (never drops/rewrites existing data): add stamp_id to letters if missing.
+// Additive migrations (never drops/rewrites existing data): add new metadata columns if missing.
 const letterCols = db.query("PRAGMA table_info(letters)").all() as { name: string }[];
-if (!letterCols.some((c) => c.name === "stamp_id")) {
-  db.exec("ALTER TABLE letters ADD COLUMN stamp_id TEXT");
+for (const [col, def] of [
+  ["stamp_id", "TEXT"],
+  ["stamps_json", "TEXT"],
+  ["cancel_json", "TEXT"],
+] as const) {
+  if (!letterCols.some((c) => c.name === col)) {
+    db.exec(`ALTER TABLE letters ADD COLUMN ${col} ${def}`);
+  }
 }
 
 type PlayerRow = {
@@ -713,6 +746,8 @@ type LetterRow = {
   created_at: number;
   status: string;
   stamp_id: string | null;
+  stamps_json: string | null;
+  cancel_json: string | null;
 };
 type GalleryEntryRow = {
   id: string;
@@ -731,6 +766,14 @@ type PocketRow = {
   active: number;
   updated_at: number;
 };
+type CancelledStampRow = {
+  id: string;
+  player_id: string;
+  stamp_id: string;
+  cancel_json: string;
+  source_letter_id: string | null;
+  lifted_at: number;
+};
 
 const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
 const insertPlayerStmt = db.query(
@@ -747,9 +790,9 @@ const upsertStationStmt = db.query(
 );
 const getStationStmt = db.query("SELECT * FROM stations WHERE id = ?");
 const upsertLetterStmt = db.query(
-  `INSERT INTO letters (id, from_player, from_name, from_station_id, to_station_id, image_data, created_at, status, stamp_id)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, status = excluded.status, stamp_id = excluded.stamp_id`
+  `INSERT INTO letters (id, from_player, from_name, from_station_id, to_station_id, image_data, created_at, status, stamp_id, stamps_json, cancel_json)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, status = excluded.status, stamp_id = excluded.stamp_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json`
 );
 const getPlayerStampsStmt = db.query("SELECT stamp_id, count FROM player_stamps WHERE player_id = ?");
 const upsertStampCountStmt = db.query(
@@ -764,6 +807,13 @@ const getPocketStmt = db.query(
 const upsertPocketStmt = db.query(
   `INSERT INTO player_pocket (player_id, slot, letter_id, active, updated_at) VALUES (?, ?, ?, ?, ?)
    ON CONFLICT(player_id, slot) DO UPDATE SET letter_id = excluded.letter_id, active = excluded.active, updated_at = excluded.updated_at`
+);
+const insertCancelledStampStmt = db.query(
+  `INSERT INTO player_cancelled_stamps (id, player_id, stamp_id, cancel_json, source_letter_id, lifted_at)
+   VALUES (?, ?, ?, ?, ?, ?)`
+);
+const getCancelledStampsStmt = db.query(
+  "SELECT * FROM player_cancelled_stamps WHERE player_id = ? ORDER BY lifted_at ASC, id ASC"
 );
 const upsertGalleryStmt = db.query(
   `INSERT INTO gallery_entries (id, from_player, from_name, image_data, rating, submitted_at, expires_at, status, released_letter_id)
@@ -780,17 +830,84 @@ const people = new Map<string, Person>(); // by player id (connected sockets onl
 const socketsByPlayer = new Map<string, Set<string>>();
 const playerRoom = (id: string) => `player:${id}`;
 
-const letters: Letter[] = ((allLettersStmt.all() as unknown) as LetterRow[]).map((r) => ({
-  id: r.id,
-  from: r.from_player,
-  fromName: r.from_name,
-  fromStationId: r.from_station_id,
-  toStationId: r.to_station_id,
-  imageData: r.image_data,
-  createdAt: r.created_at,
-  status: r.status as Letter["status"],
-  stampId: r.stamp_id ?? null,
-}));
+function parseCancelTransform(raw: string | null | undefined): CancelTransform | null {
+  if (!raw) return null;
+  try {
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== "object") return null;
+    const x = Number(obj.x);
+    const y = Number(obj.y);
+    const rot = Number(obj.rot);
+    if (![x, y, rot].every(Number.isFinite)) return null;
+    return { x, y, rot };
+  } catch {
+    return null;
+  }
+}
+
+function parseStamps(raw: string | null | undefined, fallbackStampId: string | null): string[] {
+  if (raw) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        const stamps = arr.filter((s): s is string => typeof s === "string" && stampById.has(s));
+        if (stamps.length > 0) return stamps;
+      }
+    } catch {}
+  }
+  return fallbackStampId && stampById.has(fallbackStampId) ? [fallbackStampId] : [];
+}
+
+function randomCancelTransform(): CancelTransform {
+  const rnd = (min: number, max: number) =>
+    Math.round((min + Math.random() * (max - min)) * 100) / 100;
+  return { x: rnd(-4, 4), y: rnd(-4, 4), rot: rnd(-8, 8) };
+}
+
+function letterStampsOf(l: Letter): string[] {
+  return Array.isArray(l.stamps) ? l.stamps.slice() : l.stampId ? [l.stampId] : [];
+}
+
+function setLetterStamps(l: Letter, stamps: string[]) {
+  l.stamps = stamps.slice();
+  l.stampId = l.stamps.length > 0 ? l.stamps[l.stamps.length - 1] : null;
+}
+
+function ensureLetterCancel(l: Letter): CancelTransform {
+  if (!l.cancel) {
+    l.cancel = randomCancelTransform();
+    saveLetter(l);
+  }
+  return l.cancel;
+}
+
+function cancelledStampsFor(playerId: string): CancelledStamp[] {
+  return (getCancelledStampsStmt.all(playerId) as CancelledStampRow[]).map((row) => ({
+    id: row.id,
+    stampId: row.stamp_id,
+    cancel: parseCancelTransform(row.cancel_json) || { x: 0, y: 0, rot: 0 },
+    sourceLetterId: row.source_letter_id ?? null,
+    liftedAt: row.lifted_at,
+  }));
+}
+
+const letters: Letter[] = ((allLettersStmt.all() as unknown) as LetterRow[]).map((r) => {
+  const stamps = parseStamps(r.stamps_json, r.stamp_id ?? null);
+  const topStamp = stamps.length > 0 ? stamps[stamps.length - 1] : r.stamp_id ?? null;
+  return {
+    id: r.id,
+    from: r.from_player,
+    fromName: r.from_name,
+    fromStationId: r.from_station_id,
+    toStationId: r.to_station_id,
+    imageData: r.image_data,
+    createdAt: r.created_at,
+    status: r.status as Letter["status"],
+    stampId: topStamp,
+    stamps,
+    cancel: parseCancelTransform(r.cancel_json),
+  };
+});
 
 const galleryEntries: GalleryEntry[] = ((allGalleryStmt.all() as unknown) as GalleryEntryRow[]).map((r) => ({
   id: r.id,
@@ -840,6 +957,7 @@ function saveStation(s: Station) {
 }
 
 function saveLetter(l: Letter) {
+  const stamps = letterStampsOf(l);
   upsertLetterStmt.run(
     l.id,
     l.from,
@@ -849,7 +967,9 @@ function saveLetter(l: Letter) {
     l.imageData,
     l.createdAt,
     l.status,
-    l.stampId ?? null
+    l.stampId ?? null,
+    JSON.stringify(stamps),
+    l.cancel ? JSON.stringify(l.cancel) : null
   );
 }
 
@@ -873,13 +993,17 @@ function pocketCardsFor(playerId: string): (PocketCard | null)[] {
     if (!Number.isInteger(row.slot) || row.slot < 0 || row.slot >= POCKET_SLOTS) continue;
     const letter = letters.find((l) => l.id === row.letter_id);
     if (!letter || letter.status !== "pocketed") continue;
+    const stamps = letterStampsOf(letter);
+    const cancel = stamps.length > 0 || letter.cancel ? ensureLetterCancel(letter) : null;
     slots[row.slot] = {
       slot: row.slot,
       letterId: letter.id,
       from: letter.from,
       fromName: letter.fromName,
       imageData: letter.imageData,
-      stampId: letter.stampId,
+      stampId: stamps.length > 0 ? stamps[stamps.length - 1] : null,
+      stamps,
+      cancel,
       pocketedAt: row.updated_at,
     };
   }
@@ -979,6 +1103,8 @@ function expireGalleryEntries(now = Date.now()): boolean {
       toStationId: dest ? dest.id : 0,
       imageData: e.imageData,
       stampId: null,
+      stamps: [],
+      cancel: null,
       createdAt: now,
       status: "waiting",
     };
@@ -1074,6 +1200,7 @@ function playerFromRow(row: PlayerRow): Player {
     ridingTo,
     aboard,
     stamps,
+    cancelledStamps: cancelledStampsFor(row.id),
   };
 }
 
@@ -1105,6 +1232,7 @@ function createPlayer(sessionId: string | null): Player {
     ridingTo: null,
     aboard: false,
     stamps: {},
+    cancelledStamps: [],
   };
   const now = Date.now();
   insertPlayerStmt.run(
@@ -1594,6 +1722,14 @@ io.on("connection", (socket) => {
         }
       }
     }
+    // Reused pocket postcards keep all previous stamps and cancellation marks;
+    // the newly affixed stamp is stacked on top. New postcards get a unique
+    // random cancellation placement that is permanent for that postcard.
+    const oldStamps = reusedLetter ? letterStampsOf(reusedLetter) : [];
+    let inheritedCancel: CancelTransform | null = reusedLetter ? reusedLetter.cancel : null;
+    if (reusedLetter && oldStamps.length > 0 && !inheritedCancel) {
+      inheritedCancel = ensureLetterCancel(reusedLetter);
+    }
     const letter: Letter = {
       id: randomUUID(),
       from: p.id,
@@ -1602,6 +1738,8 @@ io.on("connection", (socket) => {
       toStationId: target.id,
       imageData,
       stampId: stamp.id,
+      stamps: [...oldStamps, stamp.id],
+      cancel: inheritedCancel || randomCancelTransform(),
       createdAt: Date.now(),
       status: "waiting",
     };
@@ -1732,13 +1870,66 @@ io.on("connection", (socket) => {
     }
     // Keep the card in the pocket while it is open in the editor. It is only
     // removed (marked reused) when the player actually sends it.
+    const stamps = letterStampsOf(letter);
+    const cancel = stamps.length > 0 || letter.cancel ? ensureLetterCancel(letter) : null;
     socket.emit("pocket:editing", {
       slot: slotIdx,
       letterId: letter.id,
       from: letter.from,
       fromName: letter.fromName,
       imageData: letter.imageData,
-      stampId: letter.stampId,
+      stampId: stamps.length > 0 ? stamps[stamps.length - 1] : null,
+      stamps,
+      cancel,
+    });
+  });
+
+  socket.on("pocket:lift-stamp", ({ slot }: { slot?: number }) => {
+    const p = socketPlayer(socket);
+    const slotIdx = Number(slot);
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= POCKET_SLOTS) {
+      return socket.emit("error:msg", "Choose a postcard from your pocket");
+    }
+    const pocket = pocketCardsFor(p.id);
+    const card = pocket[slotIdx];
+    if (!card) return socket.emit("error:msg", "That pocket slot is empty");
+    const letter = letters.find((l) => l.id === card.letterId);
+    if (!letter || letter.status !== "pocketed") {
+      return socket.emit("error:msg", "Postcard not found in your pocket");
+    }
+    const stamps = letterStampsOf(letter);
+    if (stamps.length === 0) {
+      return socket.emit("error:msg", "This postcard has no stamp to lift");
+    }
+    const stampId = stamps[stamps.length - 1];
+    const meta = stampById.get(stampId);
+    if (!meta) return socket.emit("error:msg", "Stamp not found");
+    const cancel = ensureLetterCancel(letter);
+    setLetterStamps(letter, stamps.slice(0, -1));
+    saveLetter(letter);
+    const collectible: CancelledStamp = {
+      id: randomUUID(),
+      stampId,
+      cancel: { ...cancel },
+      sourceLetterId: letter.id,
+      liftedAt: Date.now(),
+    };
+    insertCancelledStampStmt.run(
+      collectible.id,
+      p.id,
+      collectible.stampId,
+      JSON.stringify(collectible.cancel),
+      collectible.sourceLetterId,
+      collectible.liftedAt
+    );
+    p.cancelledStamps = cancelledStampsFor(p.id);
+    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    socket.emit("player:update", p);
+    socket.emit("pocket:stamp-lifted", {
+      slot: slotIdx,
+      stampName: meta.name,
+      cancelledStamp: collectible,
+      stampsLeft: Math.max(0, stamps.length - 1),
     });
   });
 

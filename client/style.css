@@ -980,7 +980,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .stamp-cancel-mark img {
   flex: 0 0 auto;
-  width: calc(200% - 5px);
+  width: calc(200% - 10px);
   height: auto;
   max-width: none;
   max-height: none;
@@ -988,7 +988,47 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   object-fit: contain;
   display: block;
   image-rendering: pixelated;
+  transform-origin: center;
 }
+
+/* Permanent stamp stack on the postcard postage side */
+.postcard-stamp-slot .stamp-stack {
+  position: relative;
+  height: 100%;
+  aspect-ratio: 192 / 206;
+  flex: none;
+}
+.postcard-stamp-slot .stamp-stack .stamp {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+.stamp-stack .stamp-stack-history { z-index: 1; }
+.stamp-stack .stamp-stack-cancel { z-index: 6; }
+.stamp-stack .stamp-stack-affixed { z-index: 7; }
+.stamp-stack .stamp-stack-plus {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Lifted cancelled stamps: cancellation lines are canvas-masked to stamp pixels */
+.stamp-cancelled-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 5;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+.cancelled-stamp-card { cursor: default; }
 
 /* Postcard sent transition + mailbox closing animation */
 #tab-letter {

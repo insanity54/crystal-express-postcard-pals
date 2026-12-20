@@ -34,10 +34,16 @@ let postage = { rarities: [], stamps: [], packs: [] };
 let postcardFinished = false;
 let postcardRotation = 0;
 let affixedStampId = null;
-let reusedPreviousStampId = null;
+let postcardStampStack = [];
+let postcardCancel = null;
 let reusedPocketCard = null;
 const POSTCARD_FRAME = new Image();
 POSTCARD_FRAME.src = "/assets/postcard-art-side.png";
+const CANCELLED_LINES_IMG = new Image();
+CANCELLED_LINES_IMG.src = "/assets/cancelled-lines-3.png";
+const STAMP2_IMG = new Image();
+STAMP2_IMG.src = "/assets/stamp2.png";
+const CANCELLED_MARK_WIDTH_RATIO = 1.8;
 const MAILBOX_ANIM_FRAMES = [1, 2, 3, 4, 5, 6].map(
   (n) => `/assets/mailbox-close-anim/mailbox-close-anim0${n}.png`
 );
@@ -524,6 +530,13 @@ socket.on("pocket:recycled", ({ slot, rp }) => {
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), text, "ok");
 });
 
+socket.on("pocket:stamp-lifted", ({ stampName }) => {
+  const text = `Lifted cancelled stamp${stampName ? `: ${stampName}` : ""}! Added to your cancelled stamp collection in the Postage tab.`;
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+  if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
+  if ($("postageMsg")) setMsg($("postageMsg"), text, "ok");
+});
+
 async function loadPocketPostcardIntoEditor(card) {
   if (!card) return;
   // If the Postcard tab is still showing a previous send's mailbox animation,
@@ -532,7 +545,12 @@ async function loadPocketPostcardIntoEditor(card) {
   // Reset editor state without clearing the canvas yet.
   postcardFinished = false;
   affixedStampId = null;
-  reusedPreviousStampId = card.stampId || null;
+  postcardStampStack = Array.isArray(card.stamps)
+    ? card.stamps.slice()
+    : card.stampId
+      ? [card.stampId]
+      : [];
+  postcardCancel = card.cancel || null;
   reusedPocketCard = card;
   const finish = $("btnFinish");
   if (finish) finish.style.display = "inline-block";
@@ -950,7 +968,14 @@ function pocketCapacity() {
   return Math.max(1, Number(config.POCKET_SLOTS) || 16);
 }
 
-function makeCancelMark() {
+function cancelTransformCss(cancel) {
+  const x = Number.isFinite(Number(cancel?.x)) ? Number(cancel.x) : 0;
+  const y = Number.isFinite(Number(cancel?.y)) ? Number(cancel.y) : 0;
+  const rot = Number.isFinite(Number(cancel?.rot)) ? Number(cancel.rot) : 0;
+  return `translate(${x}%, ${y}%) rotate(${rot}deg)`;
+}
+
+function makeCancelMark(cancel = null) {
   const mark = document.createElement("div");
   mark.className = "stamp-cancel-mark";
   mark.setAttribute("aria-label", "Cancelled stamp");
@@ -958,8 +983,62 @@ function makeCancelMark() {
   img.src = "/assets/cancelled-lines-3.png";
   img.alt = "";
   img.draggable = false;
+  if (cancel) img.style.transform = cancelTransformCss(cancel);
   mark.appendChild(img);
   return mark;
+}
+
+function waitForImage(img) {
+  return new Promise((resolve) => {
+    if (img.complete) return resolve();
+    const done = () => resolve();
+    img.addEventListener("load", done, { once: true });
+    img.addEventListener("error", done, { once: true });
+    setTimeout(done, 1500);
+  });
+}
+
+async function makeCancelledLinesCanvas(cancel) {
+  await Promise.all([waitForImage(CANCELLED_LINES_IMG), waitForImage(STAMP2_IMG)]);
+  const W = 192;
+  const H = 206;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  canvas.className = "stamp-cancelled-lines";
+  const c = canvas.getContext("2d");
+  if (!c || !CANCELLED_LINES_IMG.naturalWidth || !STAMP2_IMG.naturalWidth) return canvas;
+  c.imageSmoothingEnabled = false;
+  const markW = W * CANCELLED_MARK_WIDTH_RATIO;
+  const x = Number.isFinite(Number(cancel?.x)) ? Number(cancel.x) : 0;
+  const y = Number.isFinite(Number(cancel?.y)) ? Number(cancel.y) : 0;
+  const rot = Number.isFinite(Number(cancel?.rot)) ? Number(cancel.rot) : 0;
+  c.save();
+  c.translate(W / 2 + (x / 100) * markW, H / 2 + (y / 100) * markW);
+  c.rotate((rot * Math.PI) / 180);
+  c.drawImage(CANCELLED_LINES_IMG, -markW / 2, -markW / 2, markW, markW);
+  c.restore();
+  // Keep the cancellation lines only above the solid pixels of the stamp and
+  // clipped to the stamp image dimensions (transparent outside the stamp alpha).
+  c.globalCompositeOperation = "destination-in";
+  c.drawImage(STAMP2_IMG, 0, 0, W, H);
+  c.globalCompositeOperation = "source-over";
+  return canvas;
+}
+
+function makeCancelledStampCard(collectible) {
+  const meta = stampMeta(collectible.stampId);
+  const card = document.createElement("div");
+  card.className = "stamp-card cancelled-stamp-card";
+  if (!meta) return card;
+  const stampEl = makeStampElement(meta, { showName: true, showStars: true });
+  card.appendChild(stampEl);
+  card.title = `${meta.name} — cancelled stamp collectible (cannot be used to mail postcards)`;
+  card.setAttribute("aria-label", `${meta.name}, cancelled stamp collectible`);
+  makeCancelledLinesCanvas(collectible.cancel).then((canvas) => {
+    stampEl.appendChild(canvas);
+  });
+  return card;
 }
 
 function makePocketSlotElement(slot, card) {
@@ -1005,6 +1084,21 @@ function makePocketSlotElement(slot, card) {
   sendBtn.title = "Move this postcard to the Postcard tab to draw over it, affix a new stamp, and send it";
   sendBtn.addEventListener("click", () => socket.emit("pocket:edit", { slot }));
 
+  const stampCount = Array.isArray(card.stamps)
+    ? card.stamps.length
+    : card.stampId
+      ? 1
+      : 0;
+  let liftBtn = null;
+  if (stampCount > 0) {
+    liftBtn = document.createElement("button");
+    liftBtn.type = "button";
+    liftBtn.className = "btn small pocket-lift-btn";
+    liftBtn.textContent = "Lift Stamp";
+    liftBtn.title = "Lift the cancelled stamp off this postcard into your cancelled stamp collection";
+    liftBtn.addEventListener("click", () => socket.emit("pocket:lift-stamp", { slot }));
+  }
+
   const recycleBtn = document.createElement("button");
   recycleBtn.type = "button";
   recycleBtn.className = "btn small pocket-recycle-btn";
@@ -1012,7 +1106,9 @@ function makePocketSlotElement(slot, card) {
   recycleBtn.title = "Recycle this postcard for 10 RP";
   recycleBtn.addEventListener("click", () => socket.emit("pocket:recycle", { slot }));
 
-  actions.append(sendBtn, recycleBtn);
+  actions.append(sendBtn);
+  if (liftBtn) actions.append(liftBtn);
+  actions.append(recycleBtn);
   el.append(head, imgWrap, from, actions);
   return el;
 }
@@ -1032,7 +1128,7 @@ function refreshPocketUI() {
   if (!info || !grid) return;
   const occupied = (pocketSlots || []).filter(Boolean).length;
   const capacity = pocketCapacity();
-  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Send puts a postcard into the Postcard tab so you can draw over the existing art, affix a new stamp, and send it again. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
+  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Send puts a postcard into the Postcard tab so you can draw over the existing art, affix a new stamp, and send it again. Lift Stamp moves the stamp off a postcard into your collectible cancelled stamp collection. Recycle turns it into RP.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
   renderPocketGrid(grid);
 }
 
@@ -1195,6 +1291,23 @@ function refreshPostageUI() {
       }
     }
   }
+
+  const cancelledGrid = $("cancelledStampInventory");
+  if (cancelledGrid && me) {
+    cancelledGrid.innerHTML = "";
+    const collectibles = Array.isArray(me.cancelledStamps) ? me.cancelledStamps : [];
+    const valid = collectibles.filter((item) => stampMeta(item.stampId));
+    if (valid.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "No cancelled stamps yet — lift stamps from postcards in your Pocket.";
+      cancelledGrid.appendChild(empty);
+    } else {
+      for (const item of valid) {
+        cancelledGrid.appendChild(makeCancelledStampCard(item));
+      }
+    }
+  }
 }
 
 function ownedStampsSorted() {
@@ -1226,31 +1339,56 @@ function renderAffixedStamp() {
   if (!slot) return;
   slot.innerHTML = "";
   const meta = affixedStampId ? stampMeta(affixedStampId) : null;
-  const cancelledMeta = !meta && reusedPreviousStampId ? stampMeta(reusedPreviousStampId) : null;
-  if (meta) {
-    slot.appendChild(makeStampElement(meta));
-    slot.title = `Affixed: ${meta.name} — click to change`;
-  } else if (cancelledMeta) {
-    const cancelledStamp = makeStampElement(cancelledMeta);
-    cancelledStamp.classList.add("cancelled");
-    cancelledStamp.appendChild(makeCancelMark());
-    slot.appendChild(cancelledStamp);
-    slot.title = `Previous stamp cancelled: ${cancelledMeta.name} — click to affix a new stamp`;
+  const history = postcardStampStack.map((id) => stampMeta(id)).filter(Boolean);
+  const hasHistory = history.length > 0;
+  const hasCancel = !!postcardCancel;
+  if (meta || hasHistory || hasCancel) {
+    const stack = document.createElement("div");
+    stack.className = "stamp-stack";
+    for (const hist of history) {
+      const el = makeStampElement(hist);
+      el.classList.add("stamp-stack-history");
+      stack.appendChild(el);
+    }
+    if (hasCancel) {
+      const mark = makeCancelMark(postcardCancel);
+      mark.classList.add("stamp-stack-cancel");
+      stack.appendChild(mark);
+    }
+    if (meta) {
+      const el = makeStampElement(meta);
+      el.classList.add("stamp-stack-affixed");
+      stack.appendChild(el);
+    }
+    if (!meta && !hasHistory) {
+      const plus = document.createElement("div");
+      plus.className = "stamp-slot-empty stamp-stack-plus";
+      plus.setAttribute("aria-hidden", "true");
+      plus.textContent = "+";
+      stack.appendChild(plus);
+    }
+    slot.appendChild(stack);
   } else {
     const plus = document.createElement("div");
     plus.className = "stamp-slot-empty";
     plus.setAttribute("aria-hidden", "true");
     plus.textContent = "+";
     slot.appendChild(plus);
-    slot.title = "Choose a stamp";
   }
+  const topHistory = hasHistory ? history[history.length - 1] : null;
+  slot.title = meta
+    ? `Affixed: ${meta.name} — click to change`
+    : topHistory
+      ? `Previous stamp cancelled: ${topHistory.name} — click to affix a new stamp`
+      : hasCancel
+        ? "Cancelled postage marks — click to affix a new stamp"
+        : "Choose a stamp";
   const summary = $("affixStampSummary");
   if (summary) {
-    summary.textContent = meta
-      ? `Affixed: ${meta.name}`
-      : cancelledMeta
-        ? `Previous stamp cancelled (${cancelledMeta.name}). Click the stamp box to affix a new stamp.`
-        : "Click the stamp box on the postage side to choose a stamp.";
+    if (meta) summary.textContent = `Affixed: ${meta.name}`;
+    else if (topHistory) summary.textContent = `Previous stamp cancelled (${topHistory.name}). Click the stamp box to affix a new stamp.`;
+    else if (hasCancel) summary.textContent = "Cancelled postage marks remain on this postcard. Click the stamp box to affix a new stamp.";
+    else summary.textContent = "Click the stamp box on the postage side to choose a stamp.";
   }
 }
 
@@ -1351,7 +1489,8 @@ function finishPostcard() {
 function resetPostcard(keepMessage = false) {
   postcardFinished = false;
   affixedStampId = null;
-  reusedPreviousStampId = null;
+  postcardStampStack = [];
+  postcardCancel = null;
   reusedPocketCard = null;
   const finish = $("btnFinish");
   if (finish) finish.style.display = "inline-block";
