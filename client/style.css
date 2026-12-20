@@ -946,15 +946,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 
 /* Pocket card actions & cancelled used stamps */
 .pocket-image-wrap { position: relative; }
-.pocket-stamp-badge {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 32%;
-  max-width: 40px;
-  z-index: 3;
-  pointer-events: none;
-}
 .pocket-actions {
   display: flex;
   flex-direction: column;
@@ -978,8 +969,10 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   pointer-events: none;
 }
 .stamp-cancel-mark img {
-  width: 86%;
-  height: 86%;
+  width: 172%;
+  height: 172%;
+  max-width: none;
+  max-height: none;
   object-fit: contain;
   display: block;
   image-rendering: pixelated;

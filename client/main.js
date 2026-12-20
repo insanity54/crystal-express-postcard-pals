@@ -967,16 +967,6 @@ function makePocketSlotElement(slot, card) {
   img.alt = `Pocketed postcard by ${card.fromName || "Unknown"}`;
   img.draggable = false;
   imgWrap.appendChild(img);
-  if (card.stampId) {
-    const meta = stampMeta(card.stampId);
-    if (meta) {
-      const usedStamp = makeStampElement(meta);
-      usedStamp.classList.add("pocket-stamp-badge", "cancelled");
-      usedStamp.appendChild(makeCancelMark());
-      usedStamp.title = "Previously used stamp (cancelled)";
-      imgWrap.appendChild(usedStamp);
-    }
-  }
 
   const from = document.createElement("div");
   from.className = "pocket-from";
