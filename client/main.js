@@ -2276,16 +2276,84 @@ class MainScene extends Phaser.Scene {
     const placedLabelRects = (this.stationLabelRects || []).slice();
     if (this.titleRect) placedLabelRects.push(this.titleRect);
 
+    const levelW = this.level?.pxWid || 416;
+    const levelH = this.level?.pxHei || 288;
+    const tracks = this.trackObstacles || [];
+    const slotOffsets = [-17, 17, -33, 33, 0, -49, 49];
+    const placedPeopleRects = [];
+    const standingSpotFree = (x, y) => {
+      if (x < 8 || y < 8 || x > levelW - 8 || y > levelH - 8) return false;
+      const rect = { x: x - 8, y: y - 8, w: 16, h: 16 };
+      for (const tr of tracks) {
+        if (rectsOverlap(rect, tr, 1)) return false;
+      }
+      for (const pr of placedPeopleRects) {
+        if (rectsOverlap(rect, pr, 1)) return false;
+      }
+      return true;
+    };
+    const pickStandingSpot = (geom, slotIdx) => {
+      const trySpot = (rawX, rawY) => {
+        const x = Math.round(rawX);
+        const y = Math.round(rawY);
+        return standingSpotFree(x, y) ? { x, y } : null;
+      };
+      // Preserve the usual front-of-building row when it is clear of the rails.
+      const preferredOffset = slotOffsets[slotIdx % slotOffsets.length];
+      const frontOffsets = [preferredOffset, ...slotOffsets.filter((o) => o !== preferredOffset)];
+      for (const off of frontOffsets) {
+        const spot = trySpot(geom.bx + off, geom.by + 18);
+        if (spot) return spot;
+      }
+      // Buildings beside/above a track cannot use the front row. Search rings
+      // just outside the building footprint, preferring spots near the door
+      // and never overlapping a rail tile or another standing player.
+      const door = { x: geom.bx, y: geom.by + 18 };
+      const ringCandidates = [];
+      for (const r of [34, 42, 50, 58]) {
+        for (let k = 0; k < 24; k++) {
+          const angle = (k / 24) * Math.PI * 2;
+          const x = geom.bx + Math.cos(angle) * r;
+          const y = geom.by + Math.sin(angle) * r;
+          ringCandidates.push({
+            x,
+            y,
+            score: Math.hypot(x - door.x, y - door.y) + (r - 34) * 2,
+          });
+        }
+      }
+      ringCandidates.sort((a, b) => a.score - b.score);
+      for (const c of ringCandidates) {
+        const spot = trySpot(c.x, c.y);
+        if (spot) return spot;
+      }
+      // Guaranteed fallback: scan the whole level for the closest track-free spot.
+      let best = null;
+      let bestDist = Infinity;
+      const step = 4;
+      for (let y = 8; y <= levelH - 8; y += step) {
+        for (let x = 8; x <= levelW - 8; x += step) {
+          const d = Math.hypot(x - door.x, y - door.y);
+          if (d >= bestDist) continue;
+          if (!standingSpotFree(x, y)) continue;
+          bestDist = d;
+          best = { x, y };
+        }
+      }
+      return best || { x: geom.bx, y: geom.by + 18 };
+    };
+
     for (const person of standing) {
       const s = locationForId(person.stationId);
       if (!s) continue;
       const geom = stationGeometry(this.trackPath, s);
       const idx = stationSlots.get(s.id) || 0;
       stationSlots.set(s.id, idx + 1);
-      // Stand in front of the station, flanking the waiting-mail pile at the door.
-      const slotOffsets = [-17, 17, -33, 33, 0];
-      const px = geom.bx + slotOffsets[idx % slotOffsets.length];
-      const py = geom.by + 18; // standing in front of the station door
+      // Stand near the building door, but never on a rail tile.
+      const spot = pickStandingSpot(geom, idx);
+      const px = spot.x;
+      const py = spot.y;
+      placedPeopleRects.push({ x: px - 8, y: py - 8, w: 16, h: 16 });
 
       const col = Math.max(0, Math.min(7, Number(person.col) || 0));
       const row = Math.max(0, Math.min(10, Number(person.row) || 0));

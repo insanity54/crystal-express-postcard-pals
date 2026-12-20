@@ -67,7 +67,7 @@ Third-party pixel art used by the game (RAILYARD tracks/vehicles, villagers, pos
 ## Stations
 - Art: `client/assets/station.png` (from `assets/station.png`), 96x96 = 4 frames of 48x48: frames 0, 1, 2 are construction stages, frame 3 is fully built.
 - Frame logic (`stationBuildingFrame` in `client/main.js`): GM/active = 3, building = 0/1/2 by elapsed build time (5s), unclaimed = 0 (foundation plot).
-- Each station is a 48x48 building beside the track (32px inward from the track centre) with a small state-colored dot on the track and a name label placed outside the building on the meadow side. Click the building to inspect/claim it.
+- Each station is a 48x48 building beside the track (32px inward from the track centre) with a small state-colored dot on the track and a name label placed outside the building on the meadow side. Click the building to inspect/claim it. Players standing at stations, the Post Office or the Art Gallery are placed near the building door when clear, otherwise on the closest non-track spot just outside the building footprint (rings + whole-level fallback), so villagers are never placed on rail tiles.
 
 ## Villagers (people in the world), stations & travel
 - Art: `client/assets/RTS/villagers.png` (from `assets/RTS/villagers.png`, quantised to PICO-8 Secret Palette). Sheet is 8 villager types (columns) x 11 color rows, 16x16 each.
