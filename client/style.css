@@ -302,9 +302,18 @@ body {
 .bg-swatch { right: 4px; bottom: 4px; z-index: 1; }
 .fg-swatch { left: 4px; top: 4px; z-index: 2; }
 .palette-group { flex-wrap: nowrap; align-items: center; gap: 6px; max-width: 100%; }
-.colors { max-width: 320px; }
+.colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-content: flex-start;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 320px;
+}
 .color-swatch {
   width: 22px; height: 22px;
+  flex: 0 0 auto;
   border: 2px solid var(--p-tan);
   border-radius: 4px;
   cursor: pointer;
@@ -1047,6 +1056,77 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .postcard-3d.flipped .postcard-stamp-slot:focus-visible .stamp-slot-empty {
   color: var(--p-red);
 }
+/* Art Gallery artwork vote context menu */
+.gallery-vote-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+.gallery-vote-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+.gallery-vote-menu {
+  position: absolute;
+  z-index: 1;
+  width: min(196px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  background: var(--p-white);
+  color: var(--ink);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 3px 0 var(--p-dk-brown), 0 6px 14px rgba(17, 29, 53, 0.35);
+  pointer-events: auto;
+}
+.gallery-vote-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.gallery-vote-menu-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.gallery-vote-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--p-dk-brown);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+.gallery-vote-close:hover { background: var(--p-peach); }
+.gallery-vote-menu-artist {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gallery-vote-menu-rating {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--p-dk-purple);
+}
+
 /* Building click info box + context menu anchored next to the building */
 .building-popup-layer {
   position: fixed;
@@ -1361,6 +1441,16 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   background: var(--p-peach);
   border-style: dashed;
   color: var(--ink-soft);
+}
+.gallery-pedestal.occupied { cursor: pointer; }
+.gallery-pedestal.occupied:hover { border-color: var(--p-rust); }
+.gallery-pedestal.occupied:focus-visible { outline: 2px solid var(--p-yellow); outline-offset: 1px; }
+.gallery-card-vote-hint {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--p-dk-purple);
+  text-align: center;
 }
 .pedestal-num {
   font-size: 10px;

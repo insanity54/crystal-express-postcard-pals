@@ -31,6 +31,7 @@ let idOfficeConfig = { nameChangeCooldownMs: 7 * 24 * 60 * 60 * 1000, maxDesigns
 let galleryState = null;
 let galleryLoaded = false;
 let gallerySubmittingSlot = null;
+let selectedGalleryEntryId = null;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
 let inboxLetters = [];
@@ -337,6 +338,15 @@ function setInboxPrompt(text) {
   const inbox = $("inbox");
   if (inbox) inbox.innerHTML = `<div class="muted">${escapeHtml(text)}</div>`;
   inboxStationId = null;
+}
+
+function eventTargetIsInside(selector, pointer) {
+  const ev = pointer?.event;
+  const x = ev && typeof ev.clientX === "number" ? ev.clientX : pointer?.x;
+  const y = ev && typeof ev.clientY === "number" ? ev.clientY : pointer?.y;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const el = document.elementFromPoint(x, y);
+  return !!(el && el.closest && el.closest(selector));
 }
 
 function selectMapLocation(locationId) {
@@ -675,6 +685,7 @@ function refreshHereUI() {
     idOfficePanel.style.display = "block";
     refreshIdOfficeUI();
   }
+  if (!atGallery && selectedGalleryEntryId) closeGalleryVoteMenu();
   if (selectedStationId != null) refreshBuildingPopup();
 }
 
@@ -682,6 +693,7 @@ function refreshHereUI() {
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (btn.dataset.tab !== "letter") dismissPostcardSentState();
+    if (btn.dataset.tab !== "here" && selectedGalleryEntryId) closeGalleryVoteMenu();
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -1238,6 +1250,25 @@ $("btnRideTrainHere")?.addEventListener("click", () => {
 
 $("btnCloseBuildingInfo")?.addEventListener("click", () => closeBuildingPopup());
 
+for (const popupId of ["buildingInfoBox", "buildingContextMenu"]) {
+  const popup = $(popupId);
+  if (!popup) continue;
+  for (const evName of ["pointerdown", "mousedown", "click", "dblclick", "contextmenu"]) {
+    popup.addEventListener(evName, (e) => e.stopPropagation());
+  }
+}
+
+$("galleryVoteBackdrop")?.addEventListener("click", closeGalleryVoteMenu);
+$("tab-here")?.addEventListener("scroll", () => {
+  if (!selectedGalleryEntryId) return;
+  positionGalleryVoteMenu(findGalleryVoteAnchor(selectedGalleryEntryId));
+});
+window.addEventListener("resize", () => {
+  if (!selectedGalleryEntryId) return;
+  const anchor = findGalleryVoteAnchor(selectedGalleryEntryId);
+  if (anchor) positionGalleryVoteMenu(anchor);
+});
+
 $("btnConfirmRegrade")?.addEventListener("click", confirmRegrade);
 $("btnCancelRegrade")?.addEventListener("click", closeRegradeConfirm);
 $("regradeConfirmModal")?.addEventListener("click", (e) => {
@@ -1452,6 +1483,10 @@ document.addEventListener("keydown", (e) => {
     !isLetterCardAnimating()
   ) {
     closeLetterViewer();
+    return;
+  }
+  if (selectedGalleryEntryId != null) {
+    closeGalleryVoteMenu();
     return;
   }
   if (!isAnyModalOpen() && $("buildingInfoBox")?.style.display !== "none") {
@@ -1775,12 +1810,134 @@ function contributeToGallery(entryId, amount) {
   socket.emit("gallery:contribute", { entryId, amount });
 }
 
+function galleryEntrySlot(entryId) {
+  const slots = Array.isArray(galleryState?.slots) ? galleryState.slots : [];
+  const slotIndex = slots.findIndex((entry) => entry && entry.id === entryId);
+  if (slotIndex < 0) return null;
+  return { entry: slots[slotIndex], slotIndex };
+}
+
+function findGalleryVoteAnchor(entryId) {
+  if (!entryId) return null;
+  const cards = document.querySelectorAll("#gallerySlots .gallery-pedestal.occupied");
+  for (const card of cards) {
+    if (card.dataset.entryId === entryId) return card;
+  }
+  return null;
+}
+
+function closeGalleryVoteMenu() {
+  selectedGalleryEntryId = null;
+  const layer = $("galleryVoteLayer");
+  if (layer) layer.style.display = "none";
+  const menu = $("galleryVoteMenu");
+  if (menu) menu.innerHTML = "";
+}
+
+function positionGalleryVoteMenu(anchor) {
+  const menu = $("galleryVoteMenu");
+  if (!menu) return;
+  const margin = 8;
+  const gap = 8;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const mw = Math.min(menu.offsetWidth || 196, vw - margin * 2);
+  const mh = Math.min(menu.offsetHeight || 130, vh - margin * 2);
+  let left = (vw - mw) / 2;
+  let top = (vh - mh) / 2;
+  if (anchor && anchor.isConnected) {
+    const r = anchor.getBoundingClientRect();
+    left = r.right + gap;
+    if (left + mw > vw - margin) left = r.left - gap - mw;
+    top = r.top;
+  }
+  left = Math.max(margin, Math.min(vw - margin - mw, left));
+  top = Math.max(margin, Math.min(vh - margin - mh, top));
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function renderGalleryVoteMenu() {
+  const layer = $("galleryVoteLayer");
+  const menu = $("galleryVoteMenu");
+  if (!layer || !menu) return;
+  if (!selectedGalleryEntryId || !isAtGallery()) {
+    closeGalleryVoteMenu();
+    return;
+  }
+  const found = galleryEntrySlot(selectedGalleryEntryId);
+  if (!found) {
+    closeGalleryVoteMenu();
+    return;
+  }
+  const { entry, slotIndex } = found;
+  const crystals = me?.crystals || 0;
+  menu.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "gallery-vote-menu-head";
+  const title = document.createElement("span");
+  title.className = "gallery-vote-menu-title";
+  title.textContent = "Vote on this postcard";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "gallery-vote-close";
+  closeBtn.textContent = "×";
+  closeBtn.title = "Close voting menu";
+  closeBtn.setAttribute("aria-label", "Close voting menu");
+  closeBtn.addEventListener("click", closeGalleryVoteMenu);
+  head.append(title, closeBtn);
+
+  const artist = document.createElement("div");
+  artist.className = "gallery-vote-menu-artist";
+  artist.textContent = `By ${entry.fromName}`;
+  const rating = document.createElement("div");
+  rating.className = "gallery-vote-menu-rating";
+  setTextWithIcons(rating, `Slot ${slotIndex} · Rating ${entry.rating} {crystal}`);
+
+  const actions = document.createElement("div");
+  actions.className = "gallery-vote-actions";
+  const upvotes = document.createElement("div");
+  upvotes.className = "gallery-boost-row gallery-upvote-row";
+  for (const amount of [1, 5, 10]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small gallery-boost-btn gallery-upvote-btn";
+    setTextWithIcons(btn, `+${amount} {crystal}`);
+    btn.title = `Upvote: spend ${amount} crystals to increase this postcard's rating`;
+    btn.disabled = crystals < amount;
+    btn.addEventListener("click", () => contributeToGallery(entry.id, amount));
+    upvotes.appendChild(btn);
+  }
+  const downvotes = document.createElement("div");
+  downvotes.className = "gallery-boost-row gallery-downvote-row";
+  for (const amount of [1, 5, 10]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small gallery-boost-btn gallery-downvote-btn";
+    setTextWithIcons(btn, `-${amount} {crystal}`);
+    btn.title = `Downvote: spend ${amount} crystals to lower this postcard's rating`;
+    btn.disabled = crystals < amount;
+    btn.addEventListener("click", () => contributeToGallery(entry.id, -amount));
+    downvotes.appendChild(btn);
+  }
+  actions.append(upvotes, downvotes);
+  menu.append(head, artist, rating, actions);
+  layer.style.display = "block";
+  positionGalleryVoteMenu(findGalleryVoteAnchor(entry.id));
+}
+
+function openGalleryVoteMenu(entryId) {
+  if (!isAtGallery()) return;
+  if (!galleryEntrySlot(entryId)) return;
+  selectedGalleryEntryId = entryId;
+  renderGalleryVoteMenu();
+}
+
 function renderGallerySlots() {
   const grid = $("gallerySlots");
   if (!grid) return;
   const totalSlots = gallerySlotCount();
   const slots = Array.isArray(galleryState?.slots) ? galleryState.slots : [];
-  const crystals = me?.crystals || 0;
   grid.innerHTML = "";
   for (let i = 0; i < totalSlots; i++) {
     const entry = slots[i] || null;
@@ -1796,6 +1953,21 @@ function renderGallerySlots() {
       card.append(num, empty);
     } else {
       card.className = "gallery-pedestal occupied";
+      card.dataset.entryId = entry.id;
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      card.setAttribute(
+        "aria-label",
+        `Postcard by ${entry.fromName}, rating ${entry.rating} crystals. Open voting menu.`
+      );
+      card.title = "Click to vote on this postcard";
+      card.addEventListener("click", () => openGalleryVoteMenu(entry.id));
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openGalleryVoteMenu(entry.id);
+        }
+      });
       const head = document.createElement("div");
       head.className = "pedestal-head";
       const num = document.createElement("span");
@@ -1820,34 +1992,11 @@ function renderGallerySlots() {
       expiry.className = "gallery-expiry";
       expiry.textContent = galleryTimeLeft(entry.expiresAt);
 
-      const actions = document.createElement("div");
-      actions.className = "gallery-vote-actions";
-      const upvotes = document.createElement("div");
-      upvotes.className = "gallery-boost-row gallery-upvote-row";
-      for (const amount of [1, 5, 10]) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn small gallery-boost-btn gallery-upvote-btn";
-        setTextWithIcons(btn, `+${amount} {crystal}`);
-        btn.title = `Upvote: spend ${amount} crystals to increase this postcard's rating`;
-        btn.disabled = crystals < amount;
-        btn.addEventListener("click", () => contributeToGallery(entry.id, amount));
-        upvotes.appendChild(btn);
-      }
-      const downvotes = document.createElement("div");
-      downvotes.className = "gallery-boost-row gallery-downvote-row";
-      for (const amount of [1, 5, 10]) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn small gallery-boost-btn gallery-downvote-btn";
-        setTextWithIcons(btn, `-${amount} {crystal}`);
-        btn.title = `Downvote: spend ${amount} crystals to lower this postcard's rating`;
-        btn.disabled = crystals < amount;
-        btn.addEventListener("click", () => contributeToGallery(entry.id, -amount));
-        downvotes.appendChild(btn);
-      }
-      actions.append(upvotes, downvotes);
-      card.append(head, img, artist, expiry, actions);
+      const voteHint = document.createElement("div");
+      voteHint.className = "gallery-card-vote-hint";
+      voteHint.textContent = "Click to vote";
+
+      card.append(head, img, artist, expiry, voteHint);
     }
     grid.appendChild(card);
   }
@@ -1863,9 +2012,11 @@ function refreshGalleryUI() {
     loc.textContent = "Art Gallery location unavailable.";
     if (info) info.textContent = "";
     if (grid) grid.innerHTML = "";
+    closeGalleryVoteMenu();
     return;
   }
   if (!isAtGallery()) {
+    closeGalleryVoteMenu();
     galleryLoaded = false;
     galleryState = null;
     gallerySubmittingSlot = null;
@@ -1885,6 +2036,7 @@ function refreshGalleryUI() {
     if (info) info.textContent = "Loading display pedestals...";
     renderGallerySubmitPanel();
     if (grid) grid.innerHTML = "";
+    closeGalleryVoteMenu();
     return;
   }
   if (info) {
@@ -1894,6 +2046,7 @@ function refreshGalleryUI() {
   }
   renderGallerySubmitPanel();
   renderGallerySlots();
+  if (selectedGalleryEntryId) renderGalleryVoteMenu();
 }
 
 // ---------- ID Office ----------
@@ -4186,8 +4339,8 @@ class MainScene extends Phaser.Scene {
         .image(0, 0, `${car.kind}_e`, 0)
         .setOrigin(0.5, 0.5); // pivot = pixel (16, 16) of the 32x32 frame
       sprite.setInteractive({ useHandCursor: true });
-      sprite.on("pointerdown", () => {
-        if (isAnyModalOpen()) return;
+      sprite.on("pointerdown", (pointer) => {
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
         playTrainWhistle();
       });
       container.add(sprite);
@@ -4669,8 +4822,8 @@ class MainScene extends Phaser.Scene {
       c.add(children);
 
       building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", () => {
-        if (isAnyModalOpen()) return;
+      building.on("pointerdown", (pointer) => {
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
         selectMapLocation(s.id);
       });
 
@@ -4714,8 +4867,8 @@ class MainScene extends Phaser.Scene {
       label.setDepth(1900);
       this.placeStationLabel(label, poGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", () => {
-        if (isAnyModalOpen()) return;
+      building.on("pointerdown", (pointer) => {
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
         selectMapLocation(postOffice.id);
       });
       c.add([building, dot, selRing, selBox]);
@@ -4749,8 +4902,8 @@ class MainScene extends Phaser.Scene {
       label.setDepth(1900);
       this.placeStationLabel(label, galleryGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", () => {
-        if (isAnyModalOpen()) return;
+      building.on("pointerdown", (pointer) => {
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
         selectMapLocation(galleryLoc.id);
       });
       c.add([building, dot, selRing, selBox]);
@@ -4784,8 +4937,8 @@ class MainScene extends Phaser.Scene {
       label.setDepth(1900);
       this.placeStationLabel(label, idOfficeGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", () => {
-        if (isAnyModalOpen()) return;
+      building.on("pointerdown", (pointer) => {
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
         selectMapLocation(idOfficeLoc.id);
       });
       c.add([building, dot, selRing, selBox]);
