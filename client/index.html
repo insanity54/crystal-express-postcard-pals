@@ -139,27 +139,29 @@
             </div>
           </div>
 
-          <div class="postcard-stage" id="postcardStage">
-            <div class="postcard-3d" id="postcard3d">
-              <div class="postcard-face postcard-front">
-                <div class="postcard-canvas-wrap">
-                  <canvas id="drawCanvas" width="264" height="176"></canvas>
-                  <input id="textInput" class="text-input-overlay" type="text" placeholder="Type and press Enter" style="display:none" />
+          <div class="postcard-workbench">
+            <div class="postcard-stage" id="postcardStage">
+              <div class="postcard-3d" id="postcard3d">
+                <div class="postcard-face postcard-front">
+                  <div class="postcard-canvas-wrap">
+                    <canvas id="drawCanvas" width="264" height="176"></canvas>
+                    <input id="textInput" class="text-input-overlay" type="text" placeholder="Type and press Enter" style="display:none" />
+                  </div>
+                </div>
+                <div class="postcard-face postcard-back">
+                  <div class="postcard-stamp-slot" id="postcardStampSlot" role="button" tabindex="0" title="Choose a stamp" aria-label="Choose a stamp"></div>
+                  <select id="stationSelect" class="postcard-select" title="Destination station"></select>
+                  <div id="postcardFromText" class="postcard-from"></div>
                 </div>
               </div>
-              <div class="postcard-face postcard-back">
-                <div class="postcard-stamp-slot" id="postcardStampSlot" role="button" tabindex="0" title="Choose a stamp" aria-label="Choose a stamp"></div>
-                <select id="stationSelect" class="postcard-select" title="Destination station"></select>
-                <div id="postcardFromText" class="postcard-from"></div>
-              </div>
             </div>
-          </div>
 
-          <div class="postcard-controls">
-            <span id="spinControls" class="spin-controls">
-              <button id="btnSpinArt" class="btn small">◀ Art side</button>
-              <button id="btnSpinPostage" class="btn small">Postage side ▶</button>
-            </span>
+            <div class="postcard-controls">
+              <span id="spinControls" class="spin-controls">
+                <button id="btnSpinArt" class="btn small postcard-side-btn postcard-side-art" type="button">◀ Art side</button>
+                <button id="btnSpinPostage" class="btn small postcard-side-btn postcard-side-postage" type="button">Postage side ▶</button>
+              </span>
+            </div>
           </div>
           <div class="hint postcard-hint" id="postcardHint">Draw on the art side, then spin to the postage side to affix a stamp.</div>
 

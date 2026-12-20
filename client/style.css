@@ -125,7 +125,7 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 14px;
   align-items: stretch;
   padding: 14px 14px 4px;
@@ -516,13 +516,39 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .tabs .tab { padding: 9px 3px; font-size: 11px; }
 
 /* 3D postcard */
+.postcard-workbench {
+  display: grid;
+  grid-template-columns: auto minmax(0, 384px) auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin: 6px 0 8px;
+}
 .postcard-stage {
+  grid-column: 2;
+  grid-row: 1;
   width: 100%;
   max-width: 384px;
-  margin: 6px auto 8px;
+  min-width: 0;
+  margin: 0;
   perspective: 1100px;
   touch-action: none;
   user-select: none;
+}
+.postcard-workbench .postcard-controls,
+.postcard-workbench .spin-controls {
+  display: contents;
+}
+.postcard-side-art {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+}
+.postcard-side-postage {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: start;
 }
 .postcard-3d {
   position: relative;
@@ -1812,6 +1838,16 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border-image-width: 8px 15px;
   font-size: 11px;
 }
+.postcard-workbench .postcard-side-btn {
+  min-height: 28px;
+  padding: 0 2px;
+  border-width: 7px 10px;
+  border-image-slice: 16 18 16 18 fill;
+  border-image-width: 7px 10px;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
 .btn .rp-icon,
 .btn .crystal-icon {
   image-rendering: pixelated;
@@ -1882,5 +1918,31 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   .tab .crystal-icon { height: 11px; vertical-align: -1px; }
   .tab-body { padding: 10px; }
   .footer { display: none; }
-  .postcard-stage { max-width: min(384px, 100%); }
+  .postcard-workbench {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 6px 0 8px;
+  }
+  .postcard-workbench .postcard-stage {
+    order: 1;
+    width: 100%;
+    max-width: min(384px, 100%);
+  }
+  .postcard-workbench .postcard-controls {
+    order: 2;
+    display: flex;
+    width: 100%;
+    justify-content: center;
+    margin: 0;
+  }
+  .postcard-workbench .spin-controls {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
 }
