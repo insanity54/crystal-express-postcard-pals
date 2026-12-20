@@ -31,6 +31,8 @@ const GALLERY_SLOTS = 99;
 const GALLERY_SUBMIT_COST = 5;
 const GALLERY_PEDESTAL_MS = 20 * 24 * 60 * 60 * 1000; // 20 days
 const POCKET_SLOTS = 16;
+const MAX_POSTCARD_STAMPS = 64;
+const MAX_POSTCARD_CANCELS = 64;
 
 // --- Config ---
 const CRYSTAL_COST_LETTER = 48;
@@ -58,6 +60,10 @@ type CancelTransform = {
   rot: number; // degrees
 };
 
+type CancelLayer = CancelTransform & {
+  masked: boolean; // stamp-lifted ink: masked out by the stamp silhouette, leaving edges
+};
+
 type Letter = {
   id: string;
   from: string;
@@ -66,8 +72,8 @@ type Letter = {
   toStationId: number;
   imageData: string; // data URL of postcard art side
   stampId: string | null; // topmost/current affixed postage stamp
-  stamps: string[]; // stamp stack bottom -> top (all mailed stamps stay on the card)
-  cancel: CancelTransform | null; // permanent cancellation-mark placement for this postcard
+  stamps: string[]; // stamp stack bottom -> top (stamps can be lifted from the top)
+  cancels: CancelLayer[]; // permanent accumulated cancellation marks
   createdAt: number;
   status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused";
 };
@@ -98,9 +104,10 @@ type PocketCard = {
   from: string;
   fromName: string;
   imageData: string;
+  toStationId: number;
   stampId: string | null;
   stamps: string[];
-  cancel: CancelTransform | null;
+  cancels: CancelLayer[];
   pocketedAt: number;
 };
 
@@ -858,6 +865,31 @@ function parseStamps(raw: string | null | undefined, fallbackStampId: string | n
   return fallbackStampId && stampById.has(fallbackStampId) ? [fallbackStampId] : [];
 }
 
+function parseCancelLayers(raw: string | null | undefined, stamps: string[]): CancelLayer[] {
+  if (!raw) return [];
+  try {
+    const val = JSON.parse(raw);
+    const arr = Array.isArray(val) ? val : [val];
+    const layers: CancelLayer[] = [];
+    for (const obj of arr) {
+      if (!obj || typeof obj !== "object") continue;
+      const x = Number(obj.x);
+      const y = Number(obj.y);
+      const rot = Number(obj.rot);
+      if (![x, y, rot].every(Number.isFinite)) continue;
+      layers.push({ x, y, rot, masked: !!obj.masked });
+    }
+    // Legacy single cancellation object: if no stamps remain (they were lifted
+    // before masking existed), treat the cancellation ink as masked to edges.
+    if (!Array.isArray(val) && layers.length === 1 && stamps.length === 0) {
+      layers[0].masked = true;
+    }
+    return layers;
+  } catch {
+    return [];
+  }
+}
+
 function randomCancelTransform(): CancelTransform {
   const rnd = (min: number, max: number) =>
     Math.round((min + Math.random() * (max - min)) * 100) / 100;
@@ -865,12 +897,10 @@ function randomCancelTransform(): CancelTransform {
 }
 
 // Generate a fresh placement, avoiding exact duplicates across postcards so
-// every new postcard gets its own unique translation + rotation.
+// every new postcard/cancellation mark gets its own unique translation + rotation.
 function freshCancelTransform(): CancelTransform {
   const taken = new Set(
-    letters
-      .filter((l) => !!l.cancel)
-      .map((l) => `${l.cancel!.x}|${l.cancel!.y}|${l.cancel!.rot}`)
+    letters.flatMap((l) => (Array.isArray(l.cancels) ? l.cancels : [])).map((c) => `${c.x}|${c.y}|${c.rot}`)
   );
   for (let i = 0; i < 50; i++) {
     const c = randomCancelTransform();
@@ -879,6 +909,10 @@ function freshCancelTransform(): CancelTransform {
   const c = randomCancelTransform();
   c.rot = Math.round((c.rot + taken.size * 0.013) * 100) / 100;
   return c;
+}
+
+function freshCancelLayer(): CancelLayer {
+  return { ...freshCancelTransform(), masked: false };
 }
 
 function letterStampsOf(l: Letter): string[] {
@@ -890,12 +924,56 @@ function setLetterStamps(l: Letter, stamps: string[]) {
   l.stampId = l.stamps.length > 0 ? l.stamps[l.stamps.length - 1] : null;
 }
 
-function ensureLetterCancel(l: Letter): CancelTransform {
-  if (!l.cancel) {
-    l.cancel = freshCancelTransform();
+function letterCancelsOf(l: Letter): CancelLayer[] {
+  if (!Array.isArray(l.cancels)) l.cancels = [];
+  return l.cancels;
+}
+
+function ensureLetterCancels(l: Letter): CancelLayer[] {
+  const cancels = letterCancelsOf(l);
+  if (letterStampsOf(l).length > 0 && cancels.length === 0) {
+    cancels.push(freshCancelLayer());
     saveLetter(l);
   }
-  return l.cancel;
+  return cancels;
+}
+
+function liftStampFromLetter(
+  p: Player,
+  letter: Letter
+): { collectible: CancelledStamp; stampName: string; stampsLeft: number } | { error: string } {
+  const stamps = letterStampsOf(letter);
+  if (stamps.length === 0) return { error: "This postcard has no stamp to lift" };
+  const stampId = stamps[stamps.length - 1];
+  const meta = stampById.get(stampId);
+  if (!meta) return { error: "Stamp not found" };
+  const cancels = ensureLetterCancels(letter);
+  let layer = [...cancels].reverse().find((c) => !c.masked);
+  if (!layer) layer = cancels[cancels.length - 1];
+  if (!layer) {
+    layer = freshCancelLayer();
+    cancels.push(layer);
+  }
+  layer.masked = true;
+  setLetterStamps(letter, stamps.slice(0, -1));
+  saveLetter(letter);
+  const collectible: CancelledStamp = {
+    id: randomUUID(),
+    stampId,
+    cancel: { x: layer.x, y: layer.y, rot: layer.rot },
+    sourceLetterId: letter.id,
+    liftedAt: Date.now(),
+  };
+  insertCancelledStampStmt.run(
+    collectible.id,
+    p.id,
+    collectible.stampId,
+    JSON.stringify(collectible.cancel),
+    collectible.sourceLetterId,
+    collectible.liftedAt
+  );
+  p.cancelledStamps = cancelledStampsFor(p.id);
+  return { collectible, stampName: meta.name, stampsLeft: letterStampsOf(letter).length };
 }
 
 function cancelledStampsFor(playerId: string): CancelledStamp[] {
@@ -922,7 +1000,7 @@ const letters: Letter[] = ((allLettersStmt.all() as unknown) as LetterRow[]).map
     status: r.status as Letter["status"],
     stampId: topStamp,
     stamps,
-    cancel: parseCancelTransform(r.cancel_json),
+    cancels: parseCancelLayers(r.cancel_json, stamps),
   };
 });
 
@@ -986,7 +1064,7 @@ function saveLetter(l: Letter) {
     l.status,
     l.stampId ?? null,
     JSON.stringify(stamps),
-    l.cancel ? JSON.stringify(l.cancel) : null
+    JSON.stringify(Array.isArray(l.cancels) ? l.cancels : [])
   );
 }
 
@@ -1011,16 +1089,17 @@ function pocketCardsFor(playerId: string): (PocketCard | null)[] {
     const letter = letters.find((l) => l.id === row.letter_id);
     if (!letter || letter.status !== "pocketed") continue;
     const stamps = letterStampsOf(letter);
-    const cancel = stamps.length > 0 || letter.cancel ? ensureLetterCancel(letter) : null;
+    const cancels = stamps.length > 0 ? ensureLetterCancels(letter) : letterCancelsOf(letter);
     slots[row.slot] = {
       slot: row.slot,
       letterId: letter.id,
       from: letter.from,
       fromName: letter.fromName,
       imageData: letter.imageData,
+      toStationId: letter.toStationId,
       stampId: stamps.length > 0 ? stamps[stamps.length - 1] : null,
       stamps,
-      cancel,
+      cancels: cancels.map((c) => ({ ...c })),
       pocketedAt: row.updated_at,
     };
   }
@@ -1121,7 +1200,7 @@ function expireGalleryEntries(now = Date.now()): boolean {
       imageData: e.imageData,
       stampId: null,
       stamps: [],
-      cancel: null,
+      cancels: [],
       createdAt: now,
       status: "waiting",
     };
@@ -1721,11 +1800,8 @@ io.on("connection", (socket) => {
     if (!target || (target.status !== "gm" && target.status !== "active" && target.status !== "building")) {
       return socket.emit("error:msg", "Destination station not available");
     }
-    // Sending a postcard costs no crystals — the affixed stamp is consumed instead.
-    p.stamps[stamp.id] = have - 1;
-    setStampCount(p.id, stamp.id, have - 1);
-    // If this postcard was loaded from the pocket, only remove it from the pocket
-    // now that the new send has actually succeeded.
+    // If this postcard was loaded from the pocket, resolve it before consuming
+    // the newly affixed stamp, and enforce the 64-stamp / 64-cancellation limit.
     let reusedLetter: Letter | null = null;
     let reusedSlot = -1;
     if (typeof reusedLetterId === "string" && reusedLetterId) {
@@ -1739,14 +1815,22 @@ io.on("connection", (socket) => {
         }
       }
     }
-    // Reused pocket postcards keep all previous stamps and cancellation marks;
-    // the newly affixed stamp is stacked on top. New postcards get a unique
-    // random cancellation placement that is permanent for that postcard.
     const oldStamps = reusedLetter ? letterStampsOf(reusedLetter) : [];
-    let inheritedCancel: CancelTransform | null = reusedLetter ? reusedLetter.cancel : null;
-    if (reusedLetter && oldStamps.length > 0 && !inheritedCancel) {
-      inheritedCancel = ensureLetterCancel(reusedLetter);
+    const oldCancels = reusedLetter ? ensureLetterCancels(reusedLetter) : [];
+    if (
+      reusedLetter &&
+      (oldStamps.length >= MAX_POSTCARD_STAMPS || oldCancels.length >= MAX_POSTCARD_CANCELS)
+    ) {
+      return socket.emit(
+        "error:msg",
+        "This postcard is damaged and unfit to send through the mail."
+      );
     }
+    // Sending a postcard costs no crystals — the affixed stamp is consumed instead.
+    p.stamps[stamp.id] = have - 1;
+    setStampCount(p.id, stamp.id, have - 1);
+    // Reused pocket postcards keep all previous stamps and cancellation marks;
+    // the new stamp and a new random cancellation mark are added atop the stacks.
     const letter: Letter = {
       id: randomUUID(),
       from: p.id,
@@ -1756,7 +1840,7 @@ io.on("connection", (socket) => {
       imageData,
       stampId: stamp.id,
       stamps: [...oldStamps, stamp.id],
-      cancel: inheritedCancel || freshCancelTransform(),
+      cancels: [...oldCancels.map((c) => ({ ...c })), freshCancelLayer()],
       createdAt: Date.now(),
       status: "waiting",
     };
@@ -1888,65 +1972,53 @@ io.on("connection", (socket) => {
     // Keep the card in the pocket while it is open in the editor. It is only
     // removed (marked reused) when the player actually sends it.
     const stamps = letterStampsOf(letter);
-    const cancel = stamps.length > 0 || letter.cancel ? ensureLetterCancel(letter) : null;
+    const cancels = stamps.length > 0 ? ensureLetterCancels(letter) : letterCancelsOf(letter);
     socket.emit("pocket:editing", {
       slot: slotIdx,
       letterId: letter.id,
       from: letter.from,
       fromName: letter.fromName,
       imageData: letter.imageData,
+      toStationId: letter.toStationId,
       stampId: stamps.length > 0 ? stamps[stamps.length - 1] : null,
       stamps,
-      cancel,
+      cancels: cancels.map((c) => ({ ...c })),
     });
   });
 
-  socket.on("pocket:lift-stamp", ({ slot }: { slot?: number }) => {
+  socket.on("pocket:lift-stamp", ({ slot, letterId }: { slot?: number; letterId?: string }) => {
     const p = socketPlayer(socket);
-    const slotIdx = Number(slot);
-    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= POCKET_SLOTS) {
-      return socket.emit("error:msg", "Choose a postcard from your pocket");
-    }
     const pocket = pocketCardsFor(p.id);
-    const card = pocket[slotIdx];
+    let card: PocketCard | null | undefined = null;
+    let slotIdx = -1;
+    if (typeof letterId === "string" && letterId) {
+      slotIdx = pocket.findIndex((c) => c && c.letterId === letterId);
+      if (slotIdx >= 0) card = pocket[slotIdx];
+    } else {
+      const idx = Number(slot);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= POCKET_SLOTS) {
+        return socket.emit("error:msg", "Choose a postcard from your pocket");
+      }
+      slotIdx = idx;
+      card = pocket[idx];
+    }
     if (!card) return socket.emit("error:msg", "That pocket slot is empty");
     const letter = letters.find((l) => l.id === card.letterId);
     if (!letter || letter.status !== "pocketed") {
       return socket.emit("error:msg", "Postcard not found in your pocket");
     }
-    const stamps = letterStampsOf(letter);
-    if (stamps.length === 0) {
-      return socket.emit("error:msg", "This postcard has no stamp to lift");
-    }
-    const stampId = stamps[stamps.length - 1];
-    const meta = stampById.get(stampId);
-    if (!meta) return socket.emit("error:msg", "Stamp not found");
-    const cancel = ensureLetterCancel(letter);
-    setLetterStamps(letter, stamps.slice(0, -1));
-    saveLetter(letter);
-    const collectible: CancelledStamp = {
-      id: randomUUID(),
-      stampId,
-      cancel: { ...cancel },
-      sourceLetterId: letter.id,
-      liftedAt: Date.now(),
-    };
-    insertCancelledStampStmt.run(
-      collectible.id,
-      p.id,
-      collectible.stampId,
-      JSON.stringify(collectible.cancel),
-      collectible.sourceLetterId,
-      collectible.liftedAt
-    );
-    p.cancelledStamps = cancelledStampsFor(p.id);
+    const lifted = liftStampFromLetter(p, letter);
+    if ("error" in lifted) return socket.emit("error:msg", lifted.error);
     io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
     socket.emit("player:update", p);
     socket.emit("pocket:stamp-lifted", {
       slot: slotIdx,
-      stampName: meta.name,
-      cancelledStamp: collectible,
-      stampsLeft: Math.max(0, stamps.length - 1),
+      letterId: letter.id,
+      stampName: lifted.stampName,
+      cancelledStamp: lifted.collectible,
+      stampsLeft: lifted.stampsLeft,
+      stamps: letterStampsOf(letter),
+      cancels: letter.cancels.map((c) => ({ ...c })),
     });
   });
 

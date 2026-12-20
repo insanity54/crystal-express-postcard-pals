@@ -693,7 +693,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   width: auto;
   height: 100%;
 }
-.postcard-stamp-slot .stamp .stamp-art {
+.postcard-stamp-slot .stamp .stamp-art,
+.pocket-card-stamp-slot .stamp .stamp-art {
   top: 20.146%;
 }
 .stamp-grid {
@@ -820,7 +821,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
   gap: 12px 10px;
 }
-.stamp-pick-btn {
+.stamp-pick-btn,
+.stamp-lift-btn {
   width: 100%;
   font: inherit;
   color: inherit;
@@ -833,11 +835,39 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   outline: none;
 }
 .stamp-pick-btn:hover,
-.stamp-pick-btn:focus-visible {
+.stamp-pick-btn:focus-visible,
+.stamp-lift-btn:hover:not(:disabled),
+.stamp-lift-btn:focus-visible:not(:disabled) {
   background: var(--p-peach);
 }
 .stamp-pick-btn.selected {
   background: var(--p-peach);
+}
+.modal-stamp-section-title {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.stamp-lift-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.stamp-lift-btn.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.stamp-lift-action {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--p-red);
+}
+.stamp-lift-btn.locked .stamp-lift-action {
+  color: var(--ink-soft);
 }
 
 /* Art Gallery */
@@ -954,16 +984,83 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border-style: dashed;
   color: var(--ink-soft);
 }
+.pocket-image-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 296 / 206;
+  perspective: 700px;
+  cursor: pointer;
+}
+.pocket-card-flipper {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  transition: transform 0.45s ease;
+  will-change: transform;
+}
+.pocket-image-wrap.flipped .pocket-card-flipper {
+  transform: rotateY(180deg);
+}
+.pocket-card-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border: 1px solid var(--p-lt-gray);
+  border-radius: 4px;
+  overflow: hidden;
+  background-color: var(--p-white);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+.pocket-card-art {
+  background: #fff1e8;
+}
+.pocket-card-postage {
+  background-image: url('/assets/postcard-postage-side.png');
+  transform: rotateY(180deg);
+}
 .pocket-postcard-img {
   display: block;
   width: 100%;
-  aspect-ratio: 296 / 206;
+  height: 100%;
   object-fit: contain;
   background: var(--p-white);
-  border: 1px solid var(--p-lt-gray);
-  border-radius: 4px;
   image-rendering: pixelated;
+  pointer-events: none;
 }
+.pocket-card-stamp-slot {
+  position: absolute;
+  left: 77.703%;
+  top: 9.709%;
+  width: 14.865%;
+  height: 21.359%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.pocket-card-to,
+.pocket-card-from {
+  position: absolute;
+  left: 49.324%;
+  width: 41%;
+  height: 10%;
+  display: flex;
+  align-items: center;
+  font-size: 6px;
+  line-height: 1;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.pocket-card-to { top: 37.864%; height: 10.68%; }
+.pocket-card-from { top: 73.3%; height: 9%; }
 .pocket-from {
   font-size: 11px;
   font-weight: 800;
@@ -1067,7 +1164,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 
 /* Pocket card actions & cancelled used stamps */
-.pocket-image-wrap { position: relative; }
 .pocket-actions {
   display: flex;
   flex-direction: column;
@@ -1104,15 +1200,44 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   /* DOM equivalent of Phaser.BlendModes.MULTIPLY: ink darkens the surface below. */
   mix-blend-mode: multiply;
 }
+/* Lifted-stamp ink: subtract the stamp.png silhouette from the cancellation
+   lines at the fixed stamp position, leaving only the left/right extremities. */
+.stamp-cancel-mark .stamp-cancel-clip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 300%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(#000 0 0), url('/assets/stamp.png');
+  mask-image: linear-gradient(#000 0 0), url('/assets/stamp.png');
+  -webkit-mask-size: 100% 100%, 33.3333% auto;
+  mask-size: 100% 100%, 33.3333% auto;
+  -webkit-mask-position: center, center;
+  mask-position: center, center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  mask-composite: subtract;
+}
+.stamp-cancel-mark .stamp-cancel-clip img {
+  width: calc(66.6667% - 10px);
+  height: auto;
+}
 
 /* Permanent stamp stack on the postcard postage side */
-.postcard-stamp-slot .stamp-stack {
+.postcard-stamp-slot .stamp-stack,
+.pocket-card-stamp-slot .stamp-stack {
   position: relative;
   height: 100%;
   aspect-ratio: 192 / 206;
   flex: none;
 }
-.postcard-stamp-slot .stamp-stack .stamp {
+.postcard-stamp-slot .stamp-stack .stamp,
+.pocket-card-stamp-slot .stamp-stack .stamp {
   position: absolute;
   inset: 0;
   width: 100%;
