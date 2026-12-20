@@ -3165,6 +3165,15 @@ function startPhaser() {
         game,
         scene: s,
         socket,
+        get mgGrid() { return mgGrid.map((row) => row.slice()); },
+        set mgGrid(grid) {
+          mgGrid = Array.isArray(grid) ? grid.map((row) => row.slice()) : [];
+          mgSelected = null;
+          mgBusy = false;
+          mgGameOver = false;
+          renderMgGrid();
+        },
+        get mgGameOver() { return mgGameOver; },
         get me() { return me; },
         get people() { return people; },
         get mail() { return stationMail; },
@@ -3197,7 +3206,11 @@ window.addEventListener("load", () => {
 
 // ---------- Minigame: Train Parts Match (Bejeweled-like, 9x9) ----------
 const MG_SIZE = 9;
-const MG_PARTS = ["wheel", "coal", "hat", "flag_r", "recycle", "flag_b"];
+const MG_PARTS = ["wheel", "coal", "hat", "flag_r", "recycle", "postcard"];
+const MG_BLUE_CRYSTAL = "blue_crystal";
+const MG_BLUE_CRYSTAL_CHANCE = 0.01; // 1 in 100 spawn chance
+const MG_SPARKLE_SOUND = "/assets/sfx/pop-sparkle.mp3";
+const MG_TASK_COMPLETE_SOUND = "/assets/sfx/task-complete.mp3";
 // Available match pop variants: pop-1, pop-4 and pop-5 (normalized from assets/sfx/pops-5.mp3).
 // big-pop.mp3 is kept separate because it is a different sound.
 const MG_POP_SOUNDS = [
@@ -3219,13 +3232,20 @@ function playMatchPop() {
   const played = audio.play();
   if (played && typeof played.catch === "function") played.catch(() => {});
 }
+function playMgSound(src, volume = 0.8) {
+  const audio = new Audio(src);
+  audio.volume = volume;
+  const played = audio.play();
+  if (played && typeof played.catch === "function") played.catch(() => {});
+}
 const MG_PART_IMAGES = {
   wheel: "/assets/gear.png",
   coal: "/assets/coal.png",
   hat: "/assets/hardhat.png",
   flag_r: "/assets/flag-red.png",
   recycle: "/assets/recycle.png",
-  flag_b: "/assets/blue-crystal-neu.png",
+  postcard: "/assets/postcard.png",
+  [MG_BLUE_CRYSTAL]: "/assets/blue-crystal-neu.png",
 };
 // All PT Job symbols use PNG icons.
 const MG_DISPLAY = {
@@ -3234,7 +3254,8 @@ const MG_DISPLAY = {
   hat: "",
   flag_r: "",
   recycle: "",
-  flag_b: "",
+  postcard: "",
+  [MG_BLUE_CRYSTAL]: "",
 };
 
 let mgGrid = [];
@@ -3288,7 +3309,13 @@ function makeMgGrid() {
 }
 
 function randomPart() {
-  return MG_PARTS[Math.floor(Math.random() * MG_PARTS.length)];
+  const roll = Math.random();
+  if (roll < MG_BLUE_CRYSTAL_CHANCE) return MG_BLUE_CRYSTAL;
+  const idx = Math.min(
+    MG_PARTS.length - 1,
+    Math.floor(((roll - MG_BLUE_CRYSTAL_CHANCE) / (1 - MG_BLUE_CRYSTAL_CHANCE)) * MG_PARTS.length)
+  );
+  return MG_PARTS[Math.max(0, idx)];
 }
 
 function renderMgGrid() {
@@ -3386,7 +3413,8 @@ async function attemptSwap(r1, c1, r2, c2) {
   renderMgGrid();
   if (!hasPossibleMove()) {
     mgGameOver = true;
-    setMsg($("exchangeMsg"), `No matches left! Round over — you earned ${mgRpEarnedTotal} RP.`, "ok");
+    playMgSound(MG_TASK_COMPLETE_SOUND, 0.85);
+    setMsg($("exchangeMsg"), `No moves left! Task complete — you earned ${mgRpEarnedTotal} RP.`, "ok");
   }
   mgBusy = false;
 }
@@ -3524,10 +3552,31 @@ async function resolveMatches() {
     const matches = findMatches();
     if (matches.length === 0) break;
     combo++;
-    playMatchPop();
+    const explodedBlue = matches.filter(({ r, c }) => mgGrid[r][c] === MG_BLUE_CRYSTAL);
+    const clearedSet = new Set(matches.map(({ r, c }) => `${r},${c}`));
+    // Each blue crystal in a 3+ line explodes, clearing every adjacent tile.
+    if (explodedBlue.length > 0) {
+      playMgSound(MG_SPARKLE_SOUND, 0.8);
+      for (const { r, c } of explodedBlue) {
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const nr = r + dr;
+            const nc = c + dc;
+            if (nr < 0 || nr >= MG_SIZE || nc < 0 || nc >= MG_SIZE) continue;
+            if (mgGrid[nr][nc] != null) clearedSet.add(`${nr},${nc}`);
+          }
+        }
+      }
+    } else {
+      playMatchPop();
+    }
+    const cleared = Array.from(clearedSet).map((s) => {
+      const [r, c] = s.split(",").map(Number);
+      return { r, c };
+    });
     // score / RP
     const cfg = mgConfig();
-    const base = matches.length;
+    const base = cleared.length;
     const gainedScore = base * 10 + (combo - 1) * 5;
     mgScore += gainedScore;
     const rpGain = Math.max(1, Math.floor((base - 2) * cfg.rpPerMatch + (combo > 1 ? cfg.bonusPerExtra : 0)));
@@ -3536,12 +3585,12 @@ async function resolveMatches() {
     socket.emit("minigame:reward", { rpEarned: rpGain });
     updateMgHud();
 
-    // animate pop
-    markPop(matches);
-    await delay(180);
+    // animate pop / blue crystal explosion sheet
+    markClear(cleared, explodedBlue);
+    await delay(explodedBlue.length > 0 ? 440 : 180);
 
     // remove
-    for (const { r, c } of matches) mgGrid[r][c] = null;
+    for (const { r, c } of cleared) mgGrid[r][c] = null;
     renderMgGrid();
     await delay(100);
 
@@ -3564,12 +3613,21 @@ async function resolveMatches() {
   }
 }
 
-function markPop(matches) {
+function markClear(cleared, explodedBlue) {
   const wrap = $("mgGrid");
-  for (const { r, c } of matches) {
+  const explodedKeys = new Set(explodedBlue.map(({ r, c }) => `${r},${c}`));
+  for (const { r, c } of cleared) {
     const idx = r * MG_SIZE + c;
     const cell = wrap.children[idx];
-    if (cell) cell.classList.add("pop");
+    if (!cell) continue;
+    if (explodedKeys.has(`${r},${c}`)) {
+      cell.classList.add("exploding");
+      const fx = document.createElement("div");
+      fx.className = "mg-explosion";
+      cell.appendChild(fx);
+    } else {
+      cell.classList.add("pop");
+    }
   }
 }
 

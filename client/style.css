@@ -394,6 +394,7 @@ body {
   touch-action: none;
 }
 .mg-cell {
+  position: relative;
   min-width: 0;
   min-height: 0;
   background: transparent;
@@ -408,6 +409,28 @@ body {
   cursor: pointer;
   transition: transform 0.08s, filter 0.1s;
   line-height: 1;
+}
+.mg-cell.exploding .mg-part-img { opacity: 0; }
+.mg-explosion {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: block;
+  pointer-events: none;
+  background-image: url('/assets/explosion-sheet.png');
+  background-repeat: no-repeat;
+  background-size: 600% 100%;
+  background-position: 0% 50%;
+  image-rendering: pixelated;
+  animation: mg-explosion 0.42s linear forwards;
+}
+@keyframes mg-explosion {
+  0%, 16.666% { background-position: 0% 50%; }
+  16.667%, 33.333% { background-position: 20% 50%; }
+  33.334%, 50% { background-position: 40% 50%; }
+  50.001%, 66.666% { background-position: 60% 50%; }
+  66.667%, 83.333% { background-position: 80% 50%; }
+  83.334%, 100% { background-position: 100% 50%; }
 }
 .mg-cell .mg-part-img {
   width: 1.1em;
