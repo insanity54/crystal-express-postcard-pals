@@ -3247,6 +3247,14 @@ io.on("connection", (socket) => {
     socket.emit("player:update", p);
   });
 
+  socket.on("minigame:crystal-reward", () => {
+    const p = socketPlayer(socket);
+    p.crystals += 1;
+    savePlayer(p);
+    socket.emit("player:update", p);
+    socket.emit("minigame:crystal-rewarded", { crystals: p.crystals });
+  });
+
   socket.on("minigame:shift-complete", () => {
     const p = socketPlayer(socket);
     p.crystals += 1;

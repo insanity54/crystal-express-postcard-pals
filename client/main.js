@@ -1734,6 +1734,12 @@ socket.on("rp:exchanged", ({ rp, tickets }) => {
   setMsg($("exchangeMsg"), `Exchanged 50 RP for 1 ticket! RP: ${rp} · Tickets: ${tickets}`, "ok");
 });
 
+socket.on("minigame:crystal-rewarded", ({ crystals } = {}) => {
+  if ($("exchangeMsg")) {
+    setMsg($("exchangeMsg"), `Blue crystal match! +1 crystal (${crystals} total).`, "ok");
+  }
+});
+
 $("btnSend").addEventListener("click", async () => {
   if (isPostcardMaxed()) {
     setMsg($("letterMsg"), POSTCARD_DAMAGED_MSG, "error");
@@ -7470,6 +7476,7 @@ async function resolveMatches() {
     // Each blue crystal in a 3+ line explodes, clearing every adjacent tile.
     if (explodedBlue.length > 0) {
       playMgSound(MG_SPARKLE_SOUND, 0.8);
+      if (explodedBlue.length >= 3) socket.emit("minigame:crystal-reward");
       for (const { r, c } of explodedBlue) {
         for (let dr = -1; dr <= 1; dr++) {
           for (let dc = -1; dc <= 1; dc++) {
