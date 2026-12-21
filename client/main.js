@@ -6166,8 +6166,9 @@ class MainScene extends Phaser.Scene {
       const frame = this.stopped ? 0 : 3 - wheelFrame;
       spr.setFrame(frame);
       car.container.setPosition(p.x, p.y);
-      // Above regular station dots/labels (500) but below stations that sit
-      // directly below a horizontal track (depth 1500); y-sorted among cars.
+      // Above every rail dot (900 + y) and regular building labels, but below
+      // stations that sit directly below a horizontal track (depth 1500);
+      // y-sorted among cars.
       car.container.setDepth(1000 + p.y);
       car.container.setVisible(true);
     }
@@ -6476,32 +6477,65 @@ class MainScene extends Phaser.Scene {
     return label;
   }
 
+  bindLocationClick(target, locationId) {
+    if (!target) return;
+    target.setInteractive({ useHandCursor: true });
+    target.on("pointerdown", (pointer) => {
+      if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
+      selectMapLocation(locationId);
+    });
+  }
+
+  createLocationDot(locationId, bx, by, dotX, dotY, dotKey, ringKey) {
+    const x = bx + dotX;
+    const y = by + dotY;
+    // Rail dots render above buildings (500) but below the train (1000 + y).
+    const dot = this.add.image(x, y, dotKey).setOrigin(0.5, 0.5).setDepth(900 + y);
+    const selRing = this.add
+      .image(x, y, ringKey)
+      .setOrigin(0.5, 0.5)
+      .setDepth(901 + y)
+      .setVisible(false);
+    this.bindLocationClick(dot, locationId);
+    return { dot, selRing };
+  }
+
   renderStations() {
     for (const node of this.stationNodes.values()) {
       if (node.dustTweens) {
         for (const tw of node.dustTweens) tw.remove();
       }
       if (node.label) node.label.destroy();
+      if (node.dot) node.dot.destroy();
+      if (node.selRing) node.selRing.destroy();
       node.container.destroy();
     }
     this.stationNodes.clear();
     if (this.postOfficeNode) {
       if (this.postOfficeNode.label) this.postOfficeNode.label.destroy();
+      if (this.postOfficeNode.dot) this.postOfficeNode.dot.destroy();
+      if (this.postOfficeNode.selRing) this.postOfficeNode.selRing.destroy();
       this.postOfficeNode.container.destroy();
       this.postOfficeNode = null;
     }
     if (this.galleryNode) {
       if (this.galleryNode.label) this.galleryNode.label.destroy();
+      if (this.galleryNode.dot) this.galleryNode.dot.destroy();
+      if (this.galleryNode.selRing) this.galleryNode.selRing.destroy();
       this.galleryNode.container.destroy();
       this.galleryNode = null;
     }
     if (this.idOfficeNode) {
       if (this.idOfficeNode.label) this.idOfficeNode.label.destroy();
+      if (this.idOfficeNode.dot) this.idOfficeNode.dot.destroy();
+      if (this.idOfficeNode.selRing) this.idOfficeNode.selRing.destroy();
       this.idOfficeNode.container.destroy();
       this.idOfficeNode = null;
     }
     if (this.clubhouseNode) {
       if (this.clubhouseNode.label) this.clubhouseNode.label.destroy();
+      if (this.clubhouseNode.dot) this.clubhouseNode.dot.destroy();
+      if (this.clubhouseNode.selRing) this.clubhouseNode.selRing.destroy();
       this.clubhouseNode.container.destroy();
       this.clubhouseNode = null;
     }
@@ -6552,13 +6586,15 @@ class MainScene extends Phaser.Scene {
 
       // Ownership/state dot on the track, right next to the building.
       const dotStyle = stationDotStyle(s);
-      const dotX = Math.round(-nx * 32);
-      const dotY = Math.round(-ny * 32);
-      const dot = this.add.image(dotX, dotY, dotStyle.tex).setOrigin(0.5, 0.5);
-      const selRing = this.add
-        .image(dotX, dotY, dotStyle.ring)
-        .setOrigin(0.5, 0.5)
-        .setVisible(false);
+      const { dot, selRing } = this.createLocationDot(
+        s.id,
+        bx,
+        by,
+        Math.round(-nx * 32),
+        Math.round(-ny * 32),
+        dotStyle.tex,
+        dotStyle.ring
+      );
 
       const selBox = this.add.rectangle(0, 0, 51, 51);
       selBox.setStrokeStyle(2, 0xff004d);
@@ -6586,7 +6622,7 @@ class MainScene extends Phaser.Scene {
           fireSprites.push(flame);
         }
       }
-      const children = [building, clock, ...fireSprites, dot, selRing];
+      const children = [building, clock, ...fireSprites];
       const dustTweens = [];
       if (s.status === "building") {
         // Several dust particles puff outward in different directions while the
@@ -6625,11 +6661,7 @@ class MainScene extends Phaser.Scene {
       children.push(selBox);
       c.add(children);
 
-      building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
-        selectMapLocation(s.id);
-      });
+      this.bindLocationClick(building, s.id);
 
       this.stationNodes.set(s.id, {
         container: c,
@@ -6649,24 +6681,22 @@ class MainScene extends Phaser.Scene {
       const { nx, ny, bx, by, belowTrack } = poGeom;
       const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
       const building = this.add.image(0, 0, "post-office").setOrigin(0.5, 0.5);
-      const dotX = Math.round(-nx * 32);
-      const dotY = Math.round(-ny * 32);
-      const dot = this.add.image(dotX, dotY, "dot-postoffice").setOrigin(0.5, 0.5);
-      const selRing = this.add
-        .image(dotX, dotY, "dot-ring-10")
-        .setOrigin(0.5, 0.5)
-        .setVisible(false);
+      const { dot, selRing } = this.createLocationDot(
+        postOffice.id,
+        bx,
+        by,
+        Math.round(-nx * 32),
+        Math.round(-ny * 32),
+        "dot-postoffice",
+        "dot-ring-10"
+      );
       const selBox = this.add.rectangle(0, 0, 39, 39);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
       const label = this.makeBuildingLabel(bx, by, postOffice.name || "Post Office");
       this.placeStationLabel(label, poGeom, placedLabels, buildingRects);
-      building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
-        selectMapLocation(postOffice.id);
-      });
-      c.add([building, dot, selRing, selBox]);
+      this.bindLocationClick(building, postOffice.id);
+      c.add([building, selBox]);
       this.postOfficeNode = { container: c, building, label, dot, selRing, selBox, location: postOffice };
     }
     // Art Gallery building (placed like a station, inspectable, with a stop dot)
@@ -6674,24 +6704,22 @@ class MainScene extends Phaser.Scene {
       const { nx, ny, bx, by, belowTrack } = galleryGeom;
       const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
       const building = this.add.image(0, 0, "art-gallery").setOrigin(0.5, 0.5);
-      const dotX = Math.round(-nx * 32);
-      const dotY = Math.round(-ny * 32);
-      const dot = this.add.image(dotX, dotY, "dot-gallery").setOrigin(0.5, 0.5);
-      const selRing = this.add
-        .image(dotX, dotY, "dot-ring-10")
-        .setOrigin(0.5, 0.5)
-        .setVisible(false);
+      const { dot, selRing } = this.createLocationDot(
+        galleryLoc.id,
+        bx,
+        by,
+        Math.round(-nx * 32),
+        Math.round(-ny * 32),
+        "dot-gallery",
+        "dot-ring-10"
+      );
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
       const label = this.makeBuildingLabel(bx, by, galleryLoc.name || "Art Gallery");
       this.placeStationLabel(label, galleryGeom, placedLabels, buildingRects);
-      building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
-        selectMapLocation(galleryLoc.id);
-      });
-      c.add([building, dot, selRing, selBox]);
+      this.bindLocationClick(building, galleryLoc.id);
+      c.add([building, selBox]);
       this.galleryNode = { container: c, building, label, dot, selRing, selBox, location: galleryLoc };
     }
     // ID Office building (appearance + name changes)
@@ -6699,24 +6727,22 @@ class MainScene extends Phaser.Scene {
       const { nx, ny, bx, by, belowTrack } = idOfficeGeom;
       const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
       const building = this.add.image(0, 0, "id-office").setOrigin(0.5, 0.5);
-      const dotX = Math.round(-nx * 32);
-      const dotY = Math.round(-ny * 32);
-      const dot = this.add.image(dotX, dotY, "dot-idoffice").setOrigin(0.5, 0.5);
-      const selRing = this.add
-        .image(dotX, dotY, "dot-ring-10")
-        .setOrigin(0.5, 0.5)
-        .setVisible(false);
+      const { dot, selRing } = this.createLocationDot(
+        idOfficeLoc.id,
+        bx,
+        by,
+        Math.round(-nx * 32),
+        Math.round(-ny * 32),
+        "dot-idoffice",
+        "dot-ring-10"
+      );
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
       const label = this.makeBuildingLabel(bx, by, idOfficeLoc.name || "ID Office");
       this.placeStationLabel(label, idOfficeGeom, placedLabels, buildingRects);
-      building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
-        selectMapLocation(idOfficeLoc.id);
-      });
-      c.add([building, dot, selRing, selBox]);
+      this.bindLocationClick(building, idOfficeLoc.id);
+      c.add([building, selBox]);
       this.idOfficeNode = { container: c, building, label, dot, selRing, selBox, location: idOfficeLoc };
     }
     // Crystal Clubhouse building (crystal packs + bulletin board)
@@ -6724,13 +6750,15 @@ class MainScene extends Phaser.Scene {
       const { nx, ny, bx, by, belowTrack } = clubhouseGeom;
       const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
       const building = this.add.image(0, 0, "crystal-clubhouse").setOrigin(0.5, 0.5);
-      const dotX = Math.round(-nx * 32);
-      const dotY = Math.round(-ny * 32);
-      const dot = this.add.image(dotX, dotY, "dot-clubhouse").setOrigin(0.5, 0.5);
-      const selRing = this.add
-        .image(dotX, dotY, "dot-ring-10")
-        .setOrigin(0.5, 0.5)
-        .setVisible(false);
+      const { dot, selRing } = this.createLocationDot(
+        clubhouseLoc.id,
+        bx,
+        by,
+        Math.round(-nx * 32),
+        Math.round(-ny * 32),
+        "dot-clubhouse",
+        "dot-ring-10"
+      );
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
@@ -6756,12 +6784,8 @@ class MainScene extends Phaser.Scene {
         if (labelIdx >= 0) placedLabels[labelIdx] = rect;
         else placedLabels.push(rect);
       }
-      building.setInteractive({ useHandCursor: true });
-      building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
-        selectMapLocation(clubhouseLoc.id);
-      });
-      c.add([building, dot, selRing, selBox]);
+      this.bindLocationClick(building, clubhouseLoc.id);
+      c.add([building, selBox]);
       this.clubhouseNode = { container: c, building, label, dot, selRing, selBox, location: clubhouseLoc };
     }
 
