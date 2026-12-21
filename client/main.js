@@ -55,6 +55,7 @@ let pendingPocketRecycle = null;
 let stampModalBusy = false;
 let pocketingPostcard = false;
 let pocketFlippedLetters = new Set();
+let letterViewerFlipped = false;
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
 const POSTCARD_DAMAGED_MSG = "This postcard is damaged and unfit to send through the mail.";
@@ -1172,11 +1173,56 @@ function restoreRecycleAnimation() {
   if (kind === "pocket") refreshPocketUI();
 }
 
+function setLetterViewerFlipped(flipped, animate = true) {
+  letterViewerFlipped = !!flipped;
+  const card = $("letterCard");
+  if (!card) return;
+  const flipper = $("letterCardFlipper");
+  if (!animate && flipper) {
+    flipper.classList.add("no-flip-transition");
+    void flipper.offsetWidth;
+  }
+  card.classList.toggle("flipped", letterViewerFlipped);
+  card.setAttribute("aria-pressed", letterViewerFlipped ? "true" : "false");
+  if (!animate && flipper) {
+    requestAnimationFrame(() => flipper.classList.remove("no-flip-transition"));
+  }
+}
+
+function renderLetterPostageFace(letter) {
+  const face = $("letterPostageFace");
+  if (!face) return;
+  face.innerHTML = "";
+  const stampSlot = document.createElement("div");
+  stampSlot.className = "pocket-card-stamp-slot";
+  const stamps = Array.isArray(letter.stamps)
+    ? letter.stamps
+    : letter.stampId
+      ? [letter.stampId]
+      : [];
+  const cancels = normalizeCancelLayers(letter.cancels || letter.cancel);
+  const affixedMeta = letter.affixedStampId ? stampMeta(letter.affixedStampId) : null;
+  if (stamps.length > 0 || cancels.length > 0 || affixedMeta) {
+    stampSlot.appendChild(buildStampStackElement(stamps, cancels, affixedMeta));
+  }
+  const toText = document.createElement("div");
+  toText.className = "pocket-card-to mail-card-to";
+  toText.textContent = letter.toStationId != null ? stationName(letter.toStationId) : "";
+  const fromText = document.createElement("div");
+  fromText.className = "pocket-card-from mail-card-from";
+  fromText.textContent = letter.fromName || "";
+  face.append(stampSlot, toText, fromText);
+  if (letter.gradeRating != null) {
+    face.appendChild(makeGradeImprintElement(letter.gradeRating, "pocket-grade-imprint mail-grade-imprint"));
+  }
+}
+
 function closeLetterViewer() {
   cancelLetterRecycleOverlay();
   const modal = $("letterViewer");
   if (modal) modal.style.display = "none";
   selectedLetterId = null;
+  setLetterViewerFlipped(false, false);
   const img = $("letterImage");
   if (img) img.classList.remove("recycling-postcard", "pocket-grabbing", "mail-next-enter");
   const meta = $("letterViewerMeta");
@@ -1211,6 +1257,8 @@ socket.on("letter:content", (letter) => {
   const viewer = $("letterViewer");
   const wasOpen = viewer.style.display === "flex";
   selectedLetterId = letter.id;
+  setLetterViewerFlipped(false, false);
+  renderLetterPostageFace(letter);
   const meta = $("letterViewerMeta");
   meta.textContent = `Postcard from ${letter.fromName} → ${stationName(letter.toStationId)} (${letter.status})`;
   const img = $("letterImage");
@@ -1484,6 +1532,7 @@ function showPocketRecycleOverlay(slot, letterId, slotEl, overlay, button) {
 
 async function beginLetterRecycle(letterId) {
   if (!letterId || activeRecycleAnimation) return;
+  setLetterViewerFlipped(false, false);
   const target = $("letterImage");
   activeRecycleAnimation = { kind: "letter", letterId, target };
   setLetterRecycleBusy(true);
@@ -1539,6 +1588,7 @@ $("btnPocket").addEventListener("click", async () => {
   if (!selectedLetterId || activeRecycleAnimation) return;
   cancelLetterRecycleOverlay();
   const letterId = selectedLetterId;
+  setLetterViewerFlipped(false, false);
   const target = $("letterImage");
   activeRecycleAnimation = { kind: "letter-pocket", letterId, target };
   setLetterRecycleBusy(true);
@@ -1564,6 +1614,17 @@ function isLetterCardAnimating() {
 
 $("letterViewer").addEventListener("click", (e) => {
   if (e.target === $("letterViewer") && !isLetterCardAnimating()) closeLetterViewer();
+});
+
+$("letterCard")?.addEventListener("click", () => {
+  if (isLetterCardAnimating() || pendingLetterRecycleId != null) return;
+  setLetterViewerFlipped(!letterViewerFlipped);
+});
+$("letterCard")?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  if (isLetterCardAnimating() || pendingLetterRecycleId != null) return;
+  setLetterViewerFlipped(!letterViewerFlipped);
 });
 
 document.addEventListener("keydown", (e) => {

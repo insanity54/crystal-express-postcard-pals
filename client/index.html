@@ -442,7 +442,14 @@
       </div>
       <div class="modal-body mail-modal-body">
         <div id="letterArtWrap" class="mail-art-wrap">
-          <img id="letterImage" class="mail-modal-image" alt="Postcard art" />
+          <div id="letterCard" class="mail-card-clickable" role="button" tabindex="0" aria-pressed="false" aria-label="Postcard">
+            <div id="letterCardFlipper" class="mail-card-flipper">
+              <div id="letterArtFace" class="mail-card-face mail-card-art">
+                <img id="letterImage" class="mail-modal-image" alt="Postcard art" draggable="false" />
+              </div>
+              <div id="letterPostageFace" class="mail-card-face mail-card-postage"></div>
+            </div>
+          </div>
           <div id="letterRecycleOverlay" class="recycle-art-overlay" style="display:none">
             <button id="btnConfirmLetterRecycle" class="btn primary recycle-overlay-btn" type="button"><img src="/assets/recycle.png" alt="" class="recycle-btn-icon" draggable="false" /> Recycle</button>
           </div>

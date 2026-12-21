@@ -493,6 +493,42 @@ body {
   max-width: 444px;
   margin: 0 auto;
 }
+.mail-card-clickable {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 296 / 206;
+  perspective: 900px;
+  cursor: pointer;
+}
+.mail-card-clickable:focus-visible { outline: 2px solid var(--p-yellow); outline-offset: 3px; }
+.mail-card-flipper {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  transition: transform 0.45s ease;
+  will-change: transform;
+}
+.mail-card-flipper.no-flip-transition { transition: none !important; }
+.mail-card-clickable.flipped .mail-card-flipper { transform: rotateY(180deg); }
+.mail-card-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 4px;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+.mail-card-art { overflow: visible; }
+.mail-card-postage {
+  overflow: hidden;
+  border: 1px solid var(--p-lt-gray);
+  background-color: var(--p-white);
+  background-image: url('/assets/postcard-postage-side.png');
+  transform: rotateY(180deg);
+}
 .mail-modal-image {
   display: block;
   width: 100%;
@@ -501,6 +537,12 @@ body {
   image-rendering: pixelated;
 }
 .mail-art-wrap .mail-modal-image { max-width: none; margin: 0; }
+.mail-card-art .mail-modal-image { width: 100%; height: 100%; object-fit: contain; }
+.mail-card-postage .pocket-card-to,
+.mail-card-postage .pocket-card-from {
+  font-size: clamp(8px, 2.6cqw, 12px);
+}
+.mail-card-postage .mail-grade-imprint { left: 5%; top: 52%; font-size: 7.5cqw; }
 .recycle-art-overlay {
   position: absolute;
   inset: 0;
@@ -1949,7 +1991,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 
 /* Phone / narrow responsive layout: game on the upper half, controls on the lower half */
 /* Finalized grading imprint (crystal symbol + count in Dope Fortune) */
-.postcard-back, .pocket-card-postage { container-type: inline-size; }
+.postcard-back, .pocket-card-postage, .mail-card-postage { container-type: inline-size; }
 .grade-imprint {
   position: absolute;
   z-index: 7;
