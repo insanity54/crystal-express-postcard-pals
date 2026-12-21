@@ -26,12 +26,19 @@ let stationMail = { waiting: {} }; // waiting postcards per origin station
 let postOffice = null; // { id: -1, name, t, nx, ny }
 let galleryLoc = null; // { id: -2, name, t, nx, ny }
 let idOfficeLoc = null; // { id: -3, name, t, nx, ny }
+let clubhouseLoc = null; // { id: -4, name, t, nx, ny }
 let galleryConfig = { slots: 99, submitCostCrystals: 5, pedestalMs: 7 * 24 * 60 * 60 * 1000 };
 let idOfficeConfig = { nameChangeCooldownMs: 7 * 24 * 60 * 60 * 1000, maxDesigns: 999 };
+let clubhouseConfig = { postDurationMs: 3 * 24 * 60 * 60 * 1000, rpCost: 1000, ticketCost: 1 };
 let galleryState = null;
 let galleryLoaded = false;
 let gallerySubmittingSlot = null;
 let selectedGalleryEntryId = null;
+let clubhouseState = null;
+let clubhouseLoaded = false;
+let clubhousePostingSlot = null;
+let gameClockOffsetMs = 0;
+let devEnabled = false;
 let postageReorderDrag = null;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
@@ -89,6 +96,13 @@ let trainState = { t: 0, stoppedAtStationId: null, carrying: 0 };
 
 // ---------- UI helpers ----------
 const $ = (id) => document.getElementById(id);
+function gameNow() {
+  return Date.now() + gameClockOffsetMs;
+}
+function setServerNow(serverNow) {
+  const n = Number(serverNow);
+  if (Number.isFinite(n) && n > 0) gameClockOffsetMs = n - Date.now();
+}
 function isAnyModalOpen() {
   return [...document.querySelectorAll(".modal-backdrop")].some(
     (el) => getComputedStyle(el).display !== "none"
@@ -168,6 +182,7 @@ function refreshPlayer() {
   refreshPocketUI();
   refreshHereUI();
   refreshPostcardEditorAccess();
+  refreshCassetteUI();
   updateSendState();
 }
 
@@ -214,6 +229,7 @@ function stationName(id) {
   if (postOffice && id === postOffice.id) return postOffice.name || "Post Office";
   if (galleryLoc && id === galleryLoc.id) return galleryLoc.name || "Art Gallery";
   if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc.name || "ID Office";
+  if (clubhouseLoc && id === clubhouseLoc.id) return clubhouseLoc.name || "Crystal Clubhouse";
   const s = stations.find((x) => x.id === id);
   return s ? s.name : `Station #${id}`;
 }
@@ -222,6 +238,7 @@ function locationForId(id) {
   if (postOffice && id === postOffice.id) return postOffice;
   if (galleryLoc && id === galleryLoc.id) return galleryLoc;
   if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc;
+  if (clubhouseLoc && id === clubhouseLoc.id) return clubhouseLoc;
   return stations.find((s) => s.id === id);
 }
 
@@ -230,6 +247,7 @@ function travelLocations() {
   if (postOffice) list.push({ id: postOffice.id, name: postOffice.name || "Post Office" });
   if (galleryLoc) list.push({ id: galleryLoc.id, name: galleryLoc.name || "Art Gallery" });
   if (idOfficeLoc) list.push({ id: idOfficeLoc.id, name: idOfficeLoc.name || "ID Office" });
+  if (clubhouseLoc) list.push({ id: clubhouseLoc.id, name: clubhouseLoc.name || "Crystal Clubhouse" });
   return list;
 }
 
@@ -246,6 +264,11 @@ function isAtGallery() {
 function isAtIdOffice() {
   const p = currentPerson();
   return !!(p && idOfficeLoc && p.stationId === idOfficeLoc.id && !p.aboard);
+}
+
+function isAtClubhouse() {
+  const p = currentPerson();
+  return !!(p && clubhouseLoc && p.stationId === clubhouseLoc.id && !p.aboard);
 }
 
 function refreshTravelUI() {
@@ -273,7 +296,7 @@ function refreshTravelUI() {
   } else {
     status = `You are at ${stationName(person.stationId)}.`;
   }
-  info.innerHTML = `<b>${status}</b><br><span class="muted">Tickets: <b>${me.tickets}</b> ${TICKET_ICON_HTML} · Travel to another station, the Post Office, or the Art Gallery costs 1 ticket (50 RP = 1 ticket).</span>`;
+  info.innerHTML = `<b>${status}</b><br><span class="muted">Tickets: <b>${me.tickets}</b> ${TICKET_ICON_HTML} · Travel to another station or public building costs 1 ticket (50 RP = 1 ticket).</span>`;
 
   const destinations = travelLocations();
   const sig = destinations.map((s) => `${s.id}:${s.name}`).join("|");
@@ -412,7 +435,7 @@ function renderBuildingInfo() {
     appendBuildingInfoLine(body, "Owner", ownerLabel);
     appendBuildingInfoLine(body, "Track position", `${(station.t * 100).toFixed(1)}%`);
     if (station.status === "building" && station.buildEndsAt) {
-      const secs = Math.max(0, Math.ceil((station.buildEndsAt - Date.now()) / 1000));
+      const secs = Math.max(0, Math.ceil((station.buildEndsAt - gameNow()) / 1000));
       appendBuildingInfoLine(body, "Build time left", `${secs}s`);
     }
   } else if (postOffice && selectedStationId === postOffice.id) {
@@ -438,6 +461,19 @@ function renderBuildingInfo() {
     title.textContent = idOfficeLoc.name || "ID Office";
     meta.textContent = "ID Office";
     appendBuildingInfoText(body, "Set your appearance and change your name.", "building-info-desc");
+  } else if (clubhouseLoc && selectedStationId === clubhouseLoc.id) {
+    title.textContent = clubhouseLoc.name || "Crystal Clubhouse";
+    meta.textContent = "Crystal Clubhouse";
+    appendBuildingInfoText(
+      body,
+      "Welcome to the Blue Crystal Clubhouse! To enter, you must prove you own at least 1 crystal.",
+      "building-info-desc"
+    );
+    appendBuildingInfoText(
+      body,
+      "Buy crystal packs and read the club bulletin board here.",
+      "building-info-desc"
+    );
   }
   if (here) appendBuildingInfoText(body, "You are here.", "building-info-here");
 }
@@ -600,7 +636,7 @@ function renderHereStationInfo(s) {
   const collectBtn = $("btnCollect");
   if (!info || !claimBtn || !collectBtn) return;
   const ownerLabel = s.owner === "GM" ? "Game Master (any player at this station can check this mailbox)" : s.owner === me?.id ? "You" : (s.owner ? "Another player" : "Nobody (unclaimed)");
-  const buildNote = s.status === "building" ? `<br><b>Building:</b> ${Math.max(0, Math.ceil((s.buildEndsAt - Date.now())/1000))}s left` : "";
+  const buildNote = s.status === "building" ? `<br><b>Building:</b> ${Math.max(0, Math.ceil((s.buildEndsAt - gameNow())/1000))}s left` : "";
   info.innerHTML = `
     <b>${escapeHtml(s.name)}</b> <span class="muted">(Station #${s.id})</span><br>
     <b>Status:</b> ${s.status}<br>
@@ -625,12 +661,14 @@ function refreshHereUI() {
   const postOfficePanel = $("herePostOfficePanel");
   const galleryPanel = $("hereGalleryPanel");
   const idOfficePanel = $("hereIdOfficePanel");
+  const clubhousePanel = $("hereClubhousePanel");
   const hidePanels = () => {
     if (trainPanel) trainPanel.style.display = "none";
     if (stationPanel) stationPanel.style.display = "none";
     if (postOfficePanel) postOfficePanel.style.display = "none";
     if (galleryPanel) galleryPanel.style.display = "none";
     if (idOfficePanel) idOfficePanel.style.display = "none";
+    if (clubhousePanel) clubhousePanel.style.display = "none";
   };
   const person = currentPerson();
   if (!person) {
@@ -643,6 +681,7 @@ function refreshHereUI() {
   const atPO = !aboard && !!(postOffice && person.stationId === postOffice.id);
   const atGallery = !aboard && !!(galleryLoc && person.stationId === galleryLoc.id);
   const atIdOffice = !aboard && !!(idOfficeLoc && person.stationId === idOfficeLoc.id);
+  const atClubhouse = !aboard && !!(clubhouseLoc && person.stationId === clubhouseLoc.id);
   const atStation = !aboard && !!station;
   const locKey = aboard ? `aboard:${person.ridingTo}` : `at:${person.stationId}`;
   if (locKey !== hereLocationKey) {
@@ -661,6 +700,8 @@ function refreshHereUI() {
     status = "You are at the <b>Art Gallery</b>.";
   } else if (atIdOffice) {
     status = "You are at the <b>ID Office</b>.";
+  } else if (atClubhouse) {
+    status = "You are at the <b>Crystal Clubhouse</b>.";
   } else if (atStation) {
     status = `You are at <b>${escapeHtml(station.name)}</b> <span class="muted">(Station #${station.id})</span>.`;
   } else {
@@ -686,6 +727,14 @@ function refreshHereUI() {
     idOfficePanel.style.display = "block";
     refreshIdOfficeUI();
   }
+  if (atClubhouse && clubhousePanel) {
+    clubhousePanel.style.display = "block";
+    refreshClubhouseUI();
+    maybeBrowseClubhouse();
+  } else {
+    clubhouseLoaded = false;
+    if (clubhousePostingSlot != null) clubhousePostingSlot = null;
+  }
   if (!atGallery && selectedGalleryEntryId) closeGalleryVoteMenu();
   if (selectedStationId != null) refreshBuildingPopup();
 }
@@ -707,6 +756,10 @@ document.querySelectorAll(".tab").forEach((btn) => {
     } else if (btn.dataset.tab === "minigame" && !mgAutoStarted) {
       mgAutoStarted = true;
       startMinigame();
+    } else if (btn.dataset.tab === "cassette") {
+      refreshCassetteUI();
+    } else if (btn.dataset.tab === "dev") {
+      updateDevTimeDisplay();
     }
   });
 });
@@ -735,9 +788,17 @@ socket.on("init", (data) => {
   galleryConfig = data.galleryConfig || galleryConfig;
   idOfficeLoc = data.idOffice || null;
   idOfficeConfig = data.idOfficeConfig || idOfficeConfig;
+  clubhouseLoc = data.clubhouse || null;
+  clubhouseConfig = data.clubhouseConfig || clubhouseConfig;
+  if (Number.isFinite(Number(data.serverNow))) setServerNow(data.serverNow);
+  devEnabled = !!data.dev?.enabled;
+  configureDevTab();
   galleryState = null;
   galleryLoaded = false;
   gallerySubmittingSlot = null;
+  clubhouseState = null;
+  clubhouseLoaded = false;
+  clubhousePostingSlot = null;
   postage = data.postage || postage;
   config = data.config || {};
   pocketSlots = Array.isArray(data.pocket)
@@ -755,6 +816,45 @@ socket.on("init", (data) => {
   syncScenePeople();
   syncSceneMail();
   maybeBrowseGallery();
+  maybeBrowseClubhouse();
+  refreshCassetteUI();
+  maybeAutoPlayCassette();
+});
+
+socket.on("time:update", ({ serverNow, skippedDays } = {}) => {
+  if (Number.isFinite(Number(serverNow))) setServerNow(serverNow);
+  if (skippedDays) {
+    const days = Number(skippedDays);
+    if ($("devMsg")) {
+      setMsg(
+        $("devMsg"),
+        `Skipped forward ${days} day${days === 1 ? "" : "s"}. Game time is now ${new Date(gameNow()).toLocaleString()}.`,
+        "ok"
+      );
+    }
+  }
+  if (me) refreshPlayer();
+  updateDevTimeDisplay();
+});
+
+socket.on("clubhouse:state", (state) => {
+  clubhouseState = state;
+  if (isAtClubhouse()) {
+    clubhouseLoaded = true;
+    refreshClubhouseUI();
+  }
+  if (selectedStationId === clubhouseLoc?.id) refreshBuildingPopup();
+});
+
+socket.on("clubhouse:posted", ({ slot } = {}) => {
+  clubhousePostingSlot = null;
+  setMsg(
+    $("clubhouseMsg"),
+    `Postcard posted to the bulletin board in pocket slot ${Number(slot) + 1}! It will stay up for 3 days, then be sent to a random mailbox.`,
+    "ok"
+  );
+  refreshClubhouseUI();
+  refreshPocketUI();
 });
 
 socket.on("people:update", (list) => {
@@ -802,6 +902,7 @@ function stopName(id) {
   if (postOffice && id === postOffice.id) return postOffice.name || "Post Office";
   if (galleryLoc && id === galleryLoc.id) return galleryLoc.name || "Art Gallery";
   if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc.name || "ID Office";
+  if (clubhouseLoc && id === clubhouseLoc.id) return clubhouseLoc.name || "Crystal Clubhouse";
   return `station #${id}`;
 }
 
@@ -873,6 +974,8 @@ socket.on("pocket:update", (slots) => {
     ? slots
     : Array.from({ length: Number(config.POCKET_SLOTS) || 16 }, () => null);
   refreshPocketUI();
+  if (isAtClubhouse()) refreshClubhouseUI();
+  if (isAtGallery()) renderGallerySubmitPanel();
 });
 
 socket.on("postcard:bought", ({ quantity, cost, postcards }) => {
@@ -1188,6 +1291,10 @@ socket.on("error:msg", (m) => {
     gallerySubmittingSlot = null;
     renderGallerySubmitPanel();
   }
+  if (clubhousePostingSlot != null) {
+    clubhousePostingSlot = null;
+    renderClubhousePostComposer();
+  }
   if (pendingSaleResolver) resolvePendingDesignSale({ error: m });
   updatePocketPostcardButton();
   restoreRecycleAnimation();
@@ -1204,6 +1311,8 @@ socket.on("error:msg", (m) => {
   if ($("postOfficeSellMsg")) setMsg($("postOfficeSellMsg"), m, "error");
   if ($("idOfficeMsg")) setMsg($("idOfficeMsg"), m, "error");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), m, "error");
+  if ($("clubhouseMsg")) setMsg($("clubhouseMsg"), m, "error");
+  if ($("devMsg")) setMsg($("devMsg"), m, "error");
   updateSendState();
 });
 
@@ -1586,6 +1695,395 @@ document.querySelectorAll("[data-pack]").forEach((btn) => {
   });
 });
 
+// ---------- DEV tools (development only) ----------
+function configureDevTab() {
+  const btn = $("tabBtnDev");
+  if (btn) btn.style.display = devEnabled ? "" : "none";
+  const body = $("tab-dev");
+  if (!devEnabled && body) body.classList.remove("active");
+  updateDevTimeDisplay();
+}
+
+function updateDevTimeDisplay() {
+  const el = $("devTimeNow");
+  if (!el) return;
+  el.textContent = `Game time: ${new Date(gameNow()).toLocaleString()}`;
+}
+
+document.querySelectorAll("[data-time-skip]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!devEnabled) return;
+    const days = Number(btn.dataset.timeSkip);
+    if (![1, 3, 5, 7].includes(days)) return;
+    setMsg($("devMsg"), `Skipping forward ${days} day${days === 1 ? "" : "s"}...`, "");
+    socket.emit("dev:time-skip", { days });
+  });
+});
+
+// ---------- Cassette player ----------
+const CASSETTES = [
+  {
+    id: "crystal-express-mix",
+    name: "Crystal Express Mix",
+    art: "/assets/casette.png",
+    tracks: [
+      {
+        title: "opll_theres_no_rush_clean.mp3",
+        src: "/assets/music/opll_theres_no_rush_clean.mp3",
+      },
+      {
+        title: "bubble_gum_groovin_looping.mp3",
+        src: "/assets/music/bubble_gum_groovin_looping.mp3",
+      },
+      {
+        title: "Jungle Groove Grove.mp3",
+        src: "/assets/music/jungle_groove_grove.mp3",
+      },
+    ],
+  },
+];
+const CASSETTE_PLAY_SFX = "/assets/sfx/casette-play.mp3";
+const CASSETTE_STOP_SFX = "/assets/sfx/casette-stop.mp3";
+const CASSETTE_SFX_VOLUME = 0.9;
+const CASSETTE_MUSIC_VOLUME = 0.65;
+let cassetteCurrentId = CASSETTES[0].id;
+let cassetteTrackIndex = 0;
+let cassetteStatus = "stopped"; // stopped | playing | paused
+let cassetteAudio = null;
+let cassetteAudioSrc = null;
+let cassetteAutoplayAttempted = false;
+let cassetteUserPaused = false;
+let cassetteGestureBound = false;
+
+function currentCassette() {
+  return CASSETTES.find((c) => c.id === cassetteCurrentId) || CASSETTES[0];
+}
+
+function currentCassetteTrack() {
+  const c = currentCassette();
+  return c.tracks[cassetteTrackIndex] || c.tracks[0];
+}
+
+function playCassetteSfx(kind) {
+  const src = kind === "play" ? CASSETTE_PLAY_SFX : CASSETTE_STOP_SFX;
+  try {
+    const sfx = new Audio(src);
+    sfx.volume = CASSETTE_SFX_VOLUME;
+    const played = sfx.play();
+    if (played && typeof played.catch === "function") played.catch(() => {});
+  } catch {}
+}
+
+function syncCassetteAudioSource({ forceReload = false } = {}) {
+  const track = currentCassetteTrack();
+  if (!track) return null;
+  if (!cassetteAudio) {
+    cassetteAudio = new Audio();
+    cassetteAudio.preload = "auto";
+    cassetteAudio.volume = CASSETTE_MUSIC_VOLUME;
+    cassetteAudio.addEventListener("ended", onCassetteTrackEnded);
+    cassetteAudio.addEventListener("timeupdate", updateCassetteProgress);
+    cassetteAudio.addEventListener("loadedmetadata", updateCassetteProgress);
+    cassetteAudio.addEventListener("error", () => {
+      if (cassetteStatus === "playing") {
+        cassetteStatus = "stopped";
+        refreshCassetteUI();
+      }
+    });
+  }
+  if (forceReload || cassetteAudioSrc !== track.src) {
+    cassetteAudioSrc = track.src;
+    cassetteAudio.src = track.src;
+    cassetteAudio.load();
+  }
+  return cassetteAudio;
+}
+
+function pauseCassetteAudioSilently() {
+  if (!cassetteAudio) return;
+  try {
+    cassetteAudio.pause();
+  } catch {}
+}
+
+function resetCassetteAudioPosition() {
+  if (!cassetteAudio) return;
+  try {
+    cassetteAudio.currentTime = 0;
+  } catch {}
+}
+
+function playCassette() {
+  if (cassetteStatus === "playing") return Promise.resolve(true);
+  const audio = syncCassetteAudioSource();
+  if (!audio) return Promise.resolve(false);
+  const freshStart = cassetteStatus === "stopped";
+  if (freshStart) resetCassetteAudioPosition();
+  cassetteStatus = "playing";
+  cassetteUserPaused = false;
+  refreshCassetteUI();
+  let playResult;
+  try {
+    playResult = audio.play();
+  } catch {
+    cassetteStatus = freshStart ? "stopped" : "paused";
+    refreshCassetteUI();
+    return Promise.resolve(false);
+  }
+  if (playResult && typeof playResult.then === "function") {
+    return playResult
+      .then(() => {
+        if (cassetteStatus === "playing") {
+          playCassetteSfx("play");
+          updateCassetteProgress();
+        }
+        return cassetteStatus === "playing";
+      })
+      .catch(() => {
+        if (cassetteStatus === "playing") {
+          cassetteStatus = freshStart ? "stopped" : "paused";
+          refreshCassetteUI();
+        }
+        return false;
+      });
+  }
+  playCassetteSfx("play");
+  return Promise.resolve(true);
+}
+
+function pauseCassette() {
+  if (cassetteStatus !== "playing") return;
+  pauseCassetteAudioSilently();
+  cassetteStatus = "paused";
+  cassetteUserPaused = true;
+  playCassetteSfx("stop");
+  refreshCassetteUI();
+}
+
+function stopCassette() {
+  if (cassetteStatus === "stopped") return;
+  pauseCassetteAudioSilently();
+  resetCassetteAudioPosition();
+  cassetteStatus = "stopped";
+  cassetteUserPaused = true;
+  playCassetteSfx("stop");
+  refreshCassetteUI();
+}
+
+function onCassetteTrackEnded() {
+  if (cassetteStatus !== "playing") return;
+  const c = currentCassette();
+  cassetteTrackIndex = (cassetteTrackIndex + 1) % c.tracks.length;
+  const audio = syncCassetteAudioSource({ forceReload: true });
+  refreshCassetteUI();
+  if (!audio) return;
+  try {
+    const played = audio.play();
+    if (played && typeof played.catch === "function") {
+      played.catch(() => {
+        if (cassetteStatus === "playing") {
+          cassetteStatus = "stopped";
+          refreshCassetteUI();
+        }
+      });
+    }
+  } catch {
+    cassetteStatus = "stopped";
+    refreshCassetteUI();
+  }
+}
+
+function onCassetteTrackClick(index) {
+  const c = currentCassette();
+  if (index < 0 || index >= c.tracks.length) return;
+  if (index === cassetteTrackIndex) {
+    if (cassetteStatus === "playing") pauseCassette();
+    else playCassette();
+    return;
+  }
+  const wasPlaying = cassetteStatus === "playing";
+  if (wasPlaying) pauseCassetteAudioSilently();
+  cassetteTrackIndex = index;
+  syncCassetteAudioSource({ forceReload: true });
+  resetCassetteAudioPosition();
+  if (wasPlaying) {
+    cassetteStatus = "stopped";
+    playCassette();
+  } else {
+    cassetteStatus = "stopped";
+    playCassette();
+  }
+}
+
+function selectCassette(id) {
+  if (id === cassetteCurrentId) return;
+  const wasActive = cassetteStatus !== "stopped";
+  if (wasActive) {
+    pauseCassetteAudioSilently();
+    playCassetteSfx("stop");
+  }
+  cassetteCurrentId = CASSETTES.some((c) => c.id === id) ? id : CASSETTES[0].id;
+  cassetteTrackIndex = 0;
+  cassetteStatus = "stopped";
+  syncCassetteAudioSource({ forceReload: true });
+  resetCassetteAudioPosition();
+  refreshCassetteUI();
+}
+
+function formatCassetteTime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+function updateCassetteProgress() {
+  const el = $("cassetteNowPlaying");
+  if (!el) return;
+  const c = currentCassette();
+  const track = currentCassetteTrack();
+  const audio = cassetteAudio;
+  const cur = audio && Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const dur = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
+  const pos = `${formatCassetteTime(cur)}${dur > 0 ? ` / ${formatCassetteTime(dur)}` : ""}`;
+  el.textContent = `${c.name} · Track ${cassetteTrackIndex + 1}/${c.tracks.length}: ${track.title} · ${pos}`;
+}
+
+function refreshCassetteUI() {
+  const toggle = $("cassetteAutoplayToggle");
+  if (toggle && me) toggle.checked = !!me.cassetteAutoplay;
+
+  const c = currentCassette();
+  const list = $("cassetteList");
+  if (list) {
+    list.innerHTML = "";
+    for (const cassette of CASSETTES) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cassette-card" + (cassette.id === c.id ? " active" : "");
+      btn.dataset.cassetteId = cassette.id;
+      btn.setAttribute("aria-pressed", cassette.id === c.id ? "true" : "false");
+      const art = document.createElement("img");
+      art.className = "cassette-card-art";
+      art.src = cassette.art;
+      art.alt = "";
+      art.draggable = false;
+      const info = document.createElement("span");
+      info.className = "cassette-card-info";
+      const name = document.createElement("span");
+      name.className = "cassette-card-name";
+      name.textContent = cassette.name;
+      const count = document.createElement("span");
+      count.className = "cassette-card-count muted small";
+      count.textContent = `${cassette.tracks.length} track${cassette.tracks.length === 1 ? "" : "s"}${cassette.id === c.id ? " · Selected" : ""}`;
+      info.append(name, count);
+      btn.append(art, info);
+      btn.addEventListener("click", () => selectCassette(cassette.id));
+      list.appendChild(btn);
+    }
+  }
+
+  const trackList = $("cassetteTrackList");
+  if (trackList) {
+    trackList.innerHTML = "";
+    c.tracks.forEach((track, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cassette-track-row" + (idx === cassetteTrackIndex ? " active" : "");
+      btn.dataset.trackIndex = String(idx);
+      btn.dataset.trackSrc = track.src;
+      const name = document.createElement("span");
+      name.className = "cassette-track-name";
+      name.textContent = `${idx + 1}. ${track.title}`;
+      const state = document.createElement("span");
+      state.className = "cassette-track-state";
+      state.textContent =
+        idx === cassetteTrackIndex
+          ? cassetteStatus === "playing"
+            ? "Playing"
+            : cassetteStatus === "paused"
+              ? "Paused"
+              : "Selected"
+          : "Play";
+      btn.append(name, state);
+      btn.addEventListener("click", () => onCassetteTrackClick(idx));
+      trackList.appendChild(btn);
+    });
+  }
+
+  const statusEl = $("cassetteStatus");
+  if (statusEl) {
+    statusEl.textContent =
+      cassetteStatus === "playing"
+        ? `Playing — ${currentCassetteTrack().title}`
+        : cassetteStatus === "paused"
+          ? `Paused — ${currentCassetteTrack().title}`
+          : "Stopped";
+    statusEl.dataset.status = cassetteStatus;
+  }
+  const playBtn = $("btnCassettePlay");
+  if (playBtn) playBtn.disabled = cassetteStatus === "playing";
+  const pauseBtn = $("btnCassettePause");
+  if (pauseBtn) pauseBtn.disabled = cassetteStatus !== "playing";
+  const stopBtn = $("btnCassetteStop");
+  if (stopBtn) stopBtn.disabled = cassetteStatus === "stopped";
+  updateCassetteProgress();
+}
+
+function bindCassetteAutoplayGesture() {
+  if (cassetteGestureBound) return;
+  cassetteGestureBound = true;
+  const retry = () => {
+    window.removeEventListener("pointerdown", retry, true);
+    window.removeEventListener("keydown", retry, true);
+    cassetteGestureBound = false;
+    if (!me?.cassetteAutoplay || cassetteUserPaused || cassetteStatus === "playing") return;
+    maybeAutoPlayCassette();
+  };
+  window.addEventListener("pointerdown", retry, true);
+  window.addEventListener("keydown", retry, true);
+}
+
+function maybeAutoPlayCassette() {
+  if (!me?.cassetteAutoplay) return;
+  if (cassetteAutoplayAttempted || cassetteUserPaused) return;
+  if (cassetteStatus === "playing") return;
+  cassetteAutoplayAttempted = true;
+  playCassette().then((ok) => {
+    if (!ok) {
+      cassetteAutoplayAttempted = false;
+      bindCassetteAutoplayGesture();
+    }
+  });
+}
+
+$("btnCassettePlay")?.addEventListener("click", () => {
+  playCassette();
+});
+$("btnCassettePause")?.addEventListener("click", () => {
+  pauseCassette();
+});
+$("btnCassetteStop")?.addEventListener("click", () => {
+  stopCassette();
+});
+$("cassetteAutoplayToggle")?.addEventListener("change", (e) => {
+  const enabled = !!e.target.checked;
+  if (me) me.cassetteAutoplay = enabled;
+  socket.emit("cassette:set-autoplay", { enabled });
+  const msg = $("cassetteAutoplayMsg");
+  if (enabled) {
+    cassetteAutoplayAttempted = true;
+    cassetteUserPaused = false;
+    if (msg) msg.textContent = "Autoplay enabled and saved to your player.";
+    if (cassetteStatus !== "playing") playCassette();
+  } else {
+    cassetteUserPaused = true;
+    if (cassetteStatus === "playing" || cassetteStatus === "paused") stopCassette();
+    if (msg) msg.textContent = "Autoplay disabled and saved to your player.";
+  }
+  refreshCassetteUI();
+});
+
 function renderInbox(stationId, letters) {
   const box = $("inbox");
   inboxStationId = stationId;
@@ -1618,13 +2116,226 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 }
 
+// ---------- Crystal Clubhouse ----------
+function clubhousePostDurationDays() {
+  const ms = Number(clubhouseConfig?.postDurationMs);
+  return Math.max(1, Math.round((Number.isFinite(ms) && ms > 0 ? ms : 3 * 24 * 60 * 60 * 1000) / 86400000));
+}
+
+function clubhouseTimeLeft(expiresAt) {
+  const ms = Math.max(0, Number(expiresAt) - gameNow());
+  const day = 86_400_000;
+  const hour = 3_600_000;
+  const min = 60_000;
+  if (ms >= day) {
+    const d = Math.floor(ms / day);
+    const h = Math.floor((ms % day) / hour);
+    return `Sent to a random mailbox in ${d}d ${h}h`;
+  }
+  if (ms >= hour) {
+    const h = Math.floor(ms / hour);
+    const m = Math.floor((ms % hour) / min);
+    return `Sent to a random mailbox in ${h}h ${m}m`;
+  }
+  if (ms <= 0) return "Sending to a random mailbox...";
+  return `Sent to a random mailbox in ${Math.max(1, Math.ceil(ms / min))}m`;
+}
+
+function maybeBrowseClubhouse() {
+  if (!isAtClubhouse()) {
+    clubhouseLoaded = false;
+    return;
+  }
+  if (!me || (Number(me.crystals) || 0) <= 0) {
+    clubhouseLoaded = false;
+    return;
+  }
+  if (clubhouseLoaded) return;
+  clubhouseLoaded = true;
+  socket.emit("clubhouse:browse");
+}
+
+function postToClubhouse(slot, payment) {
+  if (!isAtClubhouse()) {
+    setMsg($("clubhouseMsg"), "You must be at the Crystal Clubhouse to post on the bulletin board", "error");
+    return;
+  }
+  if (!me || (Number(me.crystals) || 0) <= 0) {
+    setMsg($("clubhouseMsg"), "You need at least 1 crystal to enter the Crystal Clubhouse", "error");
+    return;
+  }
+  if (clubhousePostingSlot != null) return;
+  const card = pocketSlots?.[slot];
+  if (!card) {
+    setMsg($("clubhouseMsg"), "That pocket slot is empty", "error");
+    renderClubhousePostComposer();
+    return;
+  }
+  const rpCost = Math.max(0, Number(clubhouseConfig?.rpCost) || 1000);
+  const ticketCost = Math.max(1, Number(clubhouseConfig?.ticketCost) || 1);
+  if (payment === "rp" && (me.rp || 0) < rpCost) {
+    setMsg($("clubhouseMsg"), `Not enough RP (need ${rpCost})`, "error");
+    return;
+  }
+  if (payment === "ticket" && (me.tickets || 0) < ticketCost) {
+    setMsg($("clubhouseMsg"), "You need 1 ticket to post on the bulletin board", "error");
+    return;
+  }
+  clubhousePostingSlot = slot;
+  setMsg($("clubhouseMsg"), "Posting postcard to the bulletin board...", "");
+  renderClubhousePostComposer();
+  socket.emit("clubhouse:post", { slot, payment });
+}
+
+function renderClubhousePostComposer() {
+  const grid = $("clubhousePostGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  if (!isAtClubhouse() || !me || (Number(me.crystals) || 0) <= 0) return;
+  const rpCost = Math.max(0, Number(clubhouseConfig?.rpCost) || 1000);
+  const ticketCost = Math.max(1, Number(clubhouseConfig?.ticketCost) || 1);
+  const pocket = Array.isArray(pocketSlots) ? pocketSlots : [];
+  const pending = clubhousePostingSlot != null;
+  let shown = 0;
+  for (let slot = 0; slot < pocket.length; slot++) {
+    const card = pocket[slot];
+    if (!card) continue;
+    shown++;
+    const item = document.createElement("div");
+    item.className = "clubhouse-post-slot";
+
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Pocket slot ${slot + 1}`;
+    head.appendChild(num);
+
+    const img = document.createElement("img");
+    img.className = "clubhouse-post-slot-img";
+    img.src = card.imageData;
+    img.alt = `Postcard by ${card.fromName || "Unknown"}`;
+    img.draggable = false;
+
+    const artist = document.createElement("div");
+    artist.className = "clubhouse-post-slot-artist";
+    artist.textContent = `By ${card.fromName || "Unknown"}`;
+
+    const actions = document.createElement("div");
+    actions.className = "clubhouse-post-actions";
+
+    const rpBtn = document.createElement("button");
+    rpBtn.type = "button";
+    rpBtn.className = "btn small primary clubhouse-post-btn clubhouse-post-rp-btn";
+    rpBtn.textContent = `Post (${rpCost} RP)`;
+    const canRp = (me.rp || 0) >= rpCost;
+    rpBtn.disabled = pending || !canRp;
+    rpBtn.title = pending
+      ? "Posting postcard..."
+      : !canRp
+        ? `Not enough RP (need ${rpCost})`
+        : `Post this postcard on the bulletin board for ${rpCost} RP`;
+    rpBtn.addEventListener("click", () => postToClubhouse(slot, "rp"));
+
+    const ticketBtn = document.createElement("button");
+    ticketBtn.type = "button";
+    ticketBtn.className = "btn small clubhouse-post-btn clubhouse-post-ticket-btn";
+    ticketBtn.textContent = `Post (${ticketCost} ticket${ticketCost === 1 ? "" : "s"})`;
+    const canTicket = (me.tickets || 0) >= ticketCost;
+    ticketBtn.disabled = pending || !canTicket;
+    ticketBtn.title = pending
+      ? "Posting postcard..."
+      : !canTicket
+        ? "You need 1 ticket to post on the bulletin board"
+        : `Post this postcard on the bulletin board for ${ticketCost} ticket${ticketCost === 1 ? "" : "s"}`;
+    ticketBtn.addEventListener("click", () => postToClubhouse(slot, "ticket"));
+
+    actions.append(rpBtn, ticketBtn);
+    item.append(head, img, artist, actions);
+    grid.appendChild(item);
+  }
+  if (shown === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted small clubhouse-post-empty";
+    empty.textContent =
+      "Your pocket is empty. Draw a postcard in the Postcard tab and press Pocket Postcard, or pocket a delivered postcard from a station mailbox.";
+    grid.appendChild(empty);
+  }
+}
+
+function renderClubhouseBulletin() {
+  const list = $("clubhouseBulletinList");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!isAtClubhouse() || !me || (Number(me.crystals) || 0) <= 0) return;
+  if (!clubhouseLoaded || !clubhouseState) {
+    const loading = document.createElement("div");
+    loading.className = "muted small";
+    loading.textContent = "Loading bulletin board...";
+    list.appendChild(loading);
+    return;
+  }
+  const posts = Array.isArray(clubhouseState.posts) ? clubhouseState.posts : [];
+  if (posts.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted small clubhouse-board-empty";
+    empty.textContent = "No postcards are on the bulletin board right now.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const post of posts) {
+    const card = document.createElement("div");
+    card.className = "clubhouse-post-card";
+    card.dataset.postId = post.id || "";
+
+    const img = document.createElement("img");
+    img.className = "clubhouse-post-img";
+    img.src = post.imageData;
+    img.alt = `Postcard posted by ${post.playerName || "Unknown"}`;
+    img.draggable = false;
+
+    const artist = document.createElement("div");
+    artist.className = "clubhouse-post-artist";
+    artist.textContent = `Posted by ${post.playerName || "Unknown"}`;
+
+    const expiry = document.createElement("div");
+    expiry.className = "clubhouse-post-expiry muted small";
+    expiry.textContent = clubhouseTimeLeft(post.expiresAt);
+    expiry.dataset.expiresAt = String(post.expiresAt ?? "");
+
+    card.append(img, artist, expiry);
+    list.appendChild(card);
+  }
+}
+
+function refreshClubhouseUI() {
+  const board = $("clubhouseBulletinBoard");
+  if (!isAtClubhouse()) {
+    clubhouseLoaded = false;
+    if (board) board.style.display = "none";
+    return;
+  }
+  const crystals = Number(me?.crystals) || 0;
+  if (board) board.style.display = crystals > 0 ? "" : "none";
+  if (crystals <= 0) {
+    clubhouseState = null;
+    const grid = $("clubhousePostGrid");
+    if (grid) grid.innerHTML = "";
+    const list = $("clubhouseBulletinList");
+    if (list) list.innerHTML = "";
+    return;
+  }
+  renderClubhousePostComposer();
+  renderClubhouseBulletin();
+}
+
 // ---------- Art Gallery ----------
 function gallerySlotCount() {
   return Math.max(1, Number(galleryConfig?.slots) || 99);
 }
 
 function galleryTimeLeft(expiresAt) {
-  const ms = Math.max(0, Number(expiresAt) - Date.now());
+  const ms = Math.max(0, Number(expiresAt) - gameNow());
   const day = 86_400_000;
   const hour = 3_600_000;
   const min = 60_000;
@@ -4225,6 +4936,7 @@ class MainScene extends Phaser.Scene {
     this.postOfficeNode = null;
     this.galleryNode = null;
     this.idOfficeNode = null;
+    this.clubhouseNode = null;
   }
 
   preload() {
@@ -4262,6 +4974,7 @@ class MainScene extends Phaser.Scene {
     this.load.image("post-office", "/assets/post-office.png");
     this.load.image("art-gallery", "/assets/art-gallery.png");
     this.load.image("id-office", "/assets/id-office.png");
+    this.load.image("crystal-clubhouse", "/assets/crystal-clubhouse.png");
     for (const kind of ["loco", "van"]) {
       for (const dir of ["e", "w", "n", "s"]) {
         const version = kind === "loco" ? "?v=2" : "";
@@ -4385,6 +5098,7 @@ class MainScene extends Phaser.Scene {
     makeDot("dot-postoffice", 10, 2, "#ff77a8");
     makeDot("dot-gallery", 10, 2, "#ff6c24");
     makeDot("dot-idoffice", 10, 2, "#7e2553");
+    makeDot("dot-clubhouse", 10, 2, "#065ab5");
     makeDot("dot-building", 10, 2, "#ffa300");
     makeDot("dot-mine", 10, 2, "#00e436");
     makeDot("dot-active", 8, 2, "#29adff");
@@ -4828,6 +5542,7 @@ class MainScene extends Phaser.Scene {
     const mailLocations = [...stations];
     if (postOffice) mailLocations.push(postOffice);
     if (galleryLoc) mailLocations.push(galleryLoc);
+    if (clubhouseLoc) mailLocations.push(clubhouseLoc);
     for (const s of mailLocations) {
       const count = Math.max(0, Number(waiting[s.id] || 0));
       if (!count) continue;
@@ -4868,6 +5583,11 @@ class MainScene extends Phaser.Scene {
       this.idOfficeNode.container.destroy();
       this.idOfficeNode = null;
     }
+    if (this.clubhouseNode) {
+      if (this.clubhouseNode.label) this.clubhouseNode.label.destroy();
+      this.clubhouseNode.container.destroy();
+      this.clubhouseNode = null;
+    }
     if (!stations || !stations.length || !this.trackPath) return;
 
     const geoms = new Map();
@@ -4875,6 +5595,7 @@ class MainScene extends Phaser.Scene {
     const poGeom = postOffice ? stationGeometry(this.trackPath, postOffice) : null;
     const galleryGeom = galleryLoc ? stationGeometry(this.trackPath, galleryLoc) : null;
     const idOfficeGeom = idOfficeLoc ? stationGeometry(this.trackPath, idOfficeLoc) : null;
+    const clubhouseGeom = clubhouseLoc ? stationGeometry(this.trackPath, clubhouseLoc) : null;
     const buildingRects = stations.map((s) => {
       const g = geoms.get(s.id);
       return { x: g.bx - 24, y: g.by - 24, w: 48, h: 48 };
@@ -4887,6 +5608,9 @@ class MainScene extends Phaser.Scene {
     }
     if (idOfficeLoc && idOfficeGeom) {
       buildingRects.push({ x: idOfficeGeom.bx - 16, y: idOfficeGeom.by - 16, w: 32, h: 32 });
+    }
+    if (clubhouseLoc && clubhouseGeom) {
+      buildingRects.push({ x: clubhouseGeom.bx - 16, y: clubhouseGeom.by - 16, w: 32, h: 32 });
     }
     const placedLabels = [];
 
@@ -5093,6 +5817,41 @@ class MainScene extends Phaser.Scene {
       c.add([building, dot, selRing, selBox]);
       this.idOfficeNode = { container: c, building, label, dot, selRing, selBox, location: idOfficeLoc };
     }
+    // Crystal Clubhouse building (crystal packs + bulletin board)
+    if (clubhouseLoc && clubhouseGeom) {
+      const { nx, ny, bx, by, belowTrack } = clubhouseGeom;
+      const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
+      const building = this.add.image(0, 0, "crystal-clubhouse").setOrigin(0.5, 0.5);
+      const dotX = Math.round(-nx * 32);
+      const dotY = Math.round(-ny * 32);
+      const dot = this.add.image(dotX, dotY, "dot-clubhouse").setOrigin(0.5, 0.5);
+      const selRing = this.add
+        .image(dotX, dotY, "dot-ring-10")
+        .setOrigin(0.5, 0.5)
+        .setVisible(false);
+      const selBox = this.add.rectangle(0, 0, 35, 35);
+      selBox.setStrokeStyle(2, 0xff004d);
+      selBox.setVisible(false);
+      const label = this.add.text(bx, by, clubhouseLoc.name || "Crystal Clubhouse", {
+        fontFamily: "Astonpoliz, sans-serif",
+        fontSize: "8px",
+        fontStyle: "bold",
+        color: "#291814",
+        backgroundColor: "#fff1e8",
+        padding: { x: 2, y: 1 },
+      });
+      label.setOrigin(0.5, 0.5);
+      label.setResolution(2);
+      label.setDepth(1900);
+      this.placeStationLabel(label, clubhouseGeom, placedLabels, buildingRects);
+      building.setInteractive({ useHandCursor: true });
+      building.on("pointerdown", (pointer) => {
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
+        selectMapLocation(clubhouseLoc.id);
+      });
+      c.add([building, dot, selRing, selBox]);
+      this.clubhouseNode = { container: c, building, label, dot, selRing, selBox, location: clubhouseLoc };
+    }
 
     this.stationLabelRects = placedLabels.slice();
     if (this.peopleNodes.length > 0) this.relayoutPlayerLabels();
@@ -5241,7 +6000,7 @@ class MainScene extends Phaser.Scene {
   }
 
   updateConstruction() {
-    const now = Date.now();
+    const now = gameNow();
     for (const node of this.stationNodes.values()) {
       const s = node.station;
       if (!s || s.status !== "building") continue;
@@ -5265,6 +6024,9 @@ class MainScene extends Phaser.Scene {
     } else if (this.idOfficeNode?.location?.id === locationId) {
       container = this.idOfficeNode.container;
       building = this.idOfficeNode.building;
+    } else if (this.clubhouseNode?.location?.id === locationId) {
+      container = this.clubhouseNode.container;
+      building = this.clubhouseNode.building;
     }
     const cam = this.cameras?.main;
     if (!container || !building || !cam) return null;
@@ -5302,6 +6064,11 @@ class MainScene extends Phaser.Scene {
       this.idOfficeNode.selBox?.setVisible(selected);
       this.idOfficeNode.selRing?.setVisible(selected);
     }
+    if (this.clubhouseNode) {
+      const selected = this.clubhouseNode.location?.id === stationId;
+      this.clubhouseNode.selBox?.setVisible(selected);
+      this.clubhouseNode.selRing?.setVisible(selected);
+    }
   }
 }
 
@@ -5311,7 +6078,7 @@ function pickTrainDirection(dx, dy) {
 }
 
 // station.png has 4 frames: 0-2 = construction stages, 3 = fully built.
-function stationBuildingFrame(s, now = Date.now()) {
+function stationBuildingFrame(s, now = gameNow()) {
   if (s.status === "building") {
     const total = Number(config.BUILD_TIME_MS) || 5000;
     const remaining = Math.max(0, (s.buildEndsAt || now) - now);
@@ -5490,6 +6257,19 @@ function startPhaser() {
         get postOffice() { return postOffice; },
         get gallery() { return galleryLoc; },
         get idOffice() { return idOfficeLoc; },
+        get clubhouse() { return clubhouseLoc; },
+        get clubhouseState() { return clubhouseState; },
+        get devEnabled() { return devEnabled; },
+        get cassette() {
+          return {
+            status: cassetteStatus,
+            cassetteId: cassetteCurrentId,
+            cassetteName: currentCassette().name,
+            trackIndex: cassetteTrackIndex,
+            track: currentCassetteTrack().src,
+            time: cassetteAudio && Number.isFinite(cassetteAudio.currentTime) ? cassetteAudio.currentTime : 0,
+          };
+        },
         get galleryState() { return galleryState; },
         get postage() { return postage; },
       }; // debug handle

@@ -17,7 +17,7 @@
     <div id="game-container"></div>
     <main class="layout">
       <section class="game-panel">
-        <div class="hint">Click a station, the Post Office, the Art Gallery, or the ID Office to inspect it. Unclaimed plots show foundations — claim one to start building. Gold dot = GM station, green dot = yours, pink dot = Post Office, coral dot = Art Gallery, purple dot = ID Office. Visit the Post Office for postage and stamp design sales, the Art Gallery for 7-day postcard grading, or the ID Office to change your appearance and name.</div>
+        <div class="hint">Click a station, the Post Office, the Art Gallery, the ID Office, or the Crystal Clubhouse to inspect it. Unclaimed plots show foundations — claim one to start building. Gold dot = GM station, green dot = yours, pink dot = Post Office, coral dot = Art Gallery, purple dot = ID Office, blue dot = Crystal Clubhouse. Visit the Post Office for postage and stamp design sales, the Art Gallery for 7-day postcard grading, the ID Office to change your appearance and name, or the Crystal Clubhouse for crystal packs and the bulletin board.</div>
       </section>
 
       <section class="panel side-panel">
@@ -35,7 +35,8 @@
           <button class="tab" data-tab="postage">📮 Postage</button>
           <button class="tab" data-tab="pocket">🎒 Pocket</button>
           <button class="tab" data-tab="minigame"><img src="/assets/shovel.png" alt="" class="tab-icon" draggable="false" /> PT Job</button>
-          <button class="tab" data-tab="shop"><img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /> Shop</button>
+          <button class="tab" data-tab="cassette"><img src="/assets/casetteplayer.png" alt="" class="tab-icon" draggable="false" /> Cassette</button>
+          <button class="tab dev-tab" id="tabBtnDev" data-tab="dev" type="button" style="display:none">DEV</button>
         </div>
 
         <div id="tab-here" class="tab-body active">
@@ -105,6 +106,41 @@
               <button id="btnIdChangeName" class="btn primary" type="button">Change Name</button>
             </div>
             <div id="idOfficeMsg" class="msg"></div>
+          </div>
+
+          <div id="hereClubhousePanel" style="display:none">
+            <div class="section-title">At the Crystal Clubhouse</div>
+            <div id="clubhouseWelcome" class="station-info clubhouse-welcome">Welcome to the Blue Crystal Clubhouse! To enter, you must prove you own at least 1 crystal.</div>
+            <div class="section-title">Crystal Shop</div>
+            <p class="muted">Crystals are used to buy postage packs at the Post Office and open stations (500). Postcards need a postage stamp, not crystals. Purchases go through BTCPayServer.</p>
+            <div class="shop-cards">
+              <div class="shop-card">
+                <div class="shop-amt">300 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
+                <div class="shop-name">Pocket Pack</div>
+                <button class="btn primary" data-pack="p300">Buy with Bitcoin</button>
+              </div>
+              <div class="shop-card featured">
+                <div class="shop-amt">3000 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
+                <div class="shop-name">Conductor Pack</div>
+                <button class="btn primary" data-pack="p3000">Buy with Bitcoin</button>
+              </div>
+              <div class="shop-card">
+                <div class="shop-amt">30000 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
+                <div class="shop-name">Rail Baron Pack</div>
+                <button class="btn primary" data-pack="p30000">Buy with Bitcoin</button>
+              </div>
+            </div>
+            <div id="shopMsg" class="msg"></div>
+            <p class="muted small">Prototype note: BTCPay invoice creation is stubbed server-side; button demonstrates the flow and credits crystals for dev. Wire <code>/api/btcpay/create-invoice</code> to BTCPay Greenfield API for real payments.</p>
+            <div id="clubhouseBulletinBoard">
+              <div class="section-title">Club Bulletin Board</div>
+              <div class="muted small clubhouse-board-hint">Pay 1,000 RP or 1 ticket to post one of your pocket postcards on the bulletin board. It stays up for 3 days, then it is sent to a random mailbox.</div>
+              <div class="section-title clubhouse-subtitle">Post a Postcard</div>
+              <div id="clubhousePostGrid" class="clubhouse-post-grid"></div>
+              <div id="clubhouseMsg" class="msg"></div>
+              <div class="section-title clubhouse-subtitle">Posted Postcards</div>
+              <div id="clubhouseBulletinList" class="clubhouse-posts"></div>
+            </div>
           </div>
 
           <div class="section-title">Travel</div>
@@ -243,6 +279,32 @@
           <div id="pocketMsg" class="msg"></div>
         </div>
 
+        <div id="tab-cassette" class="tab-body">
+          <div class="section-title">Cassette Player</div>
+          <div class="cassette-player-top">
+            <img src="/assets/casetteplayer.png" alt="Cassette player" class="cassette-player-art" draggable="false" />
+            <div class="cassette-player-copy">
+              <p class="muted">Choose a cassette and play its tracks. You start with one cassette.</p>
+              <label class="cassette-autoplay-row" for="cassetteAutoplayToggle">
+                <input type="checkbox" id="cassetteAutoplayToggle" />
+                <span>Play music automatically</span>
+              </label>
+              <div id="cassetteAutoplayMsg" class="muted small">Your autoplay setting is saved to your player.</div>
+            </div>
+          </div>
+          <div class="section-title">Your Cassettes</div>
+          <div id="cassetteList" class="cassette-list"></div>
+          <div class="section-title">Tracks</div>
+          <div id="cassetteTrackList" class="cassette-track-list"></div>
+          <div class="cassette-transport">
+            <button id="btnCassettePlay" class="btn primary" type="button">Play</button>
+            <button id="btnCassettePause" class="btn" type="button">Pause</button>
+            <button id="btnCassetteStop" class="btn" type="button">Stop</button>
+            <span id="cassetteStatus" class="muted small">Stopped</span>
+          </div>
+          <div id="cassetteNowPlaying" class="cassette-now-playing muted small"></div>
+        </div>
+
         <div id="tab-minigame" class="tab-body">
           <div class="section-title">PT Job (earn Recycled Paper)</div>
           <div class="minigame-controls">
@@ -261,34 +323,24 @@
           </div>
         </div>
 
-        <div id="tab-shop" class="tab-body">
-          <div class="section-title">Crystal Shop</div>
-          <p class="muted">Crystals are used to buy postage packs at the Post Office and open stations (500). Postcards need a postage stamp, not crystals. Purchases go through BTCPayServer.</p>
-          <div class="shop-cards">
-            <div class="shop-card">
-              <div class="shop-amt">300 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
-              <div class="shop-name">Pocket Pack</div>
-              <button class="btn primary" data-pack="p300">Buy with Bitcoin</button>
-            </div>
-            <div class="shop-card featured">
-              <div class="shop-amt">3000 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
-              <div class="shop-name">Conductor Pack</div>
-              <button class="btn primary" data-pack="p3000">Buy with Bitcoin</button>
-            </div>
-            <div class="shop-card">
-              <div class="shop-amt">30000 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" /></div>
-              <div class="shop-name">Rail Baron Pack</div>
-              <button class="btn primary" data-pack="p30000">Buy with Bitcoin</button>
-            </div>
+        <div id="tab-dev" class="tab-body">
+          <div class="section-title">DEV Tools</div>
+          <p class="muted">Development-only tools for testing time-based game features. Skip forward in game time to advance grading, bulletin posts, build timers, and cooldowns.</p>
+          <div class="section-title">Time Skip</div>
+          <div class="dev-time-row">
+            <button class="btn" type="button" data-time-skip="1">+1 day</button>
+            <button class="btn" type="button" data-time-skip="3">+3 days</button>
+            <button class="btn" type="button" data-time-skip="5">+5 days</button>
+            <button class="btn" type="button" data-time-skip="7">+7 days</button>
           </div>
-          <div id="shopMsg" class="msg"></div>
-          <p class="muted small">Prototype note: BTCPay invoice creation is stubbed server-side; button demonstrates the flow and credits crystals for dev. Wire <code>/api/btcpay/create-invoice</code> to BTCPay Greenfield API for real payments.</p>
+          <div id="devTimeNow" class="station-info">Game time: ...</div>
+          <div id="devMsg" class="msg"></div>
         </div>
       </section>
     </main>
 
     <footer class="footer">
-      <span>Prototype build · 1 loop · 8 stations · Post Office · Art Gallery · real-time train via Socket.IO</span>
+      <span>Prototype build · 1 loop · 8 stations · Post Office · Art Gallery · Crystal Clubhouse · real-time train via Socket.IO</span>
       <span id="connStatus" class="pill">connecting...</span>
     </footer>
   </div>

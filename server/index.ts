@@ -41,15 +41,26 @@ function rollRarityDef(): RarityDef {
     roll -= Math.max(0, Number(r.weight) || 0);
     if (roll < 0) return r;
   }
-  return rarities[0] || { id: "common", name: "Common", weight: 100, color: "#29adff", stars: [] };
+  return rarities[0] || { id: "common", name: "Common", weight: 100, color: "#29adff", stars: ["blue"] };
+}
+
+const IS_DEV = process.env.NODE_ENV === "development";
+const DAY_MS = 24 * 60 * 60 * 1000;
+let timeOffsetMs = 0;
+function gameNow(): number {
+  return Date.now() + timeOffsetMs;
 }
 
 const POST_OFFICE_ID = -1;
 const GALLERY_ID = -2;
 const ID_OFFICE_ID = -3;
+const CLUBHOUSE_ID = -4;
 const GALLERY_SLOTS = 99;
 const GALLERY_SUBMIT_COST = 5;
 const GALLERY_PEDESTAL_MS = 7 * 24 * 60 * 60 * 1000; // 7 day grading period
+const CLUBHOUSE_POST_MS = 3 * 24 * 60 * 60 * 1000; // bulletin board post lasts 3 days
+const CLUBHOUSE_POST_RP_COST = 1000;
+const CLUBHOUSE_POST_TICKET_COST = 1;
 const POCKET_SLOTS = 16;
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
@@ -105,7 +116,7 @@ type Letter = {
   gradeRating: number | null; // finalized crystal grade imprinted on the postage side
   gradedAt: number | null;
   createdAt: number;
-  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused" | "sold";
+  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused" | "sold" | "bulletin";
 };
 
 type CancelledStamp = {
@@ -125,6 +136,18 @@ type GalleryEntry = {
   submittedAt: number;
   expiresAt: number;
   status: "displayed" | "expired";
+  releasedLetterId: string | null;
+};
+
+type ClubhousePost = {
+  id: string;
+  playerId: string;
+  playerName: string;
+  letterId: string;
+  imageData: string;
+  postedAt: number;
+  expiresAt: number;
+  status: "active" | "expired";
   releasedLetterId: string | null;
 };
 
@@ -164,6 +187,7 @@ type Player = {
   lastNameChangeAt: number; // timestamp of last ID Office name change (0 = never)
   stampOrder: string[]; // persisted Postage-tab stamp ordering
   cancelledOrder: string[]; // persisted cancelled-stamp collectible ordering
+  cassetteAutoplay: boolean; // cassette player auto-play setting
 };
 
 type TrainState = {
@@ -662,7 +686,8 @@ function computeIdOfficePlacement(
   layout: LayoutObstacles,
   stationList: Station[],
   po: LocationDef,
-  gallery: LocationDef
+  gallery: LocationDef,
+  extraLocations: LocationDef[] = []
 ): { t: number; nx: number; ny: number } {
   if (!path || !path.points || path.points.length < 2 || path.length <= 0) {
     return { t: 0.55, nx: 0, ny: -1 };
@@ -677,7 +702,7 @@ function computeIdOfficePlacement(
     const by = Math.round(p.y + s.ny * 32);
     fixed.push({ rect: { x: bx - 24, y: by - 24, w: 48, h: 48 }, cx: bx, cy: by });
   }
-  for (const loc of [po, gallery]) {
+  for (const loc of [po, gallery, ...extraLocations]) {
     const p = path.pointAt(loc.t * L);
     const bx = Math.round(p.x + loc.nx * 32);
     const by = Math.round(p.y + loc.ny * 32);
@@ -687,54 +712,68 @@ function computeIdOfficePlacement(
   }
 
   let best: { t: number; nx: number; ny: number } | null = null;
-  let bestScore = -Infinity;
-  for (let s = 0; s < L; s += 1) {
-    const p = path.pointAt(s);
-    const pPrev = path.pointAt(s - 1);
-    const pNext = path.pointAt(s + 1);
-    let dx = pNext.x - pPrev.x;
-    let dy = pNext.y - pPrev.y;
-    const dl = Math.hypot(dx, dy);
-    if (dl < 1e-6) continue;
-    dx /= dl;
-    dy /= dl;
-    const a = path.pointAt(s - 4);
-    const b = path.pointAt(s + 4);
-    const ax = b.x - a.x;
-    const ay = b.y - a.y;
-    const al = Math.hypot(ax, ay) || 1;
-    const straight = Math.abs((ax / al) * dx + (ay / al) * dy);
-    if (straight < 0.995) continue;
-    for (const side of [1, -1]) {
-      const nx = side * -dy;
-      const ny = side * dx;
-      const bx = Math.round(p.x + nx * 32);
-      const by = Math.round(p.y + ny * 32);
-      const rect: Rect = { x: bx - half, y: by - half, w: FOOTPRINT, h: FOOTPRINT };
-      if (
-        rect.x < 2 ||
-        rect.y < 2 ||
-        rect.x + rect.w > layout.width - 2 ||
-        rect.y + rect.h > layout.height - 2
-      ) {
-        continue;
-      }
-      if (layout.trackRects.some((tr) => rectsOverlap(rect, tr, -0.75))) continue;
-      if (layout.decorRects.some((dr) => rectsOverlap(rect, dr, 2))) continue;
-      if (fixed.some((f) => rectsOverlap(rect, f.rect, 4))) continue;
-      let minD = Infinity;
-      for (const f of fixed) {
-        minD = Math.min(minD, Math.hypot(f.cx - bx, f.cy - by));
-      }
-      const t = s / L;
-      const score = minD + straight * 2 + (side === 1 ? 0.001 : 0);
-      if (score > bestScore) {
-        bestScore = score;
-        best = { t, nx, ny };
+  // Existing public buildings use the strict pass. When placing an extra
+  // building beyond the existing layout, gradually relax straightness and
+  // building separation before falling back to a default track position.
+  const passes =
+    extraLocations.length > 0
+      ? [
+          { minStraight: 0.995, pad: 4 },
+          { minStraight: 0.985, pad: 2 },
+          { minStraight: 0.96, pad: 0 },
+        ]
+      : [{ minStraight: 0.995, pad: 4 }];
+  for (const pass of passes) {
+    let bestScore = -Infinity;
+    best = null;
+    for (let s = 0; s < L; s += 1) {
+      const p = path.pointAt(s);
+      const pPrev = path.pointAt(s - 1);
+      const pNext = path.pointAt(s + 1);
+      let dx = pNext.x - pPrev.x;
+      let dy = pNext.y - pPrev.y;
+      const dl = Math.hypot(dx, dy);
+      if (dl < 1e-6) continue;
+      dx /= dl;
+      dy /= dl;
+      const a = path.pointAt(s - 4);
+      const b = path.pointAt(s + 4);
+      const ax = b.x - a.x;
+      const ay = b.y - a.y;
+      const al = Math.hypot(ax, ay) || 1;
+      const straight = Math.abs((ax / al) * dx + (ay / al) * dy);
+      if (straight < pass.minStraight) continue;
+      for (const side of [1, -1]) {
+        const nx = side * -dy;
+        const ny = side * dx;
+        const bx = Math.round(p.x + nx * 32);
+        const by = Math.round(p.y + ny * 32);
+        const rect: Rect = { x: bx - half, y: by - half, w: FOOTPRINT, h: FOOTPRINT };
+        if (
+          rect.x < 2 ||
+          rect.y < 2 ||
+          rect.x + rect.w > layout.width - 2 ||
+          rect.y + rect.h > layout.height - 2
+        ) {
+          continue;
+        }
+        if (layout.trackRects.some((tr) => rectsOverlap(rect, tr, -0.75))) continue;
+        if (layout.decorRects.some((dr) => rectsOverlap(rect, dr, 2))) continue;
+        if (fixed.some((f) => rectsOverlap(rect, f.rect, pass.pad))) continue;
+        let minD = Infinity;
+        for (const f of fixed) {
+          minD = Math.min(minD, Math.hypot(f.cx - bx, f.cy - by));
+        }
+        const t = s / L;
+        const score = minD + straight * 2 + (side === 1 ? 0.001 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = { t, nx, ny };
+        }
       }
     }
+    if (best) return best;
   }
-  if (best) return best;
   return { t: 0.55, nx: 0, ny: -1 };
 }
 
@@ -744,10 +783,17 @@ const idOffice: LocationDef = {
   ...computeIdOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice, artGallery),
 };
 
+const crystalClubhouse: LocationDef = {
+  id: CLUBHOUSE_ID,
+  name: "Crystal Clubhouse",
+  ...computeIdOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice, artGallery, [idOffice]),
+};
+
 function placeById(id: number): LocationDef | undefined {
   if (id === POST_OFFICE_ID) return postOffice;
   if (id === GALLERY_ID) return artGallery;
   if (id === ID_OFFICE_ID) return idOffice;
+  if (id === CLUBHOUSE_ID) return crystalClubhouse;
   const s = stations.find((st) => st.id === id);
   return s ? { id: s.id, name: s.name, t: s.t, nx: s.nx, ny: s.ny } : undefined;
 }
@@ -756,7 +802,7 @@ function placeName(id: number): string {
   return placeById(id)?.name || `Station #${id}`;
 }
 
-function humanizedAgo(timestampMs: number, now = Date.now()): string {
+function humanizedAgo(timestampMs: number, now = gameNow()): string {
   const diff = Math.max(0, now - Number(timestampMs || now));
   const minutes = Math.floor(diff / 60000);
   if (minutes < 1) return "just now";
@@ -829,6 +875,7 @@ db.exec(`
     last_name_change_at INTEGER NOT NULL DEFAULT 0,
     stamp_order_json TEXT NOT NULL DEFAULT '[]',
     cancelled_order_json TEXT NOT NULL DEFAULT '[]',
+    cassette_autoplay INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL
   );
@@ -906,6 +953,17 @@ db.exec(`
     created_at INTEGER NOT NULL,
     UNIQUE(base_name, serial_number)
   );
+  CREATE TABLE IF NOT EXISTS clubhouse_posts (
+    id TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL,
+    player_name TEXT NOT NULL,
+    letter_id TEXT NOT NULL,
+    image_data TEXT NOT NULL,
+    posted_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    released_letter_id TEXT
+  );
 `);
 
 // Additive migrations (never drops/rewrites existing data): add new metadata columns if missing.
@@ -929,6 +987,7 @@ for (const [col, def] of [
   ["last_name_change_at", "INTEGER NOT NULL DEFAULT 0"],
   ["stamp_order_json", "TEXT NOT NULL DEFAULT '[]'"],
   ["cancelled_order_json", "TEXT NOT NULL DEFAULT '[]'"],
+  ["cassette_autoplay", "INTEGER NOT NULL DEFAULT 0"],
 ] as const) {
   if (!playerCols.some((c) => c.name === col)) {
     db.exec(`ALTER TABLE players ADD COLUMN ${col} ${def}`);
@@ -952,6 +1011,7 @@ type PlayerRow = {
   last_name_change_at: number;
   stamp_order_json: string;
   cancelled_order_json: string;
+  cassette_autoplay: number;
 };
 type StationRow = {
   id: number;
@@ -1001,14 +1061,25 @@ type CancelledStampRow = {
   source_letter_id: string | null;
   lifted_at: number;
 };
+type ClubhousePostRow = {
+  id: string;
+  player_id: string;
+  player_name: string;
+  letter_id: string;
+  image_data: string;
+  posted_at: number;
+  expires_at: number;
+  status: string;
+  released_letter_id: string | null;
+};
 
 const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
 const insertPlayerStmt = db.query(
-  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, col, row, station_id, riding_to, aboard, sold_designs, last_name_change_at, stamp_order_json, cancelled_order_json, created_at, last_seen_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, col, row, station_id, riding_to, aboard, sold_designs, last_name_change_at, stamp_order_json, cancelled_order_json, cassette_autoplay, created_at, last_seen_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 );
 const updatePlayerStmt = db.query(
-  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, sold_designs = ?, last_name_change_at = ?, stamp_order_json = ?, cancelled_order_json = ?, last_seen_at = ?
+  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, sold_designs = ?, last_name_change_at = ?, stamp_order_json = ?, cancelled_order_json = ?, cassette_autoplay = ?, last_seen_at = ?
    WHERE id = ?`
 );
 const upsertStationStmt = db.query(
@@ -1057,10 +1128,21 @@ const insertDesignStmt = db.query(
   `INSERT INTO postage_designs (id, serial_name, serial_number, base_name, player_id, art_data, rarity, created_at)
    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 );
+const allClubhousePostsStmt = db.query("SELECT * FROM clubhouse_posts ORDER BY posted_at ASC, id ASC");
+const upsertClubhousePostStmt = db.query(
+  `INSERT INTO clubhouse_posts (id, player_id, player_name, letter_id, image_data, posted_at, expires_at, status, released_letter_id)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET player_name = excluded.player_name, image_data = excluded.image_data, expires_at = excluded.expires_at, status = excluded.status, released_letter_id = excluded.released_letter_id`
+);
 const getWorldStmt = db.query("SELECT value FROM world_state WHERE key = ?");
 const setWorldStmt = db.query(
   "INSERT INTO world_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
 );
+{
+  const row = getWorldStmt.get("time_offset_ms") as { value: string } | null;
+  const saved = Number(row?.value);
+  timeOffsetMs = Number.isFinite(saved) && saved > 0 ? saved : 0;
+}
 
 const players = new Map<string, Player>(); // by stable player id (connected/known this run)
 const people = new Map<string, Person>(); // by player id (connected sockets only)
@@ -1197,7 +1279,7 @@ function liftStampFromLetter(
     stampId,
     cancel: { x: layer.x, y: layer.y, rot: layer.rot },
     sourceLetterId: letter.id,
-    liftedAt: Date.now(),
+    liftedAt: gameNow(),
   };
   insertCancelledStampStmt.run(
     collectible.id,
@@ -1290,7 +1372,8 @@ function savePlayer(p: Player) {
     Math.max(0, Number(p.lastNameChangeAt) || 0),
     JSON.stringify(Array.isArray(p.stampOrder) ? p.stampOrder : []),
     JSON.stringify(Array.isArray(p.cancelledOrder) ? p.cancelledOrder : []),
-    Date.now(),
+    p.cassetteAutoplay ? 1 : 0,
+    gameNow(),
     p.id
   );
 }
@@ -1371,7 +1454,7 @@ function pocketCardsFor(playerId: string): (PocketCard | null)[] {
 }
 
 function savePocketSlot(playerId: string, slot: number, letterId: string | null, active: boolean) {
-  upsertPocketStmt.run(playerId, slot, letterId, active ? 1 : 0, Date.now());
+  upsertPocketStmt.run(playerId, slot, letterId, active ? 1 : 0, gameNow());
 }
 
 function inboxForStation(stationId: number): Letter[] {
@@ -1389,7 +1472,7 @@ function setStampCount(playerId: string, stampId: string, count: number) {
   upsertStampCountStmt.run(playerId, stampId, Math.max(0, Math.floor(count)));
 }
 
-function sortedGalleryEntries(now = Date.now()): GalleryEntry[] {
+function sortedGalleryEntries(now = gameNow()): GalleryEntry[] {
   return galleryEntries
     .filter((e) => e.status === "displayed" && e.expiresAt > now)
     .sort((a, b) => {
@@ -1429,7 +1512,7 @@ function galleryState() {
     activeCount: active.length,
     submitCostCrystals: GALLERY_SUBMIT_COST,
     pedestalMs: GALLERY_PEDESTAL_MS,
-    now: Date.now(),
+    now: gameNow(),
   };
 }
 
@@ -1445,7 +1528,7 @@ function emitGalleryUpdate() {
 
 // After the 7-day grading period ends, the postcard is finalized with its grade
 // imprint and sent to a random active/GM station through the normal train mail flow.
-function expireGalleryEntries(now = Date.now()): boolean {
+function expireGalleryEntries(now = gameNow()): boolean {
   let changed = false;
   for (const e of galleryEntries) {
     if (e.status !== "displayed" || e.expiresAt > now) continue;
@@ -1487,6 +1570,127 @@ function expireGalleryEntries(now = Date.now()): boolean {
   if (changed) {
     broadcastMail();
     emitGalleryUpdate();
+    io.emit("mail:count", { count: letters.filter((l) => l.status === "in_transit").length });
+  }
+  return changed;
+}
+
+// --- Crystal Clubhouse bulletin board ---------------------------------------
+const activeClubhousePostsStmt = db.query(
+  "SELECT * FROM clubhouse_posts WHERE status = 'active' ORDER BY posted_at ASC, id ASC"
+);
+
+function clubhousePostFromRow(row: ClubhousePostRow): ClubhousePost {
+  return {
+    id: row.id,
+    playerId: row.player_id,
+    playerName: row.player_name,
+    letterId: row.letter_id,
+    imageData: row.image_data,
+    postedAt: row.posted_at,
+    expiresAt: row.expires_at,
+    status: row.status === "expired" ? "expired" : "active",
+    releasedLetterId: row.released_letter_id ?? null,
+  };
+}
+
+function activeClubhousePosts(now = gameNow()): ClubhousePost[] {
+  return ((activeClubhousePostsStmt.all() as unknown) as ClubhousePostRow[])
+    .map(clubhousePostFromRow)
+    .filter((post) => post.status === "active" && post.expiresAt > now);
+}
+
+function clubhouseStateFor(p: Player | undefined) {
+  const now = gameNow();
+  const locked = !p || (Number(p.crystals) || 0) <= 0;
+  return {
+    locked,
+    posts: locked ? [] : activeClubhousePosts(now).map((post) => ({
+      id: post.id,
+      playerId: post.playerId,
+      playerName: post.playerName,
+      imageData: post.imageData,
+      postedAt: post.postedAt,
+      expiresAt: post.expiresAt,
+    })),
+    now,
+    postDurationMs: CLUBHOUSE_POST_MS,
+    rpCost: CLUBHOUSE_POST_RP_COST,
+    ticketCost: CLUBHOUSE_POST_TICKET_COST,
+    postcardCount: p ? new Set(letters.filter((l) => l.from === p.id).map((l) => l.id)).size : 0,
+    crystals: p?.crystals ?? 0,
+  };
+}
+
+function emitClubhouseUpdate() {
+  const sent = new Set<string>();
+  for (const person of people.values()) {
+    if (person.stationId !== CLUBHOUSE_ID || person.aboard || sent.has(person.id)) continue;
+    sent.add(person.id);
+    const p = players.get(person.id);
+    io.to(playerRoom(person.id)).emit("clubhouse:state", clubhouseStateFor(p));
+  }
+}
+
+// Keep a bulletin post on display for 3 days, then mail the postcard through
+// the normal train delivery flow to a random station mailbox.
+function expireClubhousePosts(now = gameNow()): boolean {
+  let changed = false;
+  const rows = (allClubhousePostsStmt.all() as unknown) as ClubhousePostRow[];
+  for (const row of rows) {
+    if (row.status !== "active" || row.expires_at > now) continue;
+    const post = clubhousePostFromRow(row);
+    post.status = "expired";
+    const original = letters.find((l) => l.id === post.letterId);
+    const candidates = stations.filter(
+      (s) => s.status === "gm" || s.status === "active" || s.status === "building"
+    );
+    const pool = candidates.length > 0 ? candidates : stations;
+    const dest = pool[Math.floor(Math.random() * pool.length)] || stations[0];
+    const originalStamps = original ? letterStampsOf(original) : [];
+    const originalCancels = original ? letterCancelsOf(original).map((c) => ({ ...c })) : [];
+    const letter: Letter = {
+      id: randomUUID(),
+      from: post.playerId,
+      fromName: post.playerName,
+      fromStationId: CLUBHOUSE_ID,
+      toStationId: dest ? dest.id : 0,
+      imageData: post.imageData,
+      stampId: originalStamps.length > 0 ? originalStamps[originalStamps.length - 1] : null,
+      stamps: originalStamps,
+      cancels: originalCancels,
+      affixedStampId: original?.affixedStampId ?? null,
+      gradeRating: original?.gradeRating ?? null,
+      gradedAt: original?.gradedAt ?? null,
+      createdAt: now,
+      status: "waiting",
+    };
+    post.releasedLetterId = letter.id;
+    letters.push(letter);
+    saveLetter(letter);
+    upsertClubhousePostStmt.run(
+      post.id,
+      post.playerId,
+      post.playerName,
+      post.letterId,
+      post.imageData,
+      post.postedAt,
+      post.expiresAt,
+      post.status,
+      post.releasedLetterId
+    );
+    changed = true;
+    if (dest && dest.owner && dest.owner !== "GM") {
+      io.to(playerRoom(dest.owner)).emit("letter:incoming", {
+        letterId: letter.id,
+        fromName: post.playerName,
+        toStationId: dest.id,
+      });
+    }
+  }
+  if (changed) {
+    broadcastMail();
+    emitClubhouseUpdate();
     io.emit("mail:count", { count: letters.filter((l) => l.status === "in_transit").length });
   }
   return changed;
@@ -1587,6 +1791,7 @@ function playerFromRow(row: PlayerRow): Player {
     lastNameChangeAt: Math.max(0, Number(row.last_name_change_at) || 0),
     stampOrder: parseIdList(row.stamp_order_json),
     cancelledOrder: parseIdList(row.cancelled_order_json),
+    cassetteAutoplay: !!row.cassette_autoplay,
   };
 }
 
@@ -1624,8 +1829,9 @@ function createPlayer(sessionId: string | null): Player {
     lastNameChangeAt: 0,
     stampOrder: [],
     cancelledOrder: [],
+    cassetteAutoplay: false,
   };
-  const now = Date.now();
+  const now = gameNow();
   insertPlayerStmt.run(
     p.id,
     p.sessionId,
@@ -1643,6 +1849,7 @@ function createPlayer(sessionId: string | null): Player {
     p.lastNameChangeAt,
     JSON.stringify(p.stampOrder),
     JSON.stringify(p.cancelledOrder),
+    p.cassetteAutoplay ? 1 : 0,
     now,
     now
   );
@@ -1659,7 +1866,7 @@ function findOrCreatePlayer(sessionId: string | null): Player {
 // Backfill the claimed-names registry for players created before it existed.
 for (const row of db.query("SELECT id, name FROM players").all() as { id: string; name: string }[]) {
   const clean = String(row.name || "").trim();
-  if (clean) insertClaimedNameStmt.run(clean.toLowerCase(), clean, row.id, Date.now());
+  if (clean) insertClaimedNameStmt.run(clean.toLowerCase(), clean, row.id, gameNow());
 }
 
 // Load player-designed stamps that were sold to the Post Office into the
@@ -1764,9 +1971,9 @@ function distanceForward(from: number, to: number) {
 }
 
 // --- Train simulation ---
-let lastTick = Date.now();
+let lastTick = gameNow();
 function tick() {
-  const now = Date.now();
+  const now = gameNow();
   const dt = Math.min(now - lastTick, 500); // clamp to avoid huge jumps after pause
   lastTick = now;
 
@@ -1801,6 +2008,7 @@ function tick() {
   stopPoints.push({ id: postOffice.id, t: postOffice.t });
   stopPoints.push({ id: artGallery.id, t: artGallery.t });
   stopPoints.push({ id: idOffice.id, t: idOffice.t });
+  stopPoints.push({ id: crystalClubhouse.id, t: crystalClubhouse.t });
 
   let chosen: StopPoint | null = null;
   let chosenDist = Infinity;
@@ -1982,6 +2190,12 @@ io.on("connection", (socket) => {
       nameChangeCooldownMs: NAME_CHANGE_COOLDOWN_MS,
       maxDesigns: MAX_POSTAGE_DESIGNS,
     },
+    clubhouse: crystalClubhouse,
+    clubhouseConfig: {
+      postDurationMs: CLUBHOUSE_POST_MS,
+      rpCost: CLUBHOUSE_POST_RP_COST,
+      ticketCost: CLUBHOUSE_POST_TICKET_COST,
+    },
     postage: POSTAGE,
     pocket: pocketCardsFor(player.id),
     train,
@@ -1989,8 +2203,122 @@ io.on("connection", (socket) => {
     mail: mailSummary(),
     letters: letters.filter((l) => l.from === player.id || stationOwnedBy(l.toStationId, player.id)),
     config: { CRYSTAL_COST_LETTER, CRYSTAL_COST_STATION, RP_PER_TICKET, BUILD_TIME_MS, TRAIN_SPEED, POCKET_SLOTS },
+    serverNow: gameNow(),
+    timeOffsetMs,
+    dev: { enabled: IS_DEV },
   });
   io.emit("people:update", peopleList());
+
+  socket.on("dev:time-skip", ({ days }: { days?: number } = {}) => {
+    if (!IS_DEV) return;
+    const amount = Number(days);
+    if (![1, 3, 5, 7].includes(amount)) {
+      return socket.emit("error:msg", "Invalid time skip duration");
+    }
+    timeOffsetMs += amount * DAY_MS;
+    setWorldStmt.run("time_offset_ms", String(timeOffsetMs));
+    expireGalleryEntries();
+    expireClubhousePosts();
+    io.emit("time:update", {
+      serverNow: gameNow(),
+      timeOffsetMs,
+      skippedDays: amount,
+    });
+  });
+
+  socket.on("cassette:set-autoplay", ({ enabled }: { enabled?: boolean } = {}) => {
+    const p = socketPlayer(socket);
+    p.cassetteAutoplay = !!enabled;
+    savePlayer(p);
+    socket.emit("player:update", p);
+  });
+
+  socket.on("clubhouse:browse", () => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.stationId !== CLUBHOUSE_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the Crystal Clubhouse to view the bulletin board");
+    }
+    expireClubhousePosts();
+    socket.emit("clubhouse:state", clubhouseStateFor(p));
+  });
+
+  socket.on("clubhouse:post", ({ slot, payment }: { slot?: number; payment?: string } = {}) => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.stationId !== CLUBHOUSE_ID || person.aboard) {
+      return socket.emit("error:msg", "You must be at the Crystal Clubhouse to post on the bulletin board");
+    }
+    if ((Number(p.crystals) || 0) <= 0) {
+      return socket.emit("error:msg", "You need at least 1 crystal to enter the Crystal Clubhouse");
+    }
+    expireClubhousePosts();
+    const pocketSlot = Number(slot);
+    if (!Number.isInteger(pocketSlot) || pocketSlot < 0 || pocketSlot >= POCKET_SLOTS) {
+      return socket.emit("error:msg", "Choose a postcard from your pocket to post");
+    }
+    const pocket = pocketCardsFor(p.id);
+    const card = pocket[pocketSlot];
+    if (!card) return socket.emit("error:msg", "That pocket slot is empty");
+    const letter = letters.find((l) => l.id === card.letterId);
+    if (!letter || letter.status !== "pocketed") {
+      return socket.emit("error:msg", "Postcard not found in your pocket");
+    }
+    if (payment !== "rp" && payment !== "ticket") {
+      return socket.emit("error:msg", "Choose 1000 RP or 1 ticket to post");
+    }
+    if (payment === "rp") {
+      if (p.rp < CLUBHOUSE_POST_RP_COST) {
+        return socket.emit("error:msg", `Not enough RP (need ${CLUBHOUSE_POST_RP_COST})`);
+      }
+      p.rp -= CLUBHOUSE_POST_RP_COST;
+    } else {
+      if (p.tickets < CLUBHOUSE_POST_TICKET_COST) {
+        return socket.emit("error:msg", "You need 1 ticket to post on the bulletin board");
+      }
+      p.tickets -= CLUBHOUSE_POST_TICKET_COST;
+    }
+    const now = gameNow();
+    const post: ClubhousePost = {
+      id: randomUUID(),
+      playerId: p.id,
+      playerName: p.name,
+      letterId: letter.id,
+      imageData: letter.imageData,
+      postedAt: now,
+      expiresAt: now + CLUBHOUSE_POST_MS,
+      status: "active",
+      releasedLetterId: null,
+    };
+    upsertClubhousePostStmt.run(
+      post.id,
+      post.playerId,
+      post.playerName,
+      post.letterId,
+      post.imageData,
+      post.postedAt,
+      post.expiresAt,
+      post.status,
+      post.releasedLetterId
+    );
+    letter.status = "bulletin";
+    saveLetter(letter);
+    savePocketSlot(p.id, pocketSlot, null, false);
+    savePlayer(p);
+    socket.emit("player:update", p);
+    io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
+    socket.emit("clubhouse:posted", {
+      postId: post.id,
+      slot: pocketSlot,
+      expiresAt: post.expiresAt,
+      crystals: p.crystals,
+      rp: p.rp,
+      tickets: p.tickets,
+    });
+    emitClubhouseUpdate();
+  });
 
   socket.on("idoffice:set-appearance", ({ col, row }: { col?: number; row?: number } = {}) => {
     const p = socketPlayer(socket);
@@ -2025,7 +2353,7 @@ io.on("connection", (socket) => {
     if (key === p.name.trim().toLowerCase()) {
       return socket.emit("error:msg", "That is already your name.");
     }
-    const now = Date.now();
+    const now = gameNow();
     if (p.lastNameChangeAt && now - p.lastNameChangeAt < NAME_CHANGE_COOLDOWN_MS) {
       const remaining = NAME_CHANGE_COOLDOWN_MS - (now - p.lastNameChangeAt);
       return socket.emit(
@@ -2064,7 +2392,7 @@ io.on("connection", (socket) => {
     p.crystals -= CRYSTAL_COST_STATION;
     s.owner = p.id;
     s.status = "building";
-    s.buildEndsAt = Date.now() + BUILD_TIME_MS;
+    s.buildEndsAt = gameNow() + BUILD_TIME_MS;
     p.stationIds.push(s.id);
     s.name = `${p.name}'s Station`;
     saveStation(s);
@@ -2204,7 +2532,7 @@ io.on("connection", (socket) => {
         p.id,
         artData,
         rarity.id,
-        Date.now()
+        gameNow()
       );
       registerStampDef(stamp);
       p.soldDesigns = serialNumber;
@@ -2248,7 +2576,7 @@ io.on("connection", (socket) => {
       return socket.emit("error:msg", "You must be at the Art Gallery to submit a postcard");
     }
     expireGalleryEntries();
-    const now = Date.now();
+    const now = gameNow();
     if (sortedGalleryEntries(now).length >= GALLERY_SLOTS) {
       return socket.emit("error:msg", "The Art Gallery is full (99 pedestals) — try again after a postcard expires");
     }
@@ -2401,7 +2729,7 @@ io.on("connection", (socket) => {
       affixedStampId: null,
       gradeRating: reusedLetter ? reusedLetter.gradeRating ?? null : null,
       gradedAt: reusedLetter ? reusedLetter.gradedAt ?? null : null,
-      createdAt: Date.now(),
+      createdAt: gameNow(),
       status: "waiting",
     };
     letters.push(letter);
@@ -2598,7 +2926,7 @@ io.on("connection", (socket) => {
         affixedStampId: affixed,
         gradeRating: null,
         gradedAt: null,
-        createdAt: Date.now(),
+        createdAt: gameNow(),
         status: "pocketed",
       };
       letters.push(letter);
@@ -2769,8 +3097,12 @@ function canUseMailbox(stationId: number, playerId: string): boolean {
 // Persist the train position periodically (precious world state).
 setInterval(saveTrainT, 1000);
 
-// Finalize gallery postcards whose 7-day grading run has ended.
-setInterval(() => expireGalleryEntries(), 30_000);
+// Finalize gallery postcards whose 7-day grading run has ended, and mail
+// bulletin-board postcards whose 3-day display period has ended.
+setInterval(() => {
+  expireGalleryEntries();
+  expireClubhousePosts();
+}, 30_000);
 
 // Broadcast train position at ~15fps
 setInterval(() => {
@@ -2783,6 +3115,7 @@ setInterval(() => {
 }, 66);
 
 expireGalleryEntries();
+expireClubhousePosts();
 httpServer.listen(PORT, () => {
   console.log(`Crystal Express: Postcard Pals running on http://localhost:${PORT}`);
 });

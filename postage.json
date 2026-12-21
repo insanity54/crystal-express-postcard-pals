@@ -5,7 +5,9 @@
       "name": "Common",
       "weight": 80,
       "color": "#29adff",
-      "stars": []
+      "stars": [
+        "blue"
+      ]
     },
     {
       "id": "prime",

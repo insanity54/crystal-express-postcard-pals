@@ -10,7 +10,7 @@ local_resource(
 
 local_resource(
     'server',
-    serve_cmd='PORT=3000 bun --hot server/index.ts',
+    serve_cmd='NODE_ENV=development PORT=3000 bun --hot server/index.ts',
     deps=['server', 'client', 'postage.json', 'package.json', 'tsconfig.json'],
     resource_deps=['install'],
     links=['http://localhost:3000'],
