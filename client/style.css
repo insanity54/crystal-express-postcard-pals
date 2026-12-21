@@ -1544,6 +1544,88 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   color: var(--p-dk-brown);
 }
 
+/* Stamp lifting peel modal */
+.stamp-lift-backdrop { z-index: 6200; }
+.stamp-lift-card { width: min(390px, 100%); }
+.stamp-lift-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 46px 14px 14px;
+  overflow: visible;
+}
+.stamp-lift-stage {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+.stamp-lift-scene {
+  position: relative;
+  width: min(100%, 320px);
+  aspect-ratio: 4 / 3;
+}
+.stamp-lift-corner {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 6px;
+  background-color: var(--p-white);
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 3px 0 var(--p-dk-brown);
+  image-rendering: pixelated;
+}
+.stamp-lift-postcard {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 185%;
+  aspect-ratio: 296 / 206;
+  background: url('/assets/postcard-postage-side.png') center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+}
+.postcard-stamp-slot.stamp-lift-slot {
+  left: 58.751%;
+  top: 16.668%;
+  width: 27.5%;
+  height: 36.66%;
+  overflow: visible;
+  pointer-events: none;
+}
+.stamp-lift-stack { position: relative; }
+.stamp-lift-remnant { opacity: 0; }
+.stamp-lift-peel {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  transform-origin: 35% 95%;
+  will-change: transform, opacity;
+}
+.stamp-lift-peel > .stamp {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+.stamp-lift-stage.peeling .stamp-lift-peel {
+  animation: stamp-lift-peel-up 0.9s cubic-bezier(0.42, 0, 0.3, 1) forwards;
+}
+.stamp-lift-stage.peeling .stamp-lift-remnant {
+  animation: stamp-lift-remnant-in 0.25s ease-out 0.5s forwards;
+}
+@keyframes stamp-lift-peel-up {
+  0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+  12% { transform: translate(3px, -3%) rotate(1.5deg); opacity: 1; }
+  55% { transform: translate(10px, -58%) rotate(-4deg); opacity: 1; }
+  100% { transform: translate(16px, -95%) rotate(-10deg); opacity: 0.9; }
+}
+@keyframes stamp-lift-remnant-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* Art Gallery */
 .gallery-info {
   margin: 0 0 8px;
@@ -1581,16 +1663,12 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border: 2px solid var(--line);
   border-radius: 8px;
 }
-.gallery-submit-img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 296 / 206;
-  object-fit: contain;
-  background: var(--p-white);
-  border: 1px solid var(--p-lt-gray);
-  border-radius: 4px;
-  image-rendering: pixelated;
+.gallery-submit-flip { width: 100%; }
+.gallery-submit-slot .pocket-card-to,
+.gallery-submit-slot .pocket-card-from {
+  font-size: 6px;
 }
+.gallery-submit-slot .pocket-card-stamp-slot .stamp-stack { width: auto; }
 .gallery-submit-artist {
   font-size: 11px;
   font-weight: 800;

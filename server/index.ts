@@ -86,9 +86,9 @@ const RP_PER_TICKET = 50;
 const BUILD_TIME_MS = 5_000;
 const TRAIN_SPEED = 0.00002; // progress per ms around loop (0..1) ~50s per full loop
 const STATION_STOP_MS = 4000;
-const TOTAL_STATIONS = 5; // Active stations: 0, 3, 4, 5, 6 (stations 1, 2 and 7 removed)
+const TOTAL_STATIONS = 3; // Active stations: 0, 3, 5 (stations 1, 2, 4, 6 and 7 removed)
 const LEGACY_STATION_SLOTS = 8;
-const REMOVED_STATION_IDS = new Set([1, 2, 7]);
+const REMOVED_STATION_IDS = new Set([1, 2, 4, 6, 7]);
 const GM_STATION_IDS = new Set([0, 3]); // Only Grand Central and Pine Junction are GM-owned
 const STATION_FIRE_AFTER_MS = 6 * 24 * 60 * 60 * 1000; // catches fire after 6 days unvisited
 const STATION_EXPLODE_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // explodes on the 7th day
@@ -527,12 +527,11 @@ const LEGACY_STATION_PLACEMENTS = computeStationPlacements(
 function makeLegacyStations(): Station[] {
   // Keep the original 8-slot station layout so remaining station IDs, positions
   // and persisted ownership stay stable while individual stations are removed.
-  // Only Grand Central and Pine Junction remain GM-owned; Harbor Stop is an
-  // ownable player station alongside Station 4 and Station 5.
+  // Only Grand Central and Pine Junction remain GM-owned; Station 5 is the only
+  // remaining player-ownable plot (Stations 4 and Harbor Stop were removed).
   const stationNames: Record<number, string> = {
     0: "Grand Central",
     3: "Pine Junction",
-    6: "Harbor Stop",
   };
   return LEGACY_STATION_PLACEMENTS.map((pl, i) => {
     const isGM = GM_STATION_IDS.has(i);
@@ -837,13 +836,12 @@ const idOffice: LocationDef = {
 const crystalClubhouse: LocationDef = {
   id: CLUBHOUSE_ID,
   name: "Crystal Clubhouse",
-  // Fixed at 69% along the track loop. The non-unit normal places the 32x32
-  // building just above-left of the track point, clear of Station 5's plot
-  // and the parallel upper track, while the stop dot still sits on the track
-  // point at 69%.
-  t: 0.69,
-  nx: -1.0203,
-  ny: -0.75,
+  // Fixed beside the short lower-left horizontal track run: the stop dot sits
+  // near the left end of that run (track point ~114,232) and the building sits
+  // to its left at (80,224), in the clear grass pocket left of the curve.
+  t: 0.645,
+  nx: -1.0762,
+  ny: -0.25,
 };
 
 function placeById(id: number): LocationDef | undefined {
@@ -1977,8 +1975,8 @@ function syncStationsWithDb() {
     s.buildEndsAt = row.build_ends_at ?? undefined;
     s.lastOwnerVisitAt = Math.max(0, Number(row.last_owner_visit_at) || 0);
     s.burning = s.owner && s.owner !== "GM" ? !!row.burning : false;
-    // Migrate any persisted GM station outside the two GM slots (e.g. Harbor
-    // Stop) to the player-ownable unclaimed type without deleting its row.
+    // Migrate any persisted GM station outside the two GM slots to the
+    // player-ownable unclaimed type without deleting its row.
     if (!GM_STATION_IDS.has(s.id) && (s.owner === "GM" || s.status === "gm")) {
       s.owner = null;
       s.status = "unclaimed";

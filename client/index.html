@@ -354,7 +354,7 @@
     </main>
 
     <footer class="footer">
-      <span>Prototype build · 1 loop · 5 stations · Post Office · Art Gallery · Crystal Clubhouse · real-time train via Socket.IO</span>
+      <span>Prototype build · 1 loop · 3 stations · Post Office · Art Gallery · Crystal Clubhouse · real-time train via Socket.IO</span>
       <span id="connStatus" class="pill">connecting...</span>
     </footer>
   </div>
@@ -564,6 +564,17 @@
       <div class="modal-body">
         <div class="muted small modal-hint">Lift the latest cancelled stamp for 100 RP, or pick one of your own stamps to affix atop the stack.</div>
         <div id="stampModalGrid" class="stamp-grid modal-stamp-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="stampLiftModal" class="modal-backdrop stamp-lift-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="stampLiftTitle">
+    <div class="modal-card stamp-lift-card">
+      <div class="modal-header">
+        <div id="stampLiftTitle" class="modal-title">Lifting Stamp</div>
+      </div>
+      <div class="modal-body stamp-lift-body">
+        <div id="stampLiftStage" class="stamp-lift-stage" aria-hidden="true"></div>
       </div>
     </div>
   </div>

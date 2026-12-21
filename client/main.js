@@ -1098,6 +1098,15 @@ socket.on("pocket:stamp-lifted", ({ stampName, letterId, stamps, cancels }) => {
     updateSendState();
     if (stampModalOpen) renderStampModal();
   }
+  if (stampLiftAnim && stampLiftAnim.letterId === letterId) {
+    const state = stampLiftAnim;
+    clearTimeout(state.timer);
+    state.phase = "revealed";
+    state.timer = setTimeout(() => {
+      if (stampLiftAnim !== state) return;
+      closeStampLiftAnimation();
+    }, STAMP_LIFT_HOLD_MS);
+  }
 });
 
 async function loadPocketPostcardIntoEditor(card) {
@@ -1447,6 +1456,7 @@ socket.on("letter:pocketed", ({ letterId, slot }) => {
 
 socket.on("error:msg", (m) => {
   stampModalBusy = false;
+  if (stampLiftAnim) closeStampLiftAnimation();
   pocketingPostcard = false;
   if (gallerySubmittingSlot != null) {
     gallerySubmittingSlot = null;
@@ -2789,11 +2799,10 @@ function renderGallerySubmitPanel() {
     num.textContent = `Pocket slot ${slot + 1}`;
     head.appendChild(num);
 
-    const img = document.createElement("img");
-    img.className = "gallery-submit-img";
-    img.src = card.imageData;
-    img.alt = `Postcard by ${card.fromName || "Unknown"}`;
-    img.draggable = false;
+    const imgWrap = makePostcardFlipElement(card, {
+      altPrefix: "Postcard",
+      wrapperClass: "gallery-submit-flip",
+    });
 
     const artist = document.createElement("div");
     artist.className = "gallery-submit-artist";
@@ -2815,7 +2824,7 @@ function renderGallerySubmitPanel() {
           : `Submit this postcard to the Art Gallery for ${cost} crystals`;
     btn.addEventListener("click", () => submitPocketCardToGallery(slot));
 
-    item.append(head, img, artist, btn);
+    item.append(head, imgWrap, artist, btn);
     grid.appendChild(item);
   }
   if (shown === 0) {
@@ -4015,7 +4024,7 @@ function makePostcardFlipElement(card, { altPrefix = "Postcard", wrapperClass = 
   }
   const toText = document.createElement("div");
   toText.className = "pocket-card-to";
-  toText.textContent = card.toStationId != null ? stationName(card.toStationId) : "";
+  toText.textContent = card.toStationId != null ? mailDestinationName(card.toStationId) : "";
   const fromText = document.createElement("div");
   fromText.className = "pocket-card-from";
   fromText.textContent = card.fromName || "";
@@ -4749,6 +4758,10 @@ function ownedStampsSorted() {
 }
 
 let stampModalOpen = false;
+let stampLiftAnim = null;
+const STAMP_PEEL_SFX = "/assets/sfx/sticker-peel.mp3";
+const STAMP_LIFT_ANIM_MS = 900;
+const STAMP_LIFT_HOLD_MS = 550;
 
 function refreshStampSelect() {
   if (!me) return;
@@ -4908,9 +4921,7 @@ function renderStampModal() {
       btn.appendChild(action);
       btn.addEventListener("click", () => {
         if (btn.disabled || stampModalBusy || !reusedPocketCard?.letterId) return;
-        stampModalBusy = true;
-        renderStampModal();
-        socket.emit("pocket:lift-stamp", { letterId: reusedPocketCard.letterId });
+        startStampLiftAnimation(reusedPocketCard.letterId);
       });
       stackWrap.appendChild(btn);
       if (stackCount > 1) {
@@ -4962,6 +4973,116 @@ function renderStampModal() {
   }
 }
 
+function buildStampLiftStage(topStampId, underStampIds, cancels, topCancelIndex) {
+  const stage = $("stampLiftStage");
+  if (!stage) return;
+  stage.classList.remove("peeling");
+  stage.innerHTML = "";
+  const scene = document.createElement("div");
+  scene.className = "stamp-lift-scene";
+  const corner = document.createElement("div");
+  corner.className = "stamp-lift-corner";
+  const postcard = document.createElement("div");
+  postcard.className = "stamp-lift-postcard";
+  const slot = document.createElement("div");
+  slot.className = "postcard-stamp-slot stamp-lift-slot";
+  const stack = document.createElement("div");
+  stack.className = "stamp-stack stamp-lift-stack";
+  for (const id of underStampIds) {
+    const meta = stampMeta(id);
+    if (!meta) continue;
+    const el = makeStampElement(meta);
+    el.classList.add("stamp-stack-history", "stamp-lift-under-stamp");
+    stack.appendChild(el);
+  }
+  cancels.forEach((cancel, idx) => {
+    if (idx === topCancelIndex) return;
+    const mark = makeCancelMark(cancel, { masked: !!cancel.masked });
+    mark.classList.add("stamp-stack-cancel");
+    stack.appendChild(mark);
+  });
+  if (topCancelIndex >= 0 && cancels[topCancelIndex]) {
+    const remnant = makeCancelMark(cancels[topCancelIndex], { masked: true });
+    remnant.classList.add("stamp-stack-cancel", "stamp-lift-remnant");
+    stack.appendChild(remnant);
+  }
+  const topMeta = stampMeta(topStampId);
+  if (topMeta) {
+    const peel = document.createElement("div");
+    peel.className = "stamp-lift-peel";
+    const topEl = makeStampElement(topMeta);
+    topEl.classList.add("stamp-lift-top");
+    peel.appendChild(topEl);
+    if (topCancelIndex >= 0 && cancels[topCancelIndex]) {
+      const topMark = makeCancelMark(cancels[topCancelIndex], { masked: false });
+      topMark.classList.add("stamp-stack-cancel", "stamp-lift-top-cancel");
+      peel.appendChild(topMark);
+    }
+    stack.appendChild(peel);
+  }
+  slot.appendChild(stack);
+  corner.appendChild(postcard);
+  scene.append(corner, slot);
+  stage.appendChild(scene);
+}
+
+function closeStampLiftAnimation() {
+  const state = stampLiftAnim;
+  if (!state) return;
+  clearTimeout(state.timer);
+  stampLiftAnim = null;
+  const modal = $("stampLiftModal");
+  if (modal) modal.style.display = "none";
+  const stage = $("stampLiftStage");
+  if (stage) {
+    stage.classList.remove("peeling");
+    stage.innerHTML = "";
+  }
+  stampModalBusy = false;
+  if (stampModalOpen) renderStampModal();
+}
+
+function startStampLiftAnimation(letterId) {
+  if (!reusedPocketCard || reusedPocketCard.letterId !== letterId || stampLiftAnim) return false;
+  const stamps = Array.isArray(postcardStampStack) ? postcardStampStack.slice() : [];
+  if (stamps.length === 0) return false;
+  if ((me?.rp || 0) < 100) return false;
+  const modal = $("stampLiftModal");
+  const stage = $("stampLiftStage");
+  if (!modal || !stage) return false;
+  const topStampId = stamps[stamps.length - 1];
+  const underStampIds = stamps.slice(0, -1);
+  const cancels = postcardCancels.map((c) => ({ ...c }));
+  let topCancelIndex = -1;
+  for (let i = cancels.length - 1; i >= 0; i--) {
+    if (!cancels[i].masked) {
+      topCancelIndex = i;
+      break;
+    }
+  }
+  if (topCancelIndex < 0 && cancels.length > 0) topCancelIndex = cancels.length - 1;
+  buildStampLiftStage(topStampId, underStampIds, cancels, topCancelIndex);
+  stampModalBusy = true;
+  if (stampModalOpen) renderStampModal();
+  modal.style.display = "flex";
+  playUiSfx(STAMP_PEEL_SFX, 0.9);
+  void stage.offsetWidth;
+  stage.classList.add("peeling");
+  const state = {
+    letterId,
+    stage,
+    timer: 0,
+    phase: "peeling",
+  };
+  state.timer = setTimeout(() => {
+    if (stampLiftAnim !== state) return;
+    state.phase = "requesting";
+    socket.emit("pocket:lift-stamp", { letterId });
+  }, STAMP_LIFT_ANIM_MS);
+  stampLiftAnim = state;
+  return true;
+}
+
 function openStampModal() {
   const modal = $("stampModal");
   if (!modal) return;
@@ -4975,6 +5096,7 @@ function openStampModal() {
 }
 
 function closeStampModal() {
+  if (stampLiftAnim) return;
   const modal = $("stampModal");
   stampModalOpen = false;
   stampModalBusy = false;
@@ -5233,7 +5355,9 @@ async function composePostcardImage() {
     if (e.target === $("stampModal")) closeStampModal();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && stampModalOpen) closeStampModal();
+    if (e.key !== "Escape") return;
+    if (stampLiftAnim) return;
+    if (stampModalOpen) closeStampModal();
   });
   setPostcardRotation(0, false);
 })();
@@ -6994,16 +7118,14 @@ class MainScene extends Phaser.Scene {
       selBox.setVisible(false);
       const label = this.makeBuildingLabel(bx, by, clubhouseLoc.name || "Crystal Clubhouse", clubhouseLoc.id);
       this.placeStationLabel(label, clubhouseGeom, placedLabels, buildingRects);
-      // The clubhouse is fixed at 58% on the crowded lower-left loop, so keep
-      // its label centered below its stop dot instead of the far fallback spot.
+      // Keep the clubhouse label directly above its lower-left building, clear
+      // of the tree and the short horizontal track run below it.
       {
         const labelIdx = placedLabels.length - 1;
+        const levelW = this.level?.pxWid || 416;
         const levelH = this.level?.pxHei || 288;
-        const lx = Math.round(clubhouseGeom.p.x);
-        const ly = Math.min(
-          levelH - label.height / 2 - 1,
-          clubhouseGeom.p.y + 8 + 2 + label.height / 2
-        );
+        const lx = Math.max(label.width / 2 + 1, Math.min(clubhouseGeom.bx - 14, levelW - label.width / 2 - 1));
+        const ly = Math.max(label.height / 2 + 1, Math.min(clubhouseGeom.by - 32, levelH - label.height / 2 - 1));
         label.setPosition(lx, ly);
         const rect = {
           x: lx - label.width / 2,
