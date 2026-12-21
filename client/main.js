@@ -5137,7 +5137,11 @@ class MainScene extends Phaser.Scene {
       frameWidth: 16,
       frameHeight: 16,
     });
-    this.load.spritesheet("station-sprites", "/assets/station.png?v=2", {
+    this.load.spritesheet("station-sprites", "/assets/station.png?v=3", {
+      frameWidth: 48,
+      frameHeight: 48,
+    });
+    this.load.spritesheet("station-player-sprites", "/assets/station-player.png?v=1", {
       frameWidth: 48,
       frameHeight: 48,
     });
@@ -5204,6 +5208,7 @@ class MainScene extends Phaser.Scene {
     this.drawLdtkDecor();
     this.createTrain();
     this.fitCamera();
+    this.createStationClockTexture();
 
     this.scale.on("resize", this.fitCamera, this);
 
@@ -5294,6 +5299,60 @@ class MainScene extends Phaser.Scene {
     makeRing("dot-ring-10", 10);
     makeRing("dot-ring-8", 8);
     makeRing("dot-ring-6", 6);
+  }
+
+  createStationClockTexture() {
+    const key = "station-clock-hands";
+    if (this.textures.exists(key)) this.textures.remove(key);
+    const texture = this.textures.createCanvas(key, 48, 48);
+    if (!texture) return;
+    this.stationClockTexture = texture;
+    this.updateStationClockHands();
+    if (this.stationClockTimer) clearInterval(this.stationClockTimer);
+    this.stationClockTimer = setInterval(() => this.updateStationClockHands(), 1000);
+    this.events.once("shutdown", () => {
+      if (this.stationClockTimer) {
+        clearInterval(this.stationClockTimer);
+        this.stationClockTimer = null;
+      }
+    });
+  }
+
+  updateStationClockHands() {
+    const texture = this.stationClockTexture;
+    if (!texture) return;
+    const ctx = texture.getContext();
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 48, 48);
+    const now = new Date();
+    const minutes = now.getMinutes() + now.getSeconds() / 60;
+    const hours = (now.getHours() % 12) + minutes / 60;
+    const minuteAngle = (minutes * Math.PI) / 30;
+    const hourAngle = (hours * Math.PI) / 6;
+    const centerX = 23;
+    const centerY = 14;
+    const drawHand = (angle, length) => {
+      const endX = Math.round(centerX + Math.sin(angle) * length);
+      const endY = Math.round(centerY - Math.cos(angle) * length);
+      ctx.fillStyle = "#291814";
+      let x = centerX;
+      let y = centerY;
+      const dx = Math.abs(endX - x);
+      const sx = x < endX ? 1 : -1;
+      const dy = -Math.abs(endY - y);
+      const sy = y < endY ? 1 : -1;
+      let err = dx + dy;
+      while (true) {
+        ctx.fillRect(x, y, 1, 1);
+        if (x === endX && y === endY) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x += sx; }
+        if (e2 <= dx) { err += dx; y += sy; }
+      }
+    };
+    drawHand(minuteAngle, 2.5);
+    drawHand(hourAngle, 1.5);
+    texture.refresh();
   }
 
   // Draw every painted cell from the LDtk "Tracks" tile layer.
@@ -5809,9 +5868,17 @@ class MainScene extends Phaser.Scene {
       // Stations whose building sits directly below a horizontal track run draw
       // above the train (depth 1500) so trains pass behind those buildings.
       const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
+      const frame = stationBuildingFrame(s);
+      const stationTexture = stationUsesPlayerAppearance(s)
+        ? "station-player-sprites"
+        : "station-sprites";
       const building = this.add
-        .image(0, 0, "station-sprites", stationBuildingFrame(s))
+        .image(0, 0, stationTexture, frame)
         .setOrigin(0.5, 0.5);
+      const clock = this.add
+        .image(0, 0, "station-clock-hands")
+        .setOrigin(0.5, 0.5)
+        .setVisible(frame === 3);
 
       // Ownership/state dot on the track, right next to the building.
       const dotStyle = stationDotStyle(s);
@@ -5843,7 +5910,7 @@ class MainScene extends Phaser.Scene {
       label.setDepth(1900);
       this.placeStationLabel(label, geom, placedLabels, buildingRects);
 
-      const children = [building, dot, selRing];
+      const children = [building, clock, dot, selRing];
       const dustTweens = [];
       if (s.status === "building") {
         // Several dust particles puff outward in different directions while the
@@ -5891,6 +5958,7 @@ class MainScene extends Phaser.Scene {
       this.stationNodes.set(s.id, {
         container: c,
         building,
+        clock,
         dot,
         selRing,
         selBox,
@@ -6192,7 +6260,9 @@ class MainScene extends Phaser.Scene {
     for (const node of this.stationNodes.values()) {
       const s = node.station;
       if (!s || s.status !== "building") continue;
-      node.building.setFrame(stationBuildingFrame(s, now));
+      const frame = stationBuildingFrame(s, now);
+      node.building.setFrame(frame);
+      node.clock?.setVisible(frame === 3);
     }
   }
 
@@ -6263,6 +6333,10 @@ class MainScene extends Phaser.Scene {
 function pickTrainDirection(dx, dy) {
   if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? "e" : "w";
   return dy >= 0 ? "s" : "n";
+}
+
+function stationUsesPlayerAppearance(s) {
+  return !!(s && s.owner && s.owner !== "GM");
 }
 
 // station.png has 4 frames: 0-2 = construction stages, 3 = fully built.
