@@ -93,6 +93,10 @@ let selectedGalleryEntryId = null;
 let clubhouseState = null;
 let clubhouseLoaded = false;
 let clubhousePostingSlot = null;
+let invoiceHistory = [];
+let invoiceHistoryLoaded = false;
+let invoiceHistoryLoading = false;
+let invoiceHistoryError = "";
 let gameClockOffsetMs = 0;
 let devEnabled = false;
 let postageReorderDrag = null;
@@ -843,6 +847,7 @@ function refreshHereUI() {
     maybeBrowseClubhouse();
   } else {
     clubhouseLoaded = false;
+    invoiceHistoryLoaded = false;
     if (clubhousePostingSlot != null) clubhousePostingSlot = null;
   }
   if (!atGallery && selectedGalleryEntryId) closeGalleryPostcardModal();
@@ -1033,6 +1038,7 @@ socket.on("btcpay:credited", (payload) => {
   if (Number.isFinite(crystals) && crystals > 0) {
     setMsg($("shopMsg"), `Payment settled! +${crystals} crystals added.`, "ok");
   }
+  markInvoiceHistoryStale();
 });
 
 socket.on("station:update", (s) => {
@@ -2041,6 +2047,7 @@ function startInvoiceTracking(orderId) {
   trackedInvoiceOrderId = orderId;
   const token = ++invoicePollGeneration;
   let attempts = 0;
+  let lastStatus = "";
 
   const schedule = (delay) => {
     if (token !== invoicePollGeneration) return;
@@ -2064,6 +2071,10 @@ function startInvoiceTracking(orderId) {
         finishedInvoiceOrders.add(orderId);
         stopInvoicePolling();
         return;
+      }
+      if (data.status && data.status !== lastStatus) {
+        lastStatus = String(data.status);
+        markInvoiceHistoryStale();
       }
       if (data.credited || data.status === "Settled") {
         setMsg($("shopMsg"), `Payment settled! +${data.crystals} crystals added.`, "ok");
@@ -2833,15 +2844,125 @@ function renderClubhouseBulletin() {
   }
 }
 
+function invoiceStatusDisplay(inv) {
+  if (inv.credited) {
+    return { text: `Credited +${inv.crystals} crystals`, cls: "ok" };
+  }
+  const status = String(inv.status || "");
+  if (status === "Settled") return { text: "Paid - crediting crystals", cls: "ok" };
+  if (status === "Processing") {
+    return { text: "Payment detected - waiting for confirmation", cls: "pending" };
+  }
+  if (status === "New") return { text: "Awaiting payment", cls: "pending" };
+  if (status === "Expired") return { text: "Expired - no payment credited", cls: "error" };
+  if (status === "Invalid") return { text: "Invalid", cls: "error" };
+  return { text: status || "Unknown", cls: "" };
+}
+
+function markInvoiceHistoryStale() {
+  invoiceHistoryLoaded = false;
+  if (isAtClubhouse()) void loadClubhouseHistory(true);
+}
+
+function renderClubhouseHistory() {
+  const container = $("clubhouseHistory");
+  if (!container) return;
+  container.innerHTML = "";
+  if (invoiceHistoryError) {
+    const msg = document.createElement("div");
+    msg.className = "msg error";
+    msg.textContent = invoiceHistoryError;
+    container.appendChild(msg);
+    return;
+  }
+  if (invoiceHistoryLoading && invoiceHistory.length === 0) {
+    const loading = document.createElement("div");
+    loading.className = "muted small";
+    loading.textContent = "Loading transactions...";
+    container.appendChild(loading);
+    return;
+  }
+  if (invoiceHistory.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted small";
+    empty.textContent = "No crystal purchases yet.";
+    container.appendChild(empty);
+    return;
+  }
+  for (const inv of invoiceHistory) {
+    const row = document.createElement("div");
+    row.className = "history-row";
+    const head = document.createElement("div");
+    head.className = "history-row-head";
+    const pack = document.createElement("span");
+    pack.className = "history-pack";
+    pack.textContent = `${inv.packName || inv.packId} · +${inv.crystals} crystals`;
+    const amount = document.createElement("span");
+    amount.className = "history-amount";
+    amount.textContent = `$${inv.amount} ${inv.currency}`;
+    head.append(pack, amount);
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    const date = document.createElement("span");
+    date.textContent = inv.createdAt ? new Date(inv.createdAt).toLocaleString() : "";
+    const status = document.createElement("span");
+    const statusInfo = invoiceStatusDisplay(inv);
+    status.className = `history-status ${statusInfo.cls}`;
+    status.textContent = statusInfo.text;
+    meta.append(date, status);
+    const order = document.createElement("div");
+    order.className = "history-order muted small";
+    order.textContent = `Order ${String(inv.orderId || "").slice(0, 8)}`;
+    row.append(head, meta, order);
+    if (!inv.credited && (inv.status === "New" || inv.status === "Processing") && inv.checkoutLink) {
+      const link = document.createElement("a");
+      link.className = "history-link";
+      link.href = inv.checkoutLink;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = inv.status === "New" ? "Open checkout" : "View payment";
+      row.appendChild(link);
+    }
+    container.appendChild(row);
+  }
+}
+
+async function loadClubhouseHistory(force = false) {
+  if (!me) return;
+  if (invoiceHistoryLoading) return;
+  if (invoiceHistoryLoaded && !force) return;
+  invoiceHistoryLoading = true;
+  invoiceHistoryError = "";
+  if (isAtClubhouse()) renderClubhouseHistory();
+  try {
+    const res = await authFetch("/api/btcpay/invoices", { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      invoiceHistory = Array.isArray(data.invoices) ? data.invoices : [];
+      invoiceHistoryLoaded = true;
+    } else {
+      invoiceHistoryError = data.error || "Could not load transaction history";
+    }
+  } catch {
+    invoiceHistoryError = "Network error loading transaction history";
+  } finally {
+    invoiceHistoryLoading = false;
+    if (isAtClubhouse()) renderClubhouseHistory();
+  }
+}
+
 function refreshClubhouseUI() {
   const board = $("clubhouseBulletinBoard");
   if (!isAtClubhouse()) {
     clubhouseLoaded = false;
+    invoiceHistoryLoaded = false;
     if (board) board.style.display = "none";
     return;
   }
   const crystals = Number(me?.crystals) || 0;
   if (board) board.style.display = crystals > 0 ? "" : "none";
+  if (!invoiceHistoryLoaded && !invoiceHistoryLoading) void loadClubhouseHistory();
+  renderClubhouseHistory();
   if (crystals <= 0) {
     clubhouseState = null;
     const grid = $("clubhousePostGrid");

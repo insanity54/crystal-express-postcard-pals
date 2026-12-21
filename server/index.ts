@@ -1406,6 +1406,9 @@ const addPlayerCrystalsStmt = db.query(
 const pendingBtcpayInvoicesStmt = db.query(
   "SELECT * FROM btcpay_invoices WHERE credited_at IS NULL AND btcpay_invoice_id IS NOT NULL AND status != 'Invalid' AND (monitoring_expires_at IS NULL OR monitoring_expires_at > ?) ORDER BY created_at ASC"
 );
+const listBtcpayInvoicesByPlayerStmt = db.query(
+  "SELECT * FROM btcpay_invoices WHERE player_id = ? ORDER BY created_at DESC LIMIT 25"
+);
 const findPlayerByIdStmt = db.query("SELECT * FROM players WHERE id = ?");
 const countPasskeyCredentialsStmt = db.query(
   "SELECT COUNT(*) AS count FROM passkey_credentials WHERE player_id = ?"
@@ -3533,6 +3536,49 @@ const httpServer = createServer(async (req, res) => {
         amount: pack.amount,
         currency: pack.currency,
         status: initialStatus,
+      });
+    }
+
+    if (url.pathname === "/api/btcpay/invoices" && req.method === "GET") {
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (!allowRateLimit(`invoice-history:${auth.player.id}`, 60, 60_000)) {
+        return sendJson(res, 429, { error: "Too many requests. Try again shortly." });
+      }
+      const playerId = auth.player.id;
+      let rows = listBtcpayInvoicesByPlayerStmt.all(playerId) as BtcpayInvoiceRow[];
+      const now = Date.now();
+      const toSync = rows
+        .filter(
+          (row) =>
+            !row.credited_at &&
+            row.btcpay_invoice_id &&
+            row.status !== "Invalid" &&
+            (!row.monitoring_expires_at || row.monitoring_expires_at > now)
+        )
+        .slice(0, 5);
+      if (toSync.length > 0 && BTCPAY_API_KEY) {
+        await Promise.allSettled(toSync.map((row) => syncBtcpayInvoice(row.order_id)));
+        rows = listBtcpayInvoicesByPlayerStmt.all(playerId) as BtcpayInvoiceRow[];
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        invoices: rows.map((row) => ({
+          orderId: row.order_id,
+          invoiceId: row.btcpay_invoice_id,
+          packId: row.pack_id,
+          packName: CRYSTAL_PACKS[row.pack_id]?.label || row.pack_id,
+          crystals: row.crystals,
+          amount: row.amount,
+          currency: row.currency,
+          status: row.status,
+          credited: !!row.credited_at,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+          settledAt: row.settled_at,
+          creditedAt: row.credited_at,
+          checkoutLink: row.checkout_link,
+        })),
       });
     }
 
