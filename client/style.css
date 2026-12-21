@@ -2062,7 +2062,19 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
   margin: 6px 0 10px;
+}
+.id-type-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.id-type-arrow {
+  flex: none;
+  min-height: 38px;
+  padding: 0 2px;
+  font-size: 13px;
 }
 .id-appearance-preview {
   width: 64px;
@@ -2078,30 +2090,27 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   box-shadow: inset 0 0 0 1px var(--p-tan);
 }
 .id-appearance-current { font-size: 12px; font-weight: 800; color: var(--p-dk-brown); margin-top: 2px; }
-.id-appearance-grid {
-  display: grid;
-  grid-template-columns: repeat(8, 32px);
-  gap: 4px;
+.id-color-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 6px 0 12px;
 }
-.id-appearance-choice {
-  width: 32px;
-  height: 32px;
+.id-color-swatch {
+  width: 28px;
+  height: 28px;
   padding: 0;
-  border: none;
-  border-radius: 3px;
-  background-color: var(--p-white);
-  background-image: url('/assets/RTS/villagers.png');
-  background-repeat: no-repeat;
-  background-size: 256px 352px;
-  image-rendering: pixelated;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--p-white), 0 2px 0 rgba(41, 24, 20, 0.3);
   cursor: pointer;
 }
-.id-appearance-choice:hover { outline: 2px solid var(--p-tan); outline-offset: 0; }
-.id-appearance-choice.active {
+.id-color-swatch:hover { outline: 2px solid var(--p-tan); outline-offset: 1px; }
+.id-color-swatch:focus-visible { outline: 2px solid var(--p-yellow); outline-offset: 1px; }
+.id-color-swatch.active {
   outline: 2px solid var(--p-yellow);
-  outline-offset: 0;
-  box-shadow: 0 0 0 2px var(--p-dk-brown);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 2px var(--p-dk-brown), inset 0 0 0 1px var(--p-white);
 }
 .id-name-row {
   display: flex;

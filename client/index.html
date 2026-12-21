@@ -91,13 +91,17 @@
             <div class="station-info">Set your appearance and change your name here.</div>
             <div class="section-title">Appearance</div>
             <div class="id-appearance-preview-row">
-              <div id="idAppearancePreview" class="id-appearance-preview" aria-label="Current appearance"></div>
+              <div class="id-type-selector">
+                <button id="btnIdTypePrev" class="btn small id-type-arrow" type="button" aria-label="Previous character type">◀</button>
+                <div id="idAppearancePreview" class="id-appearance-preview" aria-label="Current appearance"></div>
+                <button id="btnIdTypeNext" class="btn small id-type-arrow" type="button" aria-label="Next character type">▶</button>
+              </div>
               <div class="id-appearance-preview-meta">
                 <div class="muted small">Current villager</div>
                 <div id="idAppearanceCurrent" class="id-appearance-current"></div>
               </div>
             </div>
-            <div id="idAppearanceGrid" class="id-appearance-grid"></div>
+            <div id="idColorPicker" class="id-color-picker" role="radiogroup" aria-label="Villager color"></div>
             <div class="section-title">Name</div>
             <div class="id-name-row">
               <input id="idNameInput" type="text" maxlength="24" placeholder="New name" autocomplete="off" />

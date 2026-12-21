@@ -56,6 +56,7 @@ let stampModalBusy = false;
 let pocketingPostcard = false;
 let pocketFlippedLetters = new Set();
 let letterViewerFlipped = false;
+let idAppearanceDraft = null;
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
 const POSTCARD_DAMAGED_MSG = "This postcard is damaged and unfit to send through the mail.";
@@ -1344,6 +1345,10 @@ socket.on("error:msg", (m) => {
     renderClubhousePostComposer();
   }
   if (pendingSaleResolver) resolvePendingDesignSale({ error: m });
+  if (idAppearanceDraft) {
+    idAppearanceDraft = null;
+    if (isAtIdOffice()) refreshIdOfficeUI();
+  }
   updatePocketPostcardButton();
   restoreRecycleAnimation();
   if (stampModalOpen) renderStampModal();
@@ -2823,33 +2828,79 @@ function refreshGalleryUI() {
 }
 
 // ---------- ID Office ----------
+const ID_VILLAGER_COLORS = [
+  { name: "Pink", cssVar: "--p-pink" },
+  { name: "White", cssVar: "--p-white" },
+  { name: "Light gray", cssVar: "--p-lt-gray" },
+  { name: "Dark gray", cssVar: "--p-dk-gray" },
+  { name: "Brown", cssVar: "--p-brown" },
+  { name: "Lavender", cssVar: "--p-lavender" },
+  { name: "Blue", cssVar: "--p-blue" },
+  { name: "Green", cssVar: "--p-green" },
+  { name: "Yellow", cssVar: "--p-yellow" },
+  { name: "Orange", cssVar: "--p-orange" },
+  { name: "Red", cssVar: "--p-red" },
+];
+
+function idAppearanceValues() {
+  if (idAppearanceDraft) return idAppearanceDraft;
+  return {
+    col: Math.max(0, Math.min(7, Number(me?.col) || 0)),
+    row: Math.max(0, Math.min(10, Number(me?.row) || 0)),
+  };
+}
+
+function selectIdAppearance(col, row) {
+  if (!isAtIdOffice() || !me) return;
+  const c = Math.max(0, Math.min(7, Number(col) || 0));
+  const r = Math.max(0, Math.min(10, Number(row) || 0));
+  idAppearanceDraft = { col: c, row: r };
+  refreshIdOfficeUI();
+  setMsg($("idOfficeMsg"), "Updating appearance...", "");
+  socket.emit("idoffice:set-appearance", { col: c, row: r });
+}
+
+function cycleIdCharacterType(delta) {
+  if (!isAtIdOffice() || !me) return;
+  const { col, row } = idAppearanceValues();
+  const nextCol = (col + delta + 8) % 8;
+  selectIdAppearance(nextCol, row);
+}
+
 function refreshIdOfficeUI() {
   const preview = $("idAppearancePreview");
-  const grid = $("idAppearanceGrid");
   const current = $("idAppearanceCurrent");
-  if (!preview || !grid || !me) return;
-  const col = Math.max(0, Math.min(7, Number(me.col) || 0));
-  const row = Math.max(0, Math.min(10, Number(me.row) || 0));
+  const picker = $("idColorPicker");
+  if (!preview || !picker || !me) return;
+  if (
+    idAppearanceDraft &&
+    me.col === idAppearanceDraft.col &&
+    me.row === idAppearanceDraft.row
+  ) {
+    idAppearanceDraft = null;
+  }
+  const { col, row } = idAppearanceValues();
   preview.style.backgroundPosition = `-${col * 64}px -${row * 64}px`;
-  if (current) current.textContent = `Villager ${col + 1} · Color ${row + 1}`;
-  grid.innerHTML = "";
-  for (let r = 0; r <= 10; r++) {
-    for (let c = 0; c <= 7; c++) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "id-appearance-choice" + (c === col && r === row ? " active" : "");
-      btn.style.backgroundPosition = `-${c * 32}px -${r * 32}px`;
-      btn.title = `Appearance ${c + 1}-${r + 1}`;
-      btn.setAttribute("aria-label", `Set appearance ${c + 1}-${r + 1}`);
-      btn.addEventListener("click", () => {
-        if (!isAtIdOffice()) return;
-        setMsg($("idOfficeMsg"), "Updating appearance...", "");
-        socket.emit("idoffice:set-appearance", { col: c, row: r });
-      });
-      grid.appendChild(btn);
-    }
+  if (current) current.textContent = `Type ${col + 1} · Color ${row + 1}`;
+  picker.innerHTML = "";
+  for (let r = 0; r < ID_VILLAGER_COLORS.length; r++) {
+    const color = ID_VILLAGER_COLORS[r];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "id-color-swatch" + (r === row ? " active" : "");
+    btn.dataset.colorIndex = String(r);
+    btn.style.backgroundColor = `var(${color.cssVar})`;
+    btn.title = color.name;
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-checked", r === row ? "true" : "false");
+    btn.setAttribute("aria-label", `Color ${r + 1}: ${color.name}`);
+    btn.addEventListener("click", () => selectIdAppearance(col, r));
+    picker.appendChild(btn);
   }
 }
+
+$("btnIdTypePrev")?.addEventListener("click", () => cycleIdCharacterType(-1));
+$("btnIdTypeNext")?.addEventListener("click", () => cycleIdCharacterType(1));
 
 function openIdRenameWarning(name) {
   pendingIdName = name;
