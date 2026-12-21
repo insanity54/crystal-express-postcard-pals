@@ -90,6 +90,7 @@ let selectedStationId = null;
 let selectedLetterId = null;
 let buildingPopupRaf = 0;
 let pendingRegradeSlot = null;
+let pendingGradeEditSlot = null;
 let pendingIdName = null;
 let pendingDesignOffer = null;
 let pendingSaleResolver = null;
@@ -681,8 +682,6 @@ function renderHereStationInfo(s) {
 }
 
 function refreshHereUI() {
-  const locEl = $("hereLocation");
-  if (!locEl) return;
   const trainPanel = $("hereTrainPanel");
   const stationPanel = $("hereStationPanel");
   const postOfficePanel = $("herePostOfficePanel");
@@ -699,7 +698,6 @@ function refreshHereUI() {
   };
   const person = currentPerson();
   if (!person) {
-    locEl.textContent = "Locating your villager...";
     hidePanels();
     return;
   }
@@ -716,25 +714,6 @@ function refreshHereUI() {
     inboxStationId = null;
     if (selectedLetterId) closeLetterViewer();
   }
-  let status;
-  if (aboard) {
-    status = `You are on the train to ${escapeHtml(stationName(person.ridingTo))} — enjoy the ride!`;
-  } else if (person.ridingTo != null) {
-    status = `You are waiting at ${escapeHtml(stationName(person.stationId))} for the train to ${escapeHtml(stationName(person.ridingTo))}.`;
-  } else if (atPO) {
-    status = "You are at the <b>Post Office</b>.";
-  } else if (atGallery) {
-    status = "You are at the <b>Art Gallery</b>.";
-  } else if (atIdOffice) {
-    status = "You are at the <b>ID Office</b>.";
-  } else if (atClubhouse) {
-    status = "You are at the <b>Crystal Clubhouse</b>.";
-  } else if (atStation) {
-    status = `You are at <b>${escapeHtml(station.name)}</b> <span class="muted">(Station #${station.id})</span>.`;
-  } else {
-    status = "You are on the move.";
-  }
-  locEl.innerHTML = status;
   hidePanels();
   if (aboard && trainPanel) trainPanel.style.display = "block";
   if (atStation && stationPanel) {
@@ -1130,6 +1109,17 @@ async function loadPocketPostcardIntoEditor(card) {
 socket.on("pocket:editing", (card) => {
   if ($("pocketMsg")) setMsg($("pocketMsg"), "", "");
   loadPocketPostcardIntoEditor(card);
+});
+
+socket.on("pocket:grade-warning", ({ slot } = {}) => {
+  const idx = Number(slot);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= pocketCapacity()) return;
+  pendingGradeEditSlot = idx;
+  const modal = $("eraseGradeModal");
+  if (modal) {
+    modal.style.display = "flex";
+    $("btnConfirmEraseGrade")?.focus();
+  }
 });
 
 socket.on("letter:sent", ({ letterId, fromStationId, toStationId }) => {
@@ -1701,6 +1691,10 @@ document.addEventListener("keydown", (e) => {
   }
   if ($("letterViewer")?.style.display === "flex" && pendingLetterRecycleId != null) {
     cancelLetterRecycleOverlay();
+    return;
+  }
+  if ($("eraseGradeModal")?.style.display === "flex") {
+    closeEraseGradeModal();
     return;
   }
   if ($("regradeConfirmModal")?.style.display === "flex") {
@@ -2962,6 +2956,25 @@ function refreshIdOfficeUI() {
 
 $("btnIdTypePrev")?.addEventListener("click", () => cycleIdCharacterType(-1));
 $("btnIdTypeNext")?.addEventListener("click", () => cycleIdCharacterType(1));
+
+function closeEraseGradeModal() {
+  pendingGradeEditSlot = null;
+  const modal = $("eraseGradeModal");
+  if (modal) modal.style.display = "none";
+}
+
+function confirmEraseGradeEdit() {
+  const slot = pendingGradeEditSlot;
+  closeEraseGradeModal();
+  if (slot == null) return;
+  socket.emit("pocket:edit", { slot, eraseGrade: true });
+}
+
+$("btnConfirmEraseGrade")?.addEventListener("click", confirmEraseGradeEdit);
+$("btnCancelEraseGrade")?.addEventListener("click", closeEraseGradeModal);
+$("eraseGradeModal")?.addEventListener("click", (e) => {
+  if (e.target === $("eraseGradeModal")) closeEraseGradeModal();
+});
 
 function openIdRenameWarning(name) {
   pendingIdName = name;

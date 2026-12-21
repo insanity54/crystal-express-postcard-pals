@@ -2999,7 +2999,7 @@ io.on("connection", (socket) => {
     socket.emit("station:inbox", { stationId: l.toStationId, letters: inboxForStation(l.toStationId) });
   });
 
-  socket.on("pocket:edit", ({ slot }: { slot?: number }) => {
+  socket.on("pocket:edit", ({ slot, eraseGrade }: { slot?: number; eraseGrade?: boolean } = {}) => {
     const p = socketPlayer(socket);
     const slotIdx = Number(slot);
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= POCKET_SLOTS) {
@@ -3011,6 +3011,16 @@ io.on("connection", (socket) => {
     const letter = letters.find((l) => l.id === card.letterId);
     if (!letter || letter.status !== "pocketed") {
       return socket.emit("error:msg", "Postcard not found in your pocket");
+    }
+    if (letter.gradeRating != null) {
+      if (!eraseGrade) {
+        socket.emit("pocket:grade-warning", { slot: slotIdx });
+        return;
+      }
+      letter.gradeRating = null;
+      letter.gradedAt = null;
+      saveLetter(letter);
+      io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
     }
     // Keep the card in the pocket while it is open in the editor. It is only
     // removed (marked reused) when the player actually sends it.

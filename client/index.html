@@ -38,9 +38,6 @@
         </div>
 
         <div id="tab-here" class="tab-body active">
-          <div class="section-title">📍 YOU ARE HERE</div>
-          <div id="hereLocation" class="station-info">Locating your villager...</div>
-
           <div id="hereTrainPanel" style="display:none">
             <div class="section-title">On the Train</div>
             <div class="station-info">You are riding the train. Click the train on the map to sound the horn.</div>
@@ -373,6 +370,18 @@
         <div class="modal-actions">
           <button id="btnConfirmRegrade" class="btn primary" type="button">Re-grade</button>
           <button id="btnCancelRegrade" class="btn" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="eraseGradeModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="eraseGradeText">
+    <div class="modal-card erase-grade-card">
+      <div class="modal-body">
+        <div id="eraseGradeText" class="erase-grade-text">Proceeding to edit this postcard will erase the grading. Are you sure?</div>
+        <div class="modal-actions">
+          <button id="btnConfirmEraseGrade" class="btn primary" type="button">Erase the grade</button>
+          <button id="btnCancelEraseGrade" class="btn" type="button">Cancel</button>
         </div>
       </div>
     </div>

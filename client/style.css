@@ -2180,8 +2180,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .po-sell-empty { grid-column: 1 / -1; font-weight: 700; color: var(--ink-soft); }
 
 /* Confirmation / warning modal copy */
-.regrade-confirm-card, .id-rename-warn-card { width: min(460px, 100%); }
-.regrade-confirm-text, .id-rename-warn-text {
+.regrade-confirm-card, .id-rename-warn-card, .erase-grade-card { width: min(460px, 100%); }
+.regrade-confirm-text, .id-rename-warn-text, .erase-grade-text {
   font-size: 14px;
   line-height: 1.5;
   font-weight: 700;
