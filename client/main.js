@@ -1731,6 +1731,7 @@ $("btnExchange").addEventListener("click", () => {
 });
 
 socket.on("rp:exchanged", ({ rp, tickets }) => {
+  playUiSfx("/assets/sfx/ticket-dispenser.mp3", 0.85);
   setMsg($("exchangeMsg"), `Exchanged 50 RP for 1 ticket! RP: ${rp} · Tickets: ${tickets}`, "ok");
 });
 
