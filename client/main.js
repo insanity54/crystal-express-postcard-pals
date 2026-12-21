@@ -6150,18 +6150,15 @@ class MainScene extends Phaser.Scene {
     const h = this.level?.pxHei || 288;
     const vw = this.scale.width || window.innerWidth || 900;
     const vh = this.scale.height || window.innerHeight || 660;
-    // The grass canvas fills the whole viewport; frame the world inside the
-    // left 2/3 game column (the controls column floats over the grass).
+    // Keep the pixel-art world at its native 1:1 scale (no upscaling) so
+    // tiles, trees and building labels render without scaled artifacts.
+    const zoom = 1;
     const panel = document.querySelector(".game-panel");
     const rect = panel ? panel.getBoundingClientRect() : null;
     const area =
       rect && rect.width > 0 && rect.height > 0
         ? { x: rect.left, y: rect.top, w: rect.width, h: rect.height }
         : { x: 0, y: 0, w: vw, h: vh };
-    const fit = Math.min(area.w / w, area.h / h);
-    // Crisp integer upscale from 2x up; between 1x and 2x use the smooth fit
-    // so the world doesn't look tiny on medium-sized windows.
-    const zoom = fit >= 2 ? Math.floor(fit) : Math.max(0.25, fit);
     cam.setZoom(zoom);
     cam.centerOn(w / 2, h / 2);
     // Shift the view so the world center sits in the middle of the left
@@ -6639,7 +6636,7 @@ class MainScene extends Phaser.Scene {
         padding: { x: 2, y: 1 },
       });
       label.setOrigin(0.5, 0.5);
-      label.setResolution(2);
+      label.setResolution(1);
       label.setDepth(2000);
       const pos = pickLabelPosition(px, py, label.width, label.height, placedLabelRects);
       label.setPosition(pos.x, pos.y);
@@ -6676,7 +6673,7 @@ class MainScene extends Phaser.Scene {
         padding: { x: 2, y: 1 },
       });
       label.setOrigin(0.5, 0.5);
-      label.setResolution(2);
+      label.setResolution(1);
       van.container.add(sprite);
       van.container.add(label);
       van.riders.push({ sprite, label, person });
@@ -6754,28 +6751,7 @@ class MainScene extends Phaser.Scene {
       padding: { x: 2, y: 1 },
     });
     txt.setOrigin(0.5, 0.5);
-    txt.setResolution(2);
-    // Snap font anti-aliasing to opaque/transparent pixels so the 8px pixel
-    // font stays crisp at the map camera's 2x zoom.
-    {
-      const tctx = txt.context;
-      const cw = txt.canvas.width;
-      const ch = txt.canvas.height;
-      const img = tctx.getImageData(0, 0, cw, ch);
-      const d = img.data;
-      for (let i = 0; i < d.length; i += 4) {
-        if (d[i + 3] >= 96) {
-          d[i] = 255;
-          d[i + 1] = 241;
-          d[i + 2] = 232;
-          d[i + 3] = 255;
-        } else {
-          d[i + 3] = 0;
-        }
-      }
-      tctx.putImageData(img, 0, 0);
-      txt.texture?.refresh?.();
-    }
+    txt.setResolution(1);
     const w = Math.ceil(txt.width) + 4;
     const h = Math.ceil(txt.height) + 4;
     const wood = this.add.tileSprite(0, 0, w, h, "ui-label-wood").setOrigin(0.5, 0.5);

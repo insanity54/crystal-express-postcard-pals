@@ -2619,13 +2619,16 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .tab:hover {
   border-image-source: url('/assets/ui/btn_primary.png');
+  background: transparent;
   color: var(--p-white);
 }
 .tab.active {
   border-image-source: url('/assets/ui/btn_primary.png');
+  background: transparent;
   color: var(--p-yellow);
 }
 .tab.active:hover {
+  background: transparent;
   color: var(--p-yellow);
 }
 .tab:active {
