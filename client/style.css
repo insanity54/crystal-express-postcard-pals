@@ -141,6 +141,20 @@ body {
   margin-left: 3px;
   vertical-align: -3px;
 }
+.conn-dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  flex: none;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 50%;
+  background-color: var(--p-orange);
+  image-rendering: pixelated;
+}
+.conn-dot.ok { background-color: var(--p-green); border-color: var(--p-dk-green); }
+.conn-dot.bad { background-color: var(--p-red); border-color: var(--p-dk-purple); }
+.conn-dot.connecting { background-color: var(--p-orange); border-color: var(--p-rust); }
 .tab .crystal-icon {
   height: 14px;
   vertical-align: -2px;

@@ -353,7 +353,7 @@ function refreshTravelUI() {
 
   let status;
   if (person.aboard) {
-    status = `On the train to ${stationName(person.ridingTo)} — enjoy the ride!`;
+    status = `On the train to ${stationName(person.ridingTo)} - enjoy the ride!`;
   } else if (person.ridingTo != null) {
     status = `Waiting at ${stationName(person.stationId)} for the train to ${stationName(person.ridingTo)}.`;
   } else {
@@ -821,12 +821,18 @@ document.querySelectorAll(".tab").forEach((btn) => {
 
 // ---------- Socket wiring ----------
 socket.on("connect", () => {
-  $("connStatus").textContent = "connected";
-  $("connStatus").className = "pill ok";
+  const el = $("connStatus");
+  if (!el) return;
+  el.className = "conn-dot ok";
+  el.setAttribute("aria-label", "Connected");
+  el.title = "Connected";
 });
 socket.on("disconnect", () => {
-  $("connStatus").textContent = "disconnected";
-  $("connStatus").className = "pill bad";
+  const el = $("connStatus");
+  if (!el) return;
+  el.className = "conn-dot bad";
+  el.setAttribute("aria-label", "Disconnected");
+  el.title = "Disconnected";
 });
 
 socket.on("init", (data) => {
@@ -1030,7 +1036,7 @@ socket.on("gallery:contributed", ({ entryId, amount, rating, slot }) => {
   const spent = Math.abs(Number(amount) || 0);
   const verb = amount < 0 ? "Downvoted" : "Contributed";
   const rank = Number.isInteger(slot) ? `, now in slot ${slot}` : "";
-  const text = `${verb} ${spent} {crystal} — postcard rating is now ${rating} {crystal}${rank}.`;
+  const text = `${verb} ${spent} {crystal} - postcard rating is now ${rating} {crystal}${rank}.`;
   setMsg($("galleryMsg"), text, "ok");
   if (selectedGalleryEntryId === entryId && $("galleryPostcardMsg")) {
     setMsg($("galleryPostcardMsg"), text, "ok");
@@ -2255,9 +2261,9 @@ function refreshCassetteUI() {
   if (statusEl) {
     statusEl.textContent =
       cassetteStatus === "playing"
-        ? `Playing — ${currentCassetteTrack().title}`
+        ? `Playing - ${currentCassetteTrack().title}`
         : cassetteStatus === "paused"
-          ? `Paused — ${currentCassetteTrack().title}`
+          ? `Paused - ${currentCassetteTrack().title}`
           : "Stopped";
     statusEl.dataset.status = cassetteStatus;
   }
@@ -2698,7 +2704,7 @@ function submitPocketCardToGallery(slot) {
   }
   const active = Number(galleryState?.activeCount);
   if (Number.isFinite(active) && active >= gallerySlotCount()) {
-    setMsg($("galleryMsg"), "The Art Gallery is full (99 pedestals) — try again after a postcard expires.", "error");
+    setMsg($("galleryMsg"), "The Art Gallery is full (99 pedestals) - try again after a postcard expires.", "error");
     return;
   }
   if (card.gradeRating != null) {
@@ -2774,12 +2780,12 @@ function renderGallerySubmitPanel() {
   if (full) {
     setTextWithIcons(
       info,
-      `The gallery is full (${active} / ${totalSlots} pedestals) — try again after a postcard expires.`
+      `The gallery is full (${active} / ${totalSlots} pedestals) - try again after a postcard expires.`
     );
   } else {
     setTextWithIcons(
       info,
-      `Submit a pocketed postcard for ${cost} {crystal} — the crystals seed its rating and it stays on display for ${galleryGradingDays()} days of grading. You have ${crystals} {crystal}.`
+      `Submit a pocketed postcard for ${cost} {crystal} - the crystals seed its rating and it stays on display for ${galleryGradingDays()} days of grading. You have ${crystals} {crystal}.`
     );
   }
   updateGalleryDeliveryChoiceUI();
@@ -3979,7 +3985,7 @@ function makeCancelledStampCard(collectible) {
   if (!meta) return card;
   const stampEl = makeStampElement(meta, { showName: true, showStars: true });
   card.appendChild(stampEl);
-  card.title = `${meta.name} — cancelled stamp collectible (cannot be used to mail postcards)`;
+  card.title = `${meta.name} - cancelled stamp collectible (cannot be used to mail postcards)`;
   card.setAttribute("aria-label", `${meta.name}, cancelled stamp collectible`);
   makeCancelledLinesCanvas(collectible.cancel).then((canvas) => {
     stampEl.appendChild(canvas);
@@ -3994,7 +4000,7 @@ function makePostcardFlipElement(card, { altPrefix = "Postcard", wrapperClass = 
   imgWrap.setAttribute("role", "button");
   imgWrap.tabIndex = 0;
   imgWrap.setAttribute("aria-pressed", isFlipped ? "true" : "false");
-  imgWrap.setAttribute("aria-label", `Postcard by ${card.fromName || "Unknown"} — click to flip between art and postage sides`);
+  imgWrap.setAttribute("aria-label", `Postcard by ${card.fromName || "Unknown"} - click to flip between art and postage sides`);
   imgWrap.title = "Click to flip between art and postage sides";
   const flipper = document.createElement("div");
   flipper.className = "pocket-card-flipper";
@@ -4705,7 +4711,7 @@ function refreshPostageUI() {
     if (entries.length === 0) {
       const empty = document.createElement("div");
       empty.className = "muted small";
-      empty.textContent = "No stamps yet — visit the Post Office to buy packs.";
+      empty.textContent = "No stamps yet - visit the Post Office to buy packs.";
       grid.appendChild(empty);
     } else {
       for (const stamp of entries) {
@@ -4733,7 +4739,7 @@ function refreshPostageUI() {
     if (valid.length === 0) {
       const empty = document.createElement("div");
       empty.className = "muted small";
-      empty.textContent = "No cancelled stamps yet — lift stamps from postcards in your Pocket.";
+      empty.textContent = "No cancelled stamps yet - lift stamps from postcards in your Pocket.";
       cancelledGrid.appendChild(empty);
     } else {
       for (const item of valid) {
@@ -4798,11 +4804,11 @@ function renderAffixedStamp() {
   }
   const topHistory = hasHistory ? history[history.length - 1] : null;
   slot.title = meta
-    ? `Affixed: ${meta.name} — click to change`
+    ? `Affixed: ${meta.name} - click to change`
     : topHistory
-      ? `Previous stamp cancelled: ${topHistory.name} — click to affix a new stamp`
+      ? `Previous stamp cancelled: ${topHistory.name} - click to affix a new stamp`
       : hasCancel
-        ? "Cancelled postage marks — click to affix a new stamp"
+        ? "Cancelled postage marks - click to affix a new stamp"
         : "Choose a stamp";
   const summary = $("affixStampSummary");
   if (summary) {
@@ -4917,7 +4923,7 @@ function renderStampModal() {
       action.className = "stamp-lift-action";
       action.textContent = canAfford
         ? "Lift Stamp (100 RP)"
-        : "Lift Stamp — need 100 RP";
+        : "Lift Stamp - need 100 RP";
       btn.appendChild(action);
       btn.addEventListener("click", () => {
         if (btn.disabled || stampModalBusy || !reusedPocketCard?.letterId) return;
@@ -4949,7 +4955,7 @@ function renderStampModal() {
     empty.className = "muted small";
     empty.textContent = totalStackCount > 0
       ? "No stamps in your inventory to affix."
-      : "No stamps yet — visit the Post Office to buy packs.";
+      : "No stamps yet - visit the Post Office to buy packs.";
     grid.appendChild(empty);
     return;
   }
@@ -5513,7 +5519,7 @@ function buildPalette() {
     b.className = "color-swatch";
     b.dataset.color = c;
     b.style.background = c;
-    b.title = `${c} — left click: foreground, right click: background`;
+    b.title = `${c} - left click: foreground, right click: background`;
     b.addEventListener("click", () => setFgColor(c));
     b.addEventListener("contextmenu", (e) => {
       e.preventDefault();
@@ -6144,30 +6150,56 @@ class MainScene extends Phaser.Scene {
     this.applyServerTrainState(trainState);
   }
 
+  mapZoomValue() {
+    return Math.max(1, Number(this.mapZoom) || 1);
+  }
+
+  labelWorldSize(label) {
+    if (!label) return { w: 0, h: 0 };
+    const w = Number(label.getData?.("mapW"));
+    const h = Number(label.getData?.("mapH"));
+    if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      return { w, h };
+    }
+    return { w: Number(label.width) || 0, h: Number(label.height) || 0 };
+  }
+
   fitCamera() {
     const cam = this.cameras.main;
     const w = this.level?.pxWid || 416;
     const h = this.level?.pxHei || 288;
     const vw = this.scale.width || window.innerWidth || 900;
     const vh = this.scale.height || window.innerHeight || 660;
-    // Keep the pixel-art world at its native 1:1 scale (no upscaling) so
-    // tiles, trees and building labels render without scaled artifacts.
-    const zoom = 1;
     const panel = document.querySelector(".game-panel");
     const rect = panel ? panel.getBoundingClientRect() : null;
     const area =
       rect && rect.width > 0 && rect.height > 0
         ? { x: rect.left, y: rect.top, w: rect.width, h: rect.height }
         : { x: 0, y: 0, w: vw, h: vh };
+    const fit = Math.min(area.w / w, area.h / h);
+    // Integer camera zoom fills the play area while keeping every art pixel
+    // mapped to a uniform block of screen pixels (no fractional-scale distortion).
+    const zoom = Math.max(1, Math.round(fit));
+    const zoomChanged = zoom !== this.mapZoom;
+    this.mapZoom = zoom;
     cam.setZoom(zoom);
     cam.centerOn(w / 2, h / 2);
     // Shift the view so the world center sits in the middle of the left
     // 2/3 game column instead of the middle of the full-bleed canvas.
     const targetX = area.x + area.w / 2;
     const targetY = area.y + area.h / 2;
-    cam.scrollX += (vw / 2 - targetX) / zoom;
-    cam.scrollY += (vh / 2 - targetY) / zoom;
-    if (selectedStationId != null) scheduleBuildingPopupPosition();
+    cam.scrollX = Math.round(cam.scrollX + (vw / 2 - targetX) / zoom);
+    cam.scrollY = Math.round(cam.scrollY + (vh / 2 - targetY) / zoom);
+    if (zoomChanged && this.ready) {
+      this.renderStations();
+      this.renderPeople();
+      if (selectedStationId != null) {
+        this.highlightStation(selectedStationId);
+        scheduleBuildingPopupPosition();
+      }
+    } else if (selectedStationId != null) {
+      scheduleBuildingPopupPosition();
+    }
   }
 
   // Pixel-art station dots with a chunky outline (no anti-aliased strokes).
@@ -6284,8 +6316,7 @@ class MainScene extends Phaser.Scene {
     const geom = stationGeometry(this.trackPath, s);
     const fx = this.add
       .sprite(geom.bx, geom.by, "station-explosion", 0)
-      .setDepth(1800)
-      .setScale(2);
+      .setDepth(1800);
     fx.play("station-explode");
     fx.once("animationcomplete", () => fx.destroy());
   }
@@ -6480,7 +6511,8 @@ class MainScene extends Phaser.Scene {
         rider.sprite.setPosition(x, y);
         const wx = van.container.x + x;
         const wy = van.container.y + y;
-        const pos = pickLabelPosition(wx, wy, rider.label.width, rider.label.height, placed);
+        const dims = this.labelWorldSize(rider.label);
+        const pos = pickLabelPosition(wx, wy, dims.w, dims.h, placed);
         rider.label.setPosition(pos.x - van.container.x, pos.y - van.container.y);
       });
     }
@@ -6627,18 +6659,23 @@ class MainScene extends Phaser.Scene {
       // Name tags are scene-level objects on the topmost layer so they're never
       // covered by station dots/labels or the train.
       const isSelf = !!me && person.id === me.id;
+      const zoom = this.mapZoomValue();
       const label = this.add.text(px, py, person.name || "Player", {
         fontFamily: "Astonpoliz, sans-serif",
-        fontSize: "8px",
-        fontStyle: "bold",
+        fontSize: `${8 * zoom}px`,
+        fontStyle: "normal",
         color: "#291814",
         backgroundColor: isSelf ? "#00e436" : "#fff1e8",
-        padding: { x: 2, y: 1 },
+        padding: { x: 2 * zoom, y: 1 * zoom },
       });
       label.setOrigin(0.5, 0.5);
       label.setResolution(1);
+      label.setData("mapW", label.width / zoom);
+      label.setData("mapH", label.height / zoom);
+      label.setScale(1 / zoom);
       label.setDepth(2000);
-      const pos = pickLabelPosition(px, py, label.width, label.height, placedLabelRects);
+      const dims = this.labelWorldSize(label);
+      const pos = pickLabelPosition(px, py, dims.w, dims.h, placedLabelRects);
       label.setPosition(pos.x, pos.y);
       this.peopleNodes.push({
         container: c,
@@ -6664,16 +6701,20 @@ class MainScene extends Phaser.Scene {
       const frame = row * 8 + col;
       const sprite = this.add.sprite(0, 0, "villagers", frame).setOrigin(0.5, 0.5);
       const isSelf = !!me && person.id === me.id;
+      const zoom = this.mapZoomValue();
       const label = this.add.text(0, 0, person.name || "Player", {
         fontFamily: "Astonpoliz, sans-serif",
-        fontSize: "8px",
-        fontStyle: "bold",
+        fontSize: `${8 * zoom}px`,
+        fontStyle: "normal",
         color: "#291814",
         backgroundColor: isSelf ? "#00e436" : "#fff1e8",
-        padding: { x: 2, y: 1 },
+        padding: { x: 2 * zoom, y: 1 * zoom },
       });
       label.setOrigin(0.5, 0.5);
       label.setResolution(1);
+      label.setData("mapW", label.width / zoom);
+      label.setData("mapH", label.height / zoom);
+      label.setScale(1 / zoom);
       van.container.add(sprite);
       van.container.add(label);
       van.riders.push({ sprite, label, person });
@@ -6686,11 +6727,12 @@ class MainScene extends Phaser.Scene {
     const rects = (this.stationLabelRects || []).slice();
     for (const n of this.peopleNodes) {
       if (n.label) {
+        const dims = this.labelWorldSize(n.label);
         rects.push({
-          x: n.label.x - n.label.width / 2,
-          y: n.label.y - n.label.height / 2,
-          w: n.label.width,
-          h: n.label.height,
+          x: n.label.x - dims.w / 2,
+          y: n.label.y - dims.h / 2,
+          w: dims.w,
+          h: dims.h,
         });
       }
     }
@@ -6703,11 +6745,12 @@ class MainScene extends Phaser.Scene {
     if (this.titleRect) placed.push(this.titleRect);
     for (const node of this.peopleNodes) {
       if (!node.label) continue;
+      const dims = this.labelWorldSize(node.label);
       const pos = pickLabelPosition(
         node.anchorX,
         node.anchorY,
-        node.label.width,
-        node.label.height,
+        dims.w,
+        dims.h,
         placed
       );
       node.label.setPosition(pos.x, pos.y);
@@ -6743,17 +6786,18 @@ class MainScene extends Phaser.Scene {
   }
 
   makeBuildingLabel(x, y, text, locationId) {
+    const zoom = this.mapZoomValue();
     const txt = this.add.text(0, 0, text, {
       fontFamily: "Astonpoliz, sans-serif",
-      fontSize: "8px",
-      fontStyle: "bold",
+      fontSize: `${8 * zoom}px`,
+      fontStyle: "normal",
       color: "#fff1e8",
-      padding: { x: 2, y: 1 },
+      padding: { x: 2 * zoom, y: 1 * zoom },
     });
     txt.setOrigin(0.5, 0.5);
     txt.setResolution(1);
-    const w = Math.ceil(txt.width) + 4;
-    const h = Math.ceil(txt.height) + 4;
+    const w = Math.ceil(txt.width) + 4 * zoom;
+    const h = Math.ceil(txt.height) + 4 * zoom;
     const wood = this.add.tileSprite(0, 0, w, h, "ui-label-wood").setOrigin(0.5, 0.5);
     wood.tilePositionX = Math.abs(Math.round(x * 7)) % 256;
     wood.tilePositionY = Math.abs(Math.round(y * 11)) % 256;
@@ -6799,7 +6843,10 @@ class MainScene extends Phaser.Scene {
     const hit = this.add.zone(0, 0, w, h).setOrigin(0.5, 0.5);
     if (locationId != null) this.bindLocationClick(hit, locationId);
     const label = this.add.container(x, y, [wood, trim, hit, txt]);
-    label.setSize(w, h);
+    label.setData("mapW", w / zoom);
+    label.setData("mapH", h / zoom);
+    label.setScale(1 / zoom);
+    label.setSize(w / zoom, h / zoom);
     label.setDepth(1900);
     label.once("destroy", () => {
       if (this.textures.exists(trimKey)) this.textures.remove(trimKey);
@@ -7495,6 +7542,7 @@ function startPhaser() {
     height: Math.max(240, container?.clientHeight || 660),
     backgroundColor: "#00b543", // PICO-8 emerald
     pixelArt: true,
+    antialias: false,
     roundPixels: true,
     scene: [MainScene],
     scale: {

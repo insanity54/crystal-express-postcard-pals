@@ -2986,7 +2986,7 @@ io.on("connection", (socket) => {
     expireGalleryEntries();
     const now = gameNow();
     if (sortedGalleryEntries(now).length >= GALLERY_SLOTS) {
-      return socket.emit("error:msg", "The Art Gallery is full (99 pedestals) — try again after a postcard expires");
+      return socket.emit("error:msg", "The Art Gallery is full (99 pedestals) - try again after a postcard expires");
     }
     const pocketSlot = Number(slot);
     if (!Number.isInteger(pocketSlot) || pocketSlot < 0 || pocketSlot >= POCKET_SLOTS) {
@@ -3076,7 +3076,7 @@ io.on("connection", (socket) => {
     const p = socketPlayer(socket);
     const person = people.get(p.id);
     if (!person) return socket.emit("error:msg", "Player not found");
-    if (person.aboard) return socket.emit("error:msg", "You're on the train — wait until you arrive to send postcards");
+    if (person.aboard) return socket.emit("error:msg", "You're on the train - wait until you arrive to send postcards");
     if (!imageData || typeof imageData !== "string" || imageData.length < 50) {
       return socket.emit("error:msg", "Draw a postcard first");
     }
@@ -3130,7 +3130,7 @@ io.on("connection", (socket) => {
       if (p.postcards < 1) return socket.emit("error:msg", "You are out of postcards!");
       p.postcards -= 1;
     }
-    // Sending a postcard costs no crystals — the affixed stamp is consumed instead.
+    // Sending a postcard costs no crystals - the affixed stamp is consumed instead.
     p.stamps[stamp.id] = have - 1;
     setStampCount(p.id, stamp.id, have - 1);
     // Reused pocket postcards keep all previous stamps and cancellation marks;
