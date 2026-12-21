@@ -2561,6 +2561,7 @@ io.on("connection", (socket) => {
       return socket.emit("error:msg", `Not enough crystals (need ${pack.costCrystals})`);
     }
     const rarities = POSTAGE.rarities.filter((r) => (stampsByRarity.get(r.id) || []).length > 0);
+    const rarityRank = new Map(rarities.map((r, i) => [r.id, i]));
     const totalWeight = rarities.reduce((sum, r) => sum + r.weight, 0);
     const rollOne = (): StampDef => {
       let roll = Math.random() * totalWeight;
@@ -2583,17 +2584,24 @@ io.on("connection", (socket) => {
       gained.push(stamp.id);
       p.stamps[stamp.id] = (p.stamps[stamp.id] || 0) + 1;
     }
+    const ordered = gained
+      .slice()
+      .sort(
+        (a, b) =>
+          (rarityRank.get(stampById.get(a)?.rarity || "") ?? rarities.length) -
+          (rarityRank.get(stampById.get(b)?.rarity || "") ?? rarities.length)
+      );
     if (!Array.isArray(p.stampOrder)) p.stampOrder = [];
     if (p.stampOrder.length > 0) {
-      for (const sid of new Set(gained)) {
+      for (const sid of new Set(ordered)) {
         if (!p.stampOrder.includes(sid)) p.stampOrder.push(sid);
       }
     }
     // persist each stamp count
-    for (const sid of new Set(gained)) setStampCount(p.id, sid, p.stamps[sid] || 0);
+    for (const sid of new Set(ordered)) setStampCount(p.id, sid, p.stamps[sid] || 0);
     savePlayer(p);
     socket.emit("player:update", p);
-    socket.emit("postage:result", { packId: pack.id, stamps: gained, crystals: p.crystals });
+    socket.emit("postage:result", { packId: pack.id, stamps: ordered, crystals: p.crystals });
   });
 
   socket.on("postage:reorder", ({ kind, ids }: { kind?: string; ids?: unknown } = {}) => {

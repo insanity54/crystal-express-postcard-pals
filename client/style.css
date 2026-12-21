@@ -2855,6 +2855,92 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .cassette-now-playing { line-height: 1.4; }
 
+/* Post Office pack opening ceremony */
+.pack-opening-backdrop {
+  display: none;
+  z-index: 6500;
+  background: rgba(17, 29, 53, 0.94);
+}
+.pack-opening-card {
+  width: min(430px, 100%);
+  overflow: hidden;
+  border: 3px solid var(--p-dk-brown);
+  border-radius: 10px;
+  background: var(--p-dk-blue);
+  box-shadow: inset 0 0 0 2px var(--p-yellow), 0 8px 0 var(--p-black), 0 14px 28px rgba(0, 0, 0, 0.5);
+}
+.pack-opening-title {
+  padding: 10px 14px;
+  border-bottom: 2px solid var(--p-black);
+  background: var(--p-dk-brown);
+  color: var(--p-yellow);
+  font-size: 15px;
+  font-weight: 800;
+  text-align: center;
+  text-shadow: 1px 1px 0 var(--p-black);
+}
+.pack-opening-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: min(350px, 55vh);
+  min-height: 250px;
+  overflow: hidden;
+  background: var(--p-navy);
+}
+.pack-opening-burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  width: min(92%, 330px);
+  height: auto;
+  max-height: 100%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+.pack-opening-stamp {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform-origin: center center;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.pack-opening-stamp .stamp { width: clamp(132px, 45%, 188px); }
+.pack-opening-stamp.revealing {
+  animation: pack-stamp-flight 850ms cubic-bezier(0.16, 0.84, 0.32, 1) both;
+}
+@keyframes pack-stamp-flight {
+  0% {
+    opacity: 0;
+    transform: translate(var(--pack-start-x, 0px), var(--pack-start-y, 0px)) scale(0.3) rotate(var(--pack-start-rot, 300deg));
+  }
+  12% { opacity: 1; }
+  78% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1.06) rotate(var(--pack-wobble, 5deg));
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+}
+.pack-opening-footer {
+  display: flex;
+  justify-content: center;
+  padding: 10px 14px 15px;
+  background: var(--p-dk-blue);
+}
+.pack-opening-footer .btn { min-width: 136px; }
+
 @media (max-width: 820px) {
   #app {
     height: 100vh;

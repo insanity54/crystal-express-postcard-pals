@@ -57,6 +57,8 @@ let pocketingPostcard = false;
 let pocketFlippedLetters = new Set();
 let letterViewerFlipped = false;
 let idAppearanceDraft = null;
+let packOpeningState = null;
+let packBurstFrameImages = null;
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
 const POSTCARD_DAMAGED_MSG = "This postcard is damaged and unfit to send through the mail.";
@@ -938,6 +940,7 @@ socket.on("postage:result", ({ packId, stamps, crystals }) => {
   const label = pack ? pack.name : "Postage pack";
   const shown = names.length > 12 ? names.slice(0, 12).concat([`+${names.length - 12} more (see inventory above)`]) : names;
   setMsg($("postageMsg"), `${label} opened (${crystals} {crystal} left): ${shown.join(", ")}`, "ok");
+  openPackOpeningModal(pack, stamps);
 });
 
 socket.on("postage:catalog", (catalog) => {
@@ -1663,6 +1666,10 @@ $("letterCard")?.addEventListener("keydown", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if ($("packOpeningModal")?.style.display === "flex") {
+    closePackOpeningModal();
+    return;
+  }
   if (pendingPocketRecycle) {
     cancelPendingPocketRecycle();
     return;
@@ -3720,6 +3727,166 @@ function makeStampElement(stamp, { count = null, showName = false, showStars = f
   }
   return div;
 }
+
+const PACK_BURST_FRAME_COUNT = 60;
+const PACK_BURST_DURATION_MS = 950;
+const PACK_STAMP_FLIGHT_MS = 850;
+
+function packBurstFrameSrc(index) {
+  return `/assets/starburst/burst${String(index + 1).padStart(4, "0")}.png`;
+}
+
+function preloadPackBurstFrames() {
+  if (packBurstFrameImages) return;
+  packBurstFrameImages = [];
+  for (let i = 0; i < PACK_BURST_FRAME_COUNT; i++) {
+    const img = new Image();
+    img.src = packBurstFrameSrc(i);
+    packBurstFrameImages.push(img);
+  }
+}
+
+function packRarityRank(stampId) {
+  const meta = stampMeta(stampId);
+  const idx = RARITY_ORDER.indexOf(meta?.rarity);
+  return idx >= 0 ? idx : RARITY_ORDER.length;
+}
+
+function closePackOpeningModal() {
+  const state = packOpeningState;
+  if (state) {
+    if (state.raf) cancelAnimationFrame(state.raf);
+    if (state.finishTimer) clearTimeout(state.finishTimer);
+  }
+  packOpeningState = null;
+  const modal = $("packOpeningModal");
+  if (modal) modal.style.display = "none";
+  const stampWrap = $("packOpeningStamp");
+  if (stampWrap) {
+    stampWrap.classList.remove("revealing");
+    stampWrap.innerHTML = "";
+    stampWrap.onanimationend = null;
+  }
+  const burst = $("packOpeningBurst");
+  if (burst) burst.style.display = "none";
+  const nextBtn = $("btnPackNext");
+  if (nextBtn) nextBtn.disabled = true;
+}
+
+function openPackOpeningModal(pack, stamps) {
+  const ordered = (Array.isArray(stamps) ? stamps : [])
+    .map((id, index) => ({ id, index }))
+    .sort((a, b) => packRarityRank(a.id) - packRarityRank(b.id) || a.index - b.index)
+    .map((item) => item.id);
+  if (ordered.length === 0) return;
+  closePackOpeningModal();
+  preloadPackBurstFrames();
+  packOpeningState = {
+    pack,
+    stamps: ordered,
+    index: 0,
+    raf: 0,
+    finishTimer: 0,
+    token: 0,
+    lastFrame: 0,
+  };
+  const title = $("packOpeningTitle");
+  if (title) title.textContent = pack?.name || "Postage Pack";
+  const modal = $("packOpeningModal");
+  if (modal) modal.style.display = "flex";
+  const nextBtn = $("btnPackNext");
+  if (nextBtn) {
+    nextBtn.disabled = true;
+    nextBtn.textContent = "Next";
+  }
+  playPackOpeningReveal();
+}
+
+function playPackOpeningReveal() {
+  const state = packOpeningState;
+  if (!state) return;
+  if (state.raf) {
+    cancelAnimationFrame(state.raf);
+    state.raf = 0;
+  }
+  if (state.finishTimer) {
+    clearTimeout(state.finishTimer);
+    state.finishTimer = 0;
+  }
+  state.token += 1;
+  const token = state.token;
+  const stampId = state.stamps[state.index];
+  const meta = stampMeta(stampId);
+  const burst = $("packOpeningBurst");
+  const stampWrap = $("packOpeningStamp");
+  const nextBtn = $("btnPackNext");
+  if (!stampWrap) return;
+  if (nextBtn) nextBtn.disabled = true;
+  stampWrap.classList.remove("revealing");
+  stampWrap.innerHTML = "";
+  if (!meta) {
+    if (nextBtn) nextBtn.disabled = false;
+    return;
+  }
+  stampWrap.appendChild(makeStampElement(meta, { showName: true, showStars: true }));
+  const angle = Math.random() * Math.PI * 2;
+  const distance = 210 + Math.random() * 110;
+  const startX = Math.round(Math.cos(angle) * distance);
+  const startY = Math.round(Math.sin(angle) * distance);
+  const spinDir = Math.random() < 0.5 ? -1 : 1;
+  const startRot = spinDir * (220 + Math.floor(Math.random() * 300));
+  const wobble = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.floor(Math.random() * 7));
+  stampWrap.style.setProperty("--pack-start-x", `${startX}px`);
+  stampWrap.style.setProperty("--pack-start-y", `${startY}px`);
+  stampWrap.style.setProperty("--pack-start-rot", `${startRot}deg`);
+  stampWrap.style.setProperty("--pack-wobble", `${wobble}deg`);
+  void stampWrap.offsetWidth;
+  stampWrap.classList.add("revealing");
+  if (burst) {
+    burst.style.display = "block";
+    burst.src = packBurstFrameSrc(0);
+    state.lastFrame = 0;
+    const startTime = performance.now();
+    const animateBurst = (now) => {
+      if (!packOpeningState || packOpeningState !== state || state.token !== token) return;
+      const progress = Math.max(0, Math.min(1, (now - startTime) / PACK_BURST_DURATION_MS));
+      const frame = Math.max(
+        0,
+        Math.min(PACK_BURST_FRAME_COUNT - 1, Math.floor(progress * PACK_BURST_FRAME_COUNT))
+      );
+      if (frame !== state.lastFrame) {
+        state.lastFrame = frame;
+        burst.src = packBurstFrameSrc(frame);
+      }
+      if (progress < 1) state.raf = requestAnimationFrame(animateBurst);
+      else state.raf = 0;
+    };
+    state.raf = requestAnimationFrame(animateBurst);
+  }
+  const finishReveal = () => {
+    if (!packOpeningState || packOpeningState !== state || state.token !== token) return;
+    if (state.finishTimer) {
+      clearTimeout(state.finishTimer);
+      state.finishTimer = 0;
+    }
+    stampWrap.onanimationend = null;
+    if (nextBtn) nextBtn.disabled = false;
+  };
+  stampWrap.onanimationend = finishReveal;
+  state.finishTimer = setTimeout(finishReveal, PACK_STAMP_FLIGHT_MS + 180);
+}
+
+$("btnPackNext")?.addEventListener("click", () => {
+  const state = packOpeningState;
+  const nextBtn = $("btnPackNext");
+  if (!state || (nextBtn && nextBtn.disabled)) return;
+  if (state.index < state.stamps.length - 1) {
+    state.index += 1;
+    playPackOpeningReveal();
+  } else {
+    closePackOpeningModal();
+  }
+});
 
 function renderPostagePacks() {
   const wrap = $("postagePacks");
