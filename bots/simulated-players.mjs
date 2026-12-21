@@ -175,14 +175,9 @@ function startBot(index) {
 
   async function topUpCrystals(minCrystals) {
     if (!state.player || state.player.crystals >= minCrystals) return;
-    log(`low on crystals (${state.player.crystals}, need ${minCrystals}) — using prototype shop stub`);
-    const res = await fetch(`${GAME_URL}/api/btcpay/create-invoice`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ packId: "p300", playerId: state.player.id }),
-    });
-    if (!res.ok) throw new Error(`crystal top-up failed: HTTP ${res.status}`);
-    await waitFor(() => state.player && state.player.crystals >= minCrystals, 5000, "crystal top-up");
+    throw new Error(
+      `not enough crystals (${state.player.crystals}, need ${minCrystals}); simulated bots do not create real BTCPay invoices`
+    );
   }
 
   async function buyPack() {
@@ -347,23 +342,23 @@ function startBot(index) {
 
         if (ownedStamps().length === 0) {
           if (state.myPerson.stationId !== POST_OFFICE_ID) {
-            log(`— cycle ${cycle}: earn a ticket to visit the Post Office —`);
+            log(`- cycle ${cycle}: earn a ticket to visit the Post Office -`);
             await earnTicket();
-            log(`— cycle ${cycle}: ride the train to the Post Office —`);
+            log(`- cycle ${cycle}: ride the train to the Post Office -`);
             await travelTo(POST_OFFICE_ID);
           }
-          log(`— cycle ${cycle}: buy a postage pack —`);
+          log(`- cycle ${cycle}: buy a postage pack -`);
           await buyPack();
         }
 
-        log(`— cycle ${cycle}: draw & send a postcard —`);
+        log(`- cycle ${cycle}: draw & send a postcard -`);
         await sendPostcard();
         await sleep(200 + randInt(500));
 
-        log(`— cycle ${cycle}: earn a ticket —`);
+        log(`- cycle ${cycle}: earn a ticket -`);
         await earnTicket();
 
-        log(`— cycle ${cycle}: ride the train —`);
+        log(`- cycle ${cycle}: ride the train -`);
         await rideTrain();
         await sleep(400 + randInt(900));
       } catch (err) {
@@ -380,7 +375,7 @@ console.log(`[sim-players] starting ${BOT_COUNT} lightweight socket bot(s) again
 for (let i = 0; i < BOT_COUNT; i++) startBot(i);
 
 const shutdown = (signal) => {
-  console.log(`\n[sim-players] ${signal} received — stopping bots`);
+  console.log(`\n[sim-players] ${signal} received - stopping bots`);
   process.exit(0);
 };
 process.on("SIGINT", () => shutdown("SIGINT"));

@@ -1,8 +1,8 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Server, type Socket } from "socket.io";
 import { readFileSync, existsSync, statSync, mkdirSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { buildTrackPathFromLdtk, type TrackPath } from "../client/track.js";
 
@@ -78,6 +78,29 @@ const MAX_POSTAGE_DESIGNS = 999;
 const DESIGN_DECLINED_MSG = "The Post Office declined to purchase this design.";
 const DESIGN_LIMIT_MSG =
   "Thank you for the artwork you’ve created for our stamp program. We’ve greatly appreciated your contribution. At this time, we won’t be commissioning additional artwork, as our current plans and needs have changed.. We're grateful for the work we've done together and wish you all the best. Sincerely, The Post Office.";
+
+// --- BTCPay Server (crystal packs) ---
+const BTCPAY_URL = (process.env.BTCPAY_URL || "https://btcpayserver.grimtech.net").replace(/\/+$/, "");
+const BTCPAY_STORE_ID =
+  process.env.BTCPAY_STORE_ID || "J2ShxwQEDM5qB3EbQfSZLzhpN3WwZ77P2thY4RwrYfcm";
+const BTCPAY_API_KEY = (process.env.BTCPAY_API_KEY || "").trim();
+const BTCPAY_WEBHOOK_SECRET = (process.env.BTCPAY_WEBHOOK_SECRET || "").trim();
+const BTCPAY_POLL_MS = Math.max(5_000, Number(process.env.BTCPAY_POLL_MS || 60_000) || 60_000);
+const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.APP_URL || "").replace(/\/+$/, "");
+
+type CrystalPack = {
+  id: string;
+  crystals: number;
+  amount: string;
+  currency: string;
+  label: string;
+};
+
+const CRYSTAL_PACKS: Record<string, CrystalPack> = {
+  p300: { id: "p300", crystals: 300, amount: "1.00", currency: "USD", label: "Pocket Pack" },
+  p3000: { id: "p3000", crystals: 3000, amount: "5.00", currency: "USD", label: "Conductor Pack" },
+  p30000: { id: "p30000", crystals: 30000, amount: "25.00", currency: "USD", label: "Rail Baron Pack" },
+};
 
 // --- Config ---
 const CRYSTAL_COST_LETTER = 48;
@@ -1031,6 +1054,27 @@ db.exec(`
     status TEXT NOT NULL,
     released_letter_id TEXT
   );
+  CREATE TABLE IF NOT EXISTS btcpay_invoices (
+    order_id TEXT PRIMARY KEY,
+    btcpay_invoice_id TEXT,
+    store_id TEXT NOT NULL,
+    player_id TEXT NOT NULL,
+    pack_id TEXT NOT NULL,
+    crystals INTEGER NOT NULL,
+    amount TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    checkout_link TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    monitoring_expires_at INTEGER,
+    settled_at INTEGER,
+    credited_at INTEGER
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_btcpay_invoices_invoice_id
+    ON btcpay_invoices(btcpay_invoice_id);
+  CREATE INDEX IF NOT EXISTS idx_btcpay_invoices_pending
+    ON btcpay_invoices(status, monitoring_expires_at);
 `);
 
 // Additive migrations (never drops/rewrites existing data): add new metadata columns if missing.
@@ -1169,6 +1213,23 @@ type ClubhousePostRow = {
   status: string;
   released_letter_id: string | null;
 };
+type BtcpayInvoiceRow = {
+  order_id: string;
+  btcpay_invoice_id: string | null;
+  store_id: string;
+  player_id: string;
+  pack_id: string;
+  crystals: number;
+  amount: string;
+  currency: string;
+  checkout_link: string;
+  status: string;
+  created_at: number;
+  expires_at: number | null;
+  monitoring_expires_at: number | null;
+  settled_at: number | null;
+  credited_at: number | null;
+};
 
 const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
 const insertPlayerStmt = db.query(
@@ -1234,6 +1295,26 @@ const upsertClubhousePostStmt = db.query(
 const getWorldStmt = db.query("SELECT value FROM world_state WHERE key = ?");
 const setWorldStmt = db.query(
   "INSERT INTO world_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+);
+const insertBtcpayInvoiceStmt = db.query(
+  `INSERT INTO btcpay_invoices (order_id, btcpay_invoice_id, store_id, player_id, pack_id, crystals, amount, currency, checkout_link, status, created_at, expires_at, monitoring_expires_at, settled_at, credited_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`
+);
+const getBtcpayInvoiceStmt = db.query("SELECT * FROM btcpay_invoices WHERE order_id = ?");
+const getBtcpayInvoiceByApiIdStmt = db.query(
+  "SELECT * FROM btcpay_invoices WHERE btcpay_invoice_id = ?"
+);
+const updateBtcpayInvoiceStateStmt = db.query(
+  "UPDATE btcpay_invoices SET status = ?, expires_at = ?, monitoring_expires_at = ? WHERE order_id = ?"
+);
+const creditBtcpayInvoiceStmt = db.query(
+  "UPDATE btcpay_invoices SET status = 'Settled', settled_at = COALESCE(settled_at, ?), credited_at = ? WHERE order_id = ? AND credited_at IS NULL"
+);
+const addPlayerCrystalsStmt = db.query(
+  "UPDATE players SET crystals = crystals + ? WHERE id = ?"
+);
+const pendingBtcpayInvoicesStmt = db.query(
+  "SELECT * FROM btcpay_invoices WHERE credited_at IS NULL AND btcpay_invoice_id IS NOT NULL AND status != 'Invalid' AND (monitoring_expires_at IS NULL OR monitoring_expires_at > ?) ORDER BY created_at ASC"
 );
 {
   const row = getWorldStmt.get("time_offset_ms") as { value: string } | null;
@@ -2446,6 +2527,224 @@ function tick() {
 
 setInterval(tick, 100);
 
+// --- BTCPay Server integration ---
+type BtcpayInvoiceApi = {
+  id?: string;
+  storeId?: string;
+  amount?: string;
+  currency?: string;
+  status?: string;
+  checkoutLink?: string;
+  expirationTime?: number;
+  monitoringExpiration?: number;
+};
+
+const invoiceSyncInFlight = new Map<string, Promise<BtcpayInvoiceRow | null>>();
+
+async function btcpayRequest(path: string, method = "GET", body?: unknown): Promise<any> {
+  if (!BTCPAY_API_KEY) throw new Error("BTCPay API key is not configured");
+  const res = await fetch(`${BTCPAY_URL}/api/v1${path}`, {
+    method,
+    headers: {
+      Authorization: `token ${BTCPAY_API_KEY}`,
+      Accept: "application/json",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`BTCPay HTTP ${res.status}: ${text.slice(0, 300)}`);
+  }
+  return await res.json();
+}
+
+function createBtcpayInvoice(input: {
+  pack: CrystalPack;
+  playerId: string;
+  orderId: string;
+  redirectURL: string;
+}): Promise<BtcpayInvoiceApi> {
+  return btcpayRequest(
+    `/stores/${encodeURIComponent(BTCPAY_STORE_ID)}/invoices`,
+    "POST",
+    {
+      amount: input.pack.amount,
+      currency: input.pack.currency,
+      metadata: {
+        orderId: input.orderId,
+        playerId: input.playerId,
+        packId: input.pack.id,
+        crystals: String(input.pack.crystals),
+        itemDesc: `${input.pack.label} - ${input.pack.crystals} crystals`,
+      },
+      checkout: {
+        speedPolicy: "MediumSpeed",
+        redirectURL: input.redirectURL,
+        redirectAutomatically: true,
+        defaultLanguage: "en",
+      },
+    }
+  );
+}
+
+function fetchBtcpayInvoice(apiInvoiceId: string): Promise<BtcpayInvoiceApi> {
+  return btcpayRequest(
+    `/stores/${encodeURIComponent(BTCPAY_STORE_ID)}/invoices/${encodeURIComponent(apiInvoiceId)}`
+  );
+}
+
+function applyInvoiceCredit(row: BtcpayInvoiceRow, settledAtMs: number): boolean {
+  const creditTx = db.transaction(
+    (orderId: string, playerId: string, crystals: number, settledAt: number) => {
+      const invoiceChange = creditBtcpayInvoiceStmt.run(settledAt, Date.now(), orderId);
+      if (invoiceChange.changes === 0) return false;
+      const playerChange = addPlayerCrystalsStmt.run(crystals, playerId);
+      if (playerChange.changes === 0) {
+        throw new Error(`Player not found while crediting order ${orderId}`);
+      }
+      return true;
+    }
+  );
+  const applied = creditTx(row.order_id, row.player_id, row.crystals, settledAtMs);
+  if (!applied) return false;
+  const p = players.get(row.player_id);
+  if (p) {
+    p.crystals += row.crystals;
+    io.to(playerRoom(p.id)).emit("player:update", p);
+    io.to(playerRoom(p.id)).emit("btcpay:credited", {
+      orderId: row.order_id,
+      packId: row.pack_id,
+      crystals: row.crystals,
+      amount: row.amount,
+      currency: row.currency,
+      balance: p.crystals,
+    });
+  }
+  return true;
+}
+
+function syncBtcpayInvoice(orderId: string): Promise<BtcpayInvoiceRow | null> {
+  const inflight = invoiceSyncInFlight.get(orderId);
+  if (inflight) return inflight;
+  const task = (async () => {
+    const row = getBtcpayInvoiceStmt.get(orderId) as BtcpayInvoiceRow | null;
+    if (!row) return null;
+    if (row.credited_at || !row.btcpay_invoice_id || row.status === "Invalid") return row;
+    if (row.monitoring_expires_at && row.monitoring_expires_at <= Date.now()) return row;
+    try {
+      const invoice = await fetchBtcpayInvoice(row.btcpay_invoice_id);
+      const status =
+        typeof invoice.status === "string" && invoice.status ? invoice.status : row.status;
+      const expiresAt = Number.isFinite(Number(invoice.expirationTime))
+        ? Number(invoice.expirationTime) * 1000
+        : row.expires_at;
+      const monitoringExpiresAt = Number.isFinite(Number(invoice.monitoringExpiration))
+        ? Number(invoice.monitoringExpiration) * 1000
+        : row.monitoring_expires_at;
+      if (status === "Settled") {
+        applyInvoiceCredit(row, Date.now());
+      } else if (
+        status !== row.status ||
+        expiresAt !== row.expires_at ||
+        monitoringExpiresAt !== row.monitoring_expires_at
+      ) {
+        updateBtcpayInvoiceStateStmt.run(status, expiresAt, monitoringExpiresAt, row.order_id);
+      }
+    } catch (err) {
+      console.error(
+        `BTCPay invoice sync failed for ${orderId}:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+    return (getBtcpayInvoiceStmt.get(orderId) as BtcpayInvoiceRow | null) || row;
+  })().finally(() => {
+    invoiceSyncInFlight.delete(orderId);
+  });
+  invoiceSyncInFlight.set(orderId, task);
+  return task;
+}
+
+let btcpayPollBusy = false;
+async function pollPendingBtcpayInvoices(): Promise<void> {
+  if (btcpayPollBusy || !BTCPAY_API_KEY) return;
+  btcpayPollBusy = true;
+  try {
+    const rows = pendingBtcpayInvoicesStmt.all(Date.now()) as BtcpayInvoiceRow[];
+    for (const row of rows) {
+      await syncBtcpayInvoice(row.order_id);
+    }
+  } catch (err) {
+    console.error("BTCPay pending invoice poll failed:", err instanceof Error ? err.message : err);
+  } finally {
+    btcpayPollBusy = false;
+  }
+}
+
+function invoiceStatusPayload(row: BtcpayInvoiceRow) {
+  return {
+    ok: true,
+    orderId: row.order_id,
+    invoiceId: row.btcpay_invoice_id,
+    packId: row.pack_id,
+    status: row.status,
+    credited: !!row.credited_at,
+    crystals: row.crystals,
+    amount: row.amount,
+    currency: row.currency,
+    settledAt: row.settled_at,
+    creditedAt: row.credited_at,
+  };
+}
+
+function requestOrigin(req: IncomingMessage): string {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const firstHeader = (v: string | string[] | undefined) =>
+    (Array.isArray(v) ? v[0] : v || "").split(",")[0].trim();
+  const proto = firstHeader(req.headers["x-forwarded-proto"]) || "http";
+  const host = firstHeader(req.headers["x-forwarded-host"]) || req.headers.host || `localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+function readRequestBuffer(req: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    const fail = (err: Error) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    };
+    req.on("data", (chunk: Buffer | string) => {
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      size += buf.length;
+      if (size > limit) {
+        req.resume();
+        fail(new Error("request body too large"));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on("end", () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on("error", (err) => fail(err));
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  if (res.writableEnded) return;
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  res.end(JSON.stringify(payload));
+}
+
 // --- Static file server ---
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -2462,73 +2761,202 @@ const mime: Record<string, string> = {
   ".mp3": "audio/mpeg",
 };
 
-const httpServer = createServer((req, res) => {
+const httpServer = createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://localhost:${PORT}`);
+  try {
+    if (url.pathname === "/api/packs" && req.method === "GET") {
+      return sendJson(res, 200, {
+        packs: Object.values(CRYSTAL_PACKS).map((p) => ({
+          id: p.id,
+          crystals: p.crystals,
+          label: `${p.crystals} Crystals`,
+          name: p.label,
+          amount: p.amount,
+          currency: p.currency,
+        })),
+        btcpay: BTCPAY_URL,
+      });
+    }
 
-  // Minimal API for btcpay webhook / crystal packs (prototype)
-  if (url.pathname === "/api/packs") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({
-      packs: [
-        { id: "p300", crystals: 300, label: "300 Crystals" },
-        { id: "p3000", crystals: 3000, label: "3000 Crystals" },
-        { id: "p30000", crystals: 30000, label: "30000 Crystals" },
-      ],
-      btcpay: "https://btcpayserver.grimtech.net"
-    }));
-    return;
-  }
-
-  if (url.pathname === "/api/btcpay/create-invoice" && req.method === "POST") {
-    // Prototype stub: in real setup this would call BTCPayServer API to create an invoice
-    // and return a checkout link. For now return a placeholder.
-    let body = "";
-    req.on("data", (c) => (body += c));
-    req.on("end", () => {
+    if (url.pathname === "/api/btcpay/create-invoice" && req.method === "POST") {
+      const raw = (await readRequestBuffer(req, 8 * 1024)).toString("utf8");
+      let parsed: Record<string, unknown>;
       try {
-        const { packId, playerId } = JSON.parse(body || "{}");
-        const packs: Record<string, number> = { p300: 300, p3000: 3000, p30000: 30000 };
-        const crystals = packs[packId];
-        if (!crystals) {
-          res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "unknown pack" }));
-          return;
-        }
-        // STUB: auto-credit for prototype dev. Replace with real BTCPay invoice creation.
-        const p = players.get(playerId);
-        if (p) {
-          p.crystals += crystals;
-          savePlayer(p);
-          io.to(playerRoom(playerId)).emit("player:update", p);
-        }
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({
-          ok: true,
-          stub: true,
-          message: "BTCPay invoice creation stubbed in prototype. Crystals credited directly.",
-          checkoutUrl: `https://btcpayserver.grimtech.net/i/STUB-${packId}-${playerId}`,
-          credited: crystals,
-        }));
+        const value = JSON.parse(raw || "{}");
+        if (!value || typeof value !== "object") throw new Error("not an object");
+        parsed = value as Record<string, unknown>;
       } catch {
-        res.writeHead(400, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "bad request" }));
+        return sendJson(res, 400, { error: "Invalid JSON" });
       }
-    });
-    return;
-  }
+      const pack = CRYSTAL_PACKS[String(parsed.packId || "")];
+      if (!pack) return sendJson(res, 400, { error: "Unknown crystal pack" });
+      const playerId = typeof parsed.playerId === "string" ? parsed.playerId : "";
+      const player = playerId ? players.get(playerId) : undefined;
+      if (!player) return sendJson(res, 400, { error: "Player not connected" });
+      if (!BTCPAY_API_KEY) {
+        return sendJson(res, 503, { error: "BTCPay is not configured" });
+      }
+      const orderId = randomUUID();
+      const redirectURL = `${requestOrigin(req)}/?invoice=${encodeURIComponent(orderId)}`;
+      let created: BtcpayInvoiceApi;
+      try {
+        created = await createBtcpayInvoice({ pack, playerId: player.id, orderId, redirectURL });
+      } catch (err) {
+        console.error(
+          "BTCPay create invoice failed:",
+          err instanceof Error ? err.message : String(err)
+        );
+        return sendJson(res, 502, { error: "Could not create BTCPay invoice" });
+      }
+      if (
+        !created ||
+        typeof created.id !== "string" ||
+        !created.id ||
+        typeof created.checkoutLink !== "string" ||
+        !created.checkoutLink
+      ) {
+        console.error("BTCPay create invoice returned an invalid invoice");
+        return sendJson(res, 502, { error: "BTCPay returned an invalid invoice" });
+      }
+      const now = Date.now();
+      const expiresAt = Number.isFinite(Number(created.expirationTime))
+        ? Number(created.expirationTime) * 1000
+        : now + 15 * 60 * 1000;
+      const monitoringExpiresAt = Number.isFinite(Number(created.monitoringExpiration))
+        ? Number(created.monitoringExpiration) * 1000
+        : now + 24 * 60 * 60 * 1000;
+      const initialStatus =
+        typeof created.status === "string" && created.status ? created.status : "New";
+      try {
+        insertBtcpayInvoiceStmt.run(
+          orderId,
+          created.id,
+          BTCPAY_STORE_ID,
+          player.id,
+          pack.id,
+          pack.crystals,
+          pack.amount,
+          pack.currency,
+          created.checkoutLink,
+          initialStatus,
+          now,
+          expiresAt,
+          monitoringExpiresAt
+        );
+      } catch (err) {
+        console.error(
+          "Failed to persist BTCPay invoice:",
+          err instanceof Error ? err.message : String(err)
+        );
+        return sendJson(res, 500, { error: "Could not record BTCPay invoice" });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        orderId,
+        invoiceId: created.id,
+        checkoutLink: created.checkoutLink,
+        packId: pack.id,
+        crystals: pack.crystals,
+        amount: pack.amount,
+        currency: pack.currency,
+        status: initialStatus,
+      });
+    }
 
-  // Static files
-  let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
-  // prevent path traversal
-  const safePath = join(CLIENT_DIR, filePath.replace(/\.\./g, ""));
-  if (existsSync(safePath) && statSync(safePath).isFile()) {
-    const ext = extname(safePath);
-    res.writeHead(200, { "content-type": mime[ext] || "application/octet-stream" });
-    res.end(readFileSync(safePath));
-    return;
+    if (url.pathname.startsWith("/api/btcpay/order/") && req.method === "GET") {
+      let orderId = "";
+      try {
+        orderId = decodeURIComponent(url.pathname.slice("/api/btcpay/order/".length));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid order id" });
+      }
+      const playerId = url.searchParams.get("playerId") || "";
+      const existing = getBtcpayInvoiceStmt.get(orderId) as BtcpayInvoiceRow | null;
+      if (!existing || !playerId || existing.player_id !== playerId) {
+        return sendJson(res, 404, { error: "Invoice not found" });
+      }
+      const synced = await syncBtcpayInvoice(orderId);
+      if (!synced) return sendJson(res, 404, { error: "Invoice not found" });
+      return sendJson(res, 200, invoiceStatusPayload(synced));
+    }
+
+    if (url.pathname === "/api/btcpay/webhook" && req.method === "POST") {
+      const raw = await readRequestBuffer(req, 256 * 1024);
+      if (BTCPAY_WEBHOOK_SECRET) {
+        const sigHeader = String(req.headers["btcpay-sig"] || "");
+        const signatures = sigHeader
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const expected = Buffer.from(
+          "sha256=" + createHmac("sha256", BTCPAY_WEBHOOK_SECRET).update(raw).digest("hex")
+        );
+        const valid = signatures.some((sig) => {
+          const buf = Buffer.from(sig);
+          return buf.length === expected.length && timingSafeEqual(buf, expected);
+        });
+        if (!valid) return sendJson(res, 401, { error: "Invalid webhook signature" });
+      }
+      let payload: any;
+      try {
+        payload = JSON.parse(raw.toString("utf8") || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON" });
+      }
+      const invoiceId =
+        typeof payload?.invoiceId === "string"
+          ? payload.invoiceId
+          : typeof payload?.data?.invoiceId === "string"
+            ? payload.data.invoiceId
+            : "";
+      const storeId =
+        typeof payload?.storeId === "string"
+          ? payload.storeId
+          : typeof payload?.data?.storeId === "string"
+            ? payload.data.storeId
+            : "";
+      if (!invoiceId) return sendJson(res, 400, { error: "Missing invoiceId" });
+      if (storeId && storeId !== BTCPAY_STORE_ID) {
+        return sendJson(res, 400, { error: "Unknown store" });
+      }
+      if (!BTCPAY_API_KEY) {
+        return sendJson(res, 503, { error: "BTCPay is not configured" });
+      }
+      // Never credit from the webhook payload itself: always verify with BTCPay.
+      const row = getBtcpayInvoiceByApiIdStmt.get(invoiceId) as BtcpayInvoiceRow | null;
+      if (!row) return sendJson(res, 200, { ok: true, ignored: true });
+      const synced = await syncBtcpayInvoice(row.order_id);
+      return sendJson(res, 200, {
+        ok: true,
+        status: synced?.status || row.status,
+        credited: !!synced?.credited_at,
+      });
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      return sendJson(res, 404, { error: "Not found" });
+    }
+
+    // Static files
+    const filePath = url.pathname === "/" ? "/index.html" : url.pathname;
+    // prevent path traversal
+    const safePath = join(CLIENT_DIR, filePath.replace(/\.\./g, ""));
+    if (existsSync(safePath) && statSync(safePath).isFile()) {
+      const ext = extname(safePath);
+      res.writeHead(200, { "content-type": mime[ext] || "application/octet-stream" });
+      res.end(readFileSync(safePath));
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message === "request body too large") {
+      return sendJson(res, 413, { error: "Request body too large" });
+    }
+    console.error("HTTP request failed:", err);
+    sendJson(res, 500, { error: "Internal server error" });
   }
-  res.writeHead(404);
-  res.end("Not found");
 });
 
 const io = new Server(httpServer, {
@@ -3616,6 +4044,10 @@ expireGalleryEntries();
 expireClubhousePosts();
 expireMailboxes();
 updateStationFires();
+setInterval(() => {
+  void pollPendingBtcpayInvoices();
+}, BTCPAY_POLL_MS);
 httpServer.listen(PORT, () => {
   console.log(`Crystal Express: Postcard Pals running on http://localhost:${PORT}`);
+  void pollPendingBtcpayInvoices();
 });

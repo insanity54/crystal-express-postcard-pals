@@ -20,6 +20,22 @@ let sessionId = loadOrCreateSessionId();
 const socket = sessionId ? io({ auth: { sessionId } }) : io();
 
 let me = null;
+const invoiceParams = new URLSearchParams(window.location.search);
+let pendingInvoiceOrderId = invoiceParams.get("invoice");
+if (pendingInvoiceOrderId) {
+  pendingInvoiceOrderId = pendingInvoiceOrderId.slice(0, 128);
+  invoiceParams.delete("invoice");
+  const remaining = invoiceParams.toString();
+  window.history.replaceState(
+    null,
+    "",
+    window.location.pathname + (remaining ? `?${remaining}` : "") + window.location.hash
+  );
+}
+let trackedInvoiceOrderId = null;
+const finishedInvoiceOrders = new Set();
+let invoicePollTimer = null;
+let invoicePollGeneration = 0;
 let stations = [];
 let people = []; // connected players' villagers (server-assigned)
 let stationMail = { waiting: {} }; // waiting postcards per origin station
@@ -882,6 +898,11 @@ socket.on("init", (data) => {
   maybeBrowseClubhouse();
   refreshCassetteUI();
   maybeAutoPlayCassette();
+  if (pendingInvoiceOrderId) {
+    const orderId = pendingInvoiceOrderId;
+    pendingInvoiceOrderId = null;
+    startInvoiceTracking(orderId);
+  }
 });
 
 socket.on("time:update", ({ serverNow, skippedDays } = {}) => {
@@ -944,6 +965,18 @@ socket.on("travel:update", ({ message }) => {
 socket.on("player:update", (p) => {
   me = p;
   refreshPlayer();
+});
+
+socket.on("btcpay:credited", (payload) => {
+  const orderId = typeof payload?.orderId === "string" ? payload.orderId : "";
+  const crystals = Number(payload?.crystals);
+  if (orderId) {
+    finishedInvoiceOrders.add(orderId);
+    if (trackedInvoiceOrderId === orderId) stopInvoicePolling();
+  }
+  if (Number.isFinite(crystals) && crystals > 0) {
+    setMsg($("shopMsg"), `Payment settled! +${crystals} crystals added.`, "ok");
+  }
 });
 
 socket.on("station:update", (s) => {
@@ -1919,24 +1952,133 @@ $("btnPocketPostcard").addEventListener("click", async () => {
 });
 
 // Shop
+function stopInvoicePolling() {
+  invoicePollGeneration += 1;
+  if (invoicePollTimer) {
+    clearTimeout(invoicePollTimer);
+    invoicePollTimer = null;
+  }
+  trackedInvoiceOrderId = null;
+}
+
+function startInvoiceTracking(orderId) {
+  if (
+    !orderId ||
+    !me ||
+    finishedInvoiceOrders.has(orderId) ||
+    trackedInvoiceOrderId === orderId
+  ) {
+    return;
+  }
+  if (trackedInvoiceOrderId) stopInvoicePolling();
+  trackedInvoiceOrderId = orderId;
+  const token = ++invoicePollGeneration;
+  let attempts = 0;
+
+  const schedule = (delay) => {
+    if (token !== invoicePollGeneration) return;
+    invoicePollTimer = setTimeout(check, delay);
+  };
+
+  const check = async () => {
+    if (token !== invoicePollGeneration) return;
+    if (!me) {
+      schedule(1000);
+      return;
+    }
+    try {
+      const res = await fetch(
+        `/api/btcpay/order/${encodeURIComponent(orderId)}?playerId=${encodeURIComponent(me.id)}`,
+        { cache: "no-store" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (token !== invoicePollGeneration) return;
+      if (!res.ok || !data.ok) {
+        setMsg($("shopMsg"), data.error || "Could not check BTCPay payment status", "error");
+        finishedInvoiceOrders.add(orderId);
+        stopInvoicePolling();
+        return;
+      }
+      if (data.credited || data.status === "Settled") {
+        setMsg($("shopMsg"), `Payment settled! +${data.crystals} crystals added.`, "ok");
+        finishedInvoiceOrders.add(orderId);
+        stopInvoicePolling();
+        return;
+      }
+      if (data.status === "Expired") {
+        setMsg($("shopMsg"), "BTCPay invoice expired. No crystals were added.", "error");
+        finishedInvoiceOrders.add(orderId);
+        stopInvoicePolling();
+        return;
+      }
+      if (data.status === "Invalid") {
+        setMsg($("shopMsg"), "BTCPay invoice was invalid. No crystals were added.", "error");
+        finishedInvoiceOrders.add(orderId);
+        stopInvoicePolling();
+        return;
+      }
+      attempts += 1;
+      if (attempts >= 180) {
+        setMsg(
+          $("shopMsg"),
+          "Still waiting for Bitcoin confirmation. Crystals will be added automatically when the invoice settles.",
+          ""
+        );
+        stopInvoicePolling();
+        return;
+      }
+      setMsg($("shopMsg"), "Waiting for Bitcoin payment confirmation...", "");
+      schedule(attempts < 12 ? 4000 : 10000);
+    } catch {
+      if (token !== invoicePollGeneration) return;
+      attempts += 1;
+      if (attempts >= 180) {
+        stopInvoicePolling();
+        return;
+      }
+      setMsg($("shopMsg"), "Waiting for Bitcoin payment confirmation...", "");
+      schedule(10000);
+    }
+  };
+
+  void check();
+}
+
+let crystalInvoiceCreating = false;
 document.querySelectorAll("[data-pack]").forEach((btn) => {
   btn.addEventListener("click", async () => {
+    if (!me || crystalInvoiceCreating) return;
     const packId = btn.dataset.pack;
-    setMsg($("shopMsg"), "Creating BTCPay invoice (prototype stub)...", "");
+    crystalInvoiceCreating = true;
+    const buttons = Array.from(document.querySelectorAll("[data-pack]"));
+    buttons.forEach((b) => {
+      b.disabled = true;
+    });
+    setMsg($("shopMsg"), "Creating BTCPay invoice...", "");
     try {
       const res = await fetch("/api/btcpay/create-invoice", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ packId, playerId: me?.id }),
+        body: JSON.stringify({ packId, playerId: me.id }),
       });
-      const data = await res.json();
-      if (data.ok) {
-        setMsg($("shopMsg"), `${data.message} (credited +${data.credited})`, "ok");
-      } else {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.checkoutLink) {
         setMsg($("shopMsg"), data.error || "Purchase failed", "error");
+        return;
       }
-    } catch (e) {
+      setMsg(
+        $("shopMsg"),
+        `Opening BTCPay checkout ($${data.amount} ${data.currency} for ${data.crystals} crystals)...`,
+        "ok"
+      );
+      window.location.assign(data.checkoutLink);
+    } catch {
       setMsg($("shopMsg"), "Network error", "error");
+    } finally {
+      crystalInvoiceCreating = false;
+      buttons.forEach((b) => {
+        b.disabled = false;
+      });
     }
   });
 });
