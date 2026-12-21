@@ -85,9 +85,10 @@ const RP_PER_TICKET = 50;
 const BUILD_TIME_MS = 5_000;
 const TRAIN_SPEED = 0.00002; // progress per ms around loop (0..1) ~50s per full loop
 const STATION_STOP_MS = 4000;
-const TOTAL_STATIONS = 7; // Station 1 (14.2% slot) is removed; the Art Gallery occupies it
+const TOTAL_STATIONS = 5; // Active stations: 0, 3, 4, 5, 6 (stations 1, 2 and 7 removed)
 const LEGACY_STATION_SLOTS = 8;
-const REMOVED_STATION_ID = 1;
+const REMOVED_STATION_IDS = new Set([1, 2, 7]);
+const GM_STATION_IDS = new Set([0, 3]); // Only Grand Central and Pine Junction are GM-owned
 const STATION_FIRE_AFTER_MS = 6 * 24 * 60 * 60 * 1000; // catches fire after 6 days unvisited
 const STATION_EXPLODE_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // explodes on the 7th day
 const STATION_VISIT_REFRESH_MS = 60 * 1000;
@@ -521,13 +522,19 @@ const LEGACY_STATION_PLACEMENTS = computeStationPlacements(
 
 function makeLegacyStations(): Station[] {
   // Keep the original 8-slot station layout so remaining station IDs, positions
-  // and persisted ownership stay stable when Station 1 is removed.
-  const gmNames: Record<number, string> = { 0: "Grand Central", 3: "Pine Junction", 6: "Harbor Stop" };
+  // and persisted ownership stay stable while individual stations are removed.
+  // Only Grand Central and Pine Junction remain GM-owned; Harbor Stop is an
+  // ownable player station alongside Station 4 and Station 5.
+  const stationNames: Record<number, string> = {
+    0: "Grand Central",
+    3: "Pine Junction",
+    6: "Harbor Stop",
+  };
   return LEGACY_STATION_PLACEMENTS.map((pl, i) => {
-    const isGM = i in gmNames;
+    const isGM = GM_STATION_IDS.has(i);
     return {
       id: i,
-      name: isGM ? gmNames[i]! : `Station ${i}`,
+      name: stationNames[i] ?? `Station ${i}`,
       t: pl.t,
       nx: pl.nx,
       ny: pl.ny,
@@ -540,7 +547,15 @@ function makeLegacyStations(): Station[] {
 }
 
 const legacyStationsForPlacement: Station[] = makeLegacyStations();
-const stations: Station[] = legacyStationsForPlacement.filter((s) => s.id !== REMOVED_STATION_ID);
+const STATION_POSITION_OVERRIDES: Record<number, { t: number; nx: number; ny: number }> = {
+  3: { t: 0.36, nx: -1, ny: 0 }, // Pine Junction moved to 36%
+};
+const stations: Station[] = legacyStationsForPlacement
+  .filter((s) => !REMOVED_STATION_IDS.has(s.id))
+  .map((s) => {
+    const override = STATION_POSITION_OVERRIDES[s.id];
+    return override ? { ...s, ...override } : { ...s };
+  });
 
 // --- Post Office: one extra building placed beside the tracks like a station ---
 type LocationDef = { id: number; name: string; t: number; nx: number; ny: number };
@@ -818,13 +833,13 @@ const idOffice: LocationDef = {
 const crystalClubhouse: LocationDef = {
   id: CLUBHOUSE_ID,
   name: "Crystal Clubhouse",
-  // Fixed at 58% along the track loop. The non-unit normal places the
-  // 32x32 building 56px inward and slightly left so it clears the parallel
-  // upper track and Station 5, while the stop dot still sits on the track
-  // point at 58%.
-  t: 0.58,
-  nx: -0.55,
-  ny: -1.75,
+  // Fixed at 69% along the track loop. The non-unit normal places the 32x32
+  // building just above-left of the track point, clear of Station 5's plot
+  // and the parallel upper track, while the stop dot still sits on the track
+  // point at 69%.
+  t: 0.69,
+  nx: -1.0203,
+  ny: -0.75,
 };
 
 function placeById(id: number): LocationDef | undefined {
@@ -1815,6 +1830,17 @@ function syncStationsWithDb() {
     s.buildEndsAt = row.build_ends_at ?? undefined;
     s.lastOwnerVisitAt = Math.max(0, Number(row.last_owner_visit_at) || 0);
     s.burning = s.owner && s.owner !== "GM" ? !!row.burning : false;
+    // Migrate any persisted GM station outside the two GM slots (e.g. Harbor
+    // Stop) to the player-ownable unclaimed type without deleting its row.
+    if (!GM_STATION_IDS.has(s.id) && (s.owner === "GM" || s.status === "gm")) {
+      s.owner = null;
+      s.status = "unclaimed";
+      s.buildEndsAt = undefined;
+      s.lastOwnerVisitAt = 0;
+      s.burning = false;
+      saveStation(s);
+      continue;
+    }
     if (s.owner && s.owner !== "GM" && s.lastOwnerVisitAt === 0) {
       // Backfill newly added tracking for existing player-owned stations.
       s.lastOwnerVisitAt = gameNow();

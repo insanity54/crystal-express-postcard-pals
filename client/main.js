@@ -6453,7 +6453,7 @@ class MainScene extends Phaser.Scene {
     }
   }
 
-  makeBuildingLabel(x, y, text) {
+  makeBuildingLabel(x, y, text, locationId) {
     const txt = this.add.text(0, 0, text, {
       fontFamily: "Astonpoliz, sans-serif",
       fontSize: "8px",
@@ -6463,15 +6463,17 @@ class MainScene extends Phaser.Scene {
     });
     txt.setOrigin(0.5, 0.5);
     txt.setResolution(2);
-    const w = Math.ceil(txt.width) + 2;
-    const h = Math.ceil(txt.height) + 2;
+    const w = Math.ceil(txt.width) + 4;
+    const h = Math.ceil(txt.height) + 4;
     const wood = this.add.tileSprite(0, 0, w, h, "ui-label-wood").setOrigin(0.5, 0.5);
     wood.tilePositionX = Math.abs(Math.round(x * 7)) % 256;
     wood.tilePositionY = Math.abs(Math.round(y * 11)) % 256;
     const trim = this.add
-      .nineslice(0, 0, "ui-label-trim", undefined, w, h, 2, 2, 2, 2)
+      .nineslice(0, 0, "ui-label-trim", undefined, w, h, 4, 4, 4, 4)
       .setOrigin(0.5, 0.5);
-    const label = this.add.container(x, y, [wood, trim, txt]);
+    const hit = this.add.zone(0, 0, w, h).setOrigin(0.5, 0.5);
+    if (locationId != null) this.bindLocationClick(hit, locationId);
+    const label = this.add.container(x, y, [wood, trim, hit, txt]);
     label.setSize(w, h);
     label.setDepth(1900);
     return label;
@@ -6603,7 +6605,7 @@ class MainScene extends Phaser.Scene {
       // Name label lives at scene level (depth 1900) so it stays above buildings,
       // mailbags, trains and below player name tags. Position is chosen to avoid
       // the rails, buildings, other labels and the map title.
-      const label = this.makeBuildingLabel(bx, by, s.name);
+      const label = this.makeBuildingLabel(bx, by, s.name, s.id);
       this.placeStationLabel(label, geom, placedLabels, buildingRects);
 
       const fireSprites = [];
@@ -6693,7 +6695,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 39, 39);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.makeBuildingLabel(bx, by, postOffice.name || "Post Office");
+      const label = this.makeBuildingLabel(bx, by, postOffice.name || "Post Office", postOffice.id);
       this.placeStationLabel(label, poGeom, placedLabels, buildingRects);
       this.bindLocationClick(building, postOffice.id);
       c.add([building, selBox]);
@@ -6716,7 +6718,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.makeBuildingLabel(bx, by, galleryLoc.name || "Art Gallery");
+      const label = this.makeBuildingLabel(bx, by, galleryLoc.name || "Art Gallery", galleryLoc.id);
       this.placeStationLabel(label, galleryGeom, placedLabels, buildingRects);
       this.bindLocationClick(building, galleryLoc.id);
       c.add([building, selBox]);
@@ -6739,7 +6741,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.makeBuildingLabel(bx, by, idOfficeLoc.name || "ID Office");
+      const label = this.makeBuildingLabel(bx, by, idOfficeLoc.name || "ID Office", idOfficeLoc.id);
       this.placeStationLabel(label, idOfficeGeom, placedLabels, buildingRects);
       this.bindLocationClick(building, idOfficeLoc.id);
       c.add([building, selBox]);
@@ -6762,7 +6764,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.makeBuildingLabel(bx, by, clubhouseLoc.name || "Crystal Clubhouse");
+      const label = this.makeBuildingLabel(bx, by, clubhouseLoc.name || "Crystal Clubhouse", clubhouseLoc.id);
       this.placeStationLabel(label, clubhouseGeom, placedLabels, buildingRects);
       // The clubhouse is fixed at 58% on the crowded lower-left loop, so keep
       // its label centered below its stop dot instead of the far fallback spot.
