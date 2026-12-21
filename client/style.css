@@ -3025,6 +3025,20 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   pointer-events: none;
   will-change: transform, opacity;
 }
+.decline-wave-hand {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 96px;
+  height: 96px;
+  margin-left: -48px;
+  margin-top: -48px;
+  image-rendering: pixelated;
+  pointer-events: none;
+  user-select: none;
+  transform-origin: 50% 82%;
+  will-change: transform;
+}
 .design-sale-result-text {
   max-width: 100%;
   font-size: 14px;

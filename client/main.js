@@ -3381,6 +3381,10 @@ function closeDesignSaleResultModal() {
   if (modal) modal.style.display = "none";
   const handshake = $("designSaleHandshake");
   if (handshake) handshake.style.display = "none";
+  const declineWave = $("designSaleDeclineWave");
+  if (declineWave) declineWave.style.display = "none";
+  const waveHand = $("declineWaveHand");
+  if (waveHand) waveHand.style.transform = "";
   const papers = $("handshakePapers");
   if (papers) papers.innerHTML = "";
   const hands = $("handshakeHands");
@@ -3537,6 +3541,29 @@ function playDesignHandshake(token) {
   })();
 }
 
+function playDesignDeclineWave(token) {
+  const hand = $("declineWaveHand");
+  if (!hand) return;
+  const wave = hand.animate(
+    [
+      { transform: "rotate(-13deg)" },
+      { transform: "rotate(14deg)" },
+      { transform: "rotate(-13deg)" },
+      { transform: "rotate(14deg)" },
+      { transform: "rotate(-13deg)" },
+      { transform: "rotate(14deg)" },
+      { transform: "rotate(0deg)" },
+    ],
+    { duration: 1050, easing: "ease-in-out", fill: "forwards" }
+  );
+  designSaleResultAnims.push(wave);
+  wave.finished
+    .then(() => {
+      if (token === designSaleResultAnimToken) hand.style.transform = "";
+    })
+    .catch(() => {});
+}
+
 function openDesignSaleResultModal({ accepted, message = "" }) {
   cancelDesignSaleAnimations();
   const modal = $("designSaleResultModal");
@@ -3547,10 +3574,18 @@ function openDesignSaleResultModal({ accepted, message = "" }) {
   if (text) text.textContent = message;
   const handshake = $("designSaleHandshake");
   if (handshake) handshake.style.display = accepted ? "flex" : "none";
+  const declineWave = $("designSaleDeclineWave");
+  if (declineWave) declineWave.style.display = accepted ? "none" : "flex";
+  const waveHand = $("declineWaveHand");
+  if (waveHand) waveHand.style.transform = "";
   const papers = $("handshakePapers");
   if (papers) papers.innerHTML = "";
   modal.style.display = "flex";
   if (accepted) playDesignHandshake(designSaleResultAnimToken);
+  else {
+    playUiSfx("/assets/sfx/failure-jingle.mp3", 0.9);
+    playDesignDeclineWave(designSaleResultAnimToken);
+  }
 }
 
 $("btnCloseDesignSaleResult")?.addEventListener("click", closeDesignSaleResultModal);
