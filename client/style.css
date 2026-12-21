@@ -1523,6 +1523,9 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .stamp-lift-btn.locked .stamp-lift-action {
   color: var(--ink-soft);
 }
+.stamp-remove-top-btn .stamp-lift-action {
+  color: var(--p-dk-brown);
+}
 
 /* Art Gallery */
 .gallery-info {

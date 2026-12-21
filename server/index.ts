@@ -799,7 +799,12 @@ const idOffice: LocationDef = {
 const crystalClubhouse: LocationDef = {
   id: CLUBHOUSE_ID,
   name: "Crystal Clubhouse",
-  ...computeIdOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice, artGallery, [idOffice]),
+  // Fixed at 60% along the track loop. The non-unit normal places the
+  // 32x32 building 56px inward so it clears the parallel upper track while
+  // the stop dot still sits on the track point at 60%.
+  t: 0.6,
+  nx: 0,
+  ny: -1.75,
 };
 
 function placeById(id: number): LocationDef | undefined {

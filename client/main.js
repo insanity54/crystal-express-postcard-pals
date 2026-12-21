@@ -4611,13 +4611,64 @@ function renderAffixedStamp() {
   }
 }
 
+function currentAffixedStampMeta() {
+  if (!affixedStampId) return null;
+  if ((me?.stamps?.[affixedStampId] || 0) <= 0) return null;
+  return stampMeta(affixedStampId) || null;
+}
+
 function renderStampModal() {
   const grid = $("stampModalGrid");
   if (!grid) return;
   grid.innerHTML = "";
   const owned = ownedStampsSorted();
+  const affixedMeta = currentAffixedStampMeta();
   const stackCount = postcardStampStack.length;
-  if (stackCount > 0) {
+  const totalStackCount = stackCount + (affixedMeta ? 1 : 0);
+  if (affixedMeta) {
+    // The unsent affixed stamp is the highest stamp in the stack; covered
+    // cancelled stamps cannot be lifted until this top stamp is removed.
+    const title = document.createElement("div");
+    title.className = "modal-stamp-section-title";
+    title.textContent =
+      totalStackCount > 1
+        ? `Highest stamp on this postcard (${totalStackCount} stacked):`
+        : "Highest stamp on this postcard:";
+    grid.appendChild(title);
+    const stackWrap = document.createElement("div");
+    stackWrap.className = "stamp-lift-stack" + (totalStackCount > 1 ? " stacked" : "");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "stamp-card stamp-lift-btn stamp-remove-top-btn";
+    btn.dataset.stampId = affixedStampId;
+    btn.disabled = stampModalBusy;
+    btn.title = "Remove the affixed stamp";
+    btn.appendChild(makeStampElement(affixedMeta, { showName: true, showStars: true }));
+    const action = document.createElement("div");
+    action.className = "stamp-lift-action";
+    action.textContent = "Remove Stamp";
+    btn.appendChild(action);
+    btn.addEventListener("click", () => {
+      if (btn.disabled || stampModalBusy) return;
+      affixedStampId = null;
+      renderAffixedStamp();
+      updateSendState();
+      renderStampModal();
+    });
+    stackWrap.appendChild(btn);
+    if (totalStackCount > 1) {
+      const countBadge = document.createElement("div");
+      countBadge.className = "stamp-lift-count";
+      countBadge.textContent = `×${totalStackCount}`;
+      countBadge.title = `${totalStackCount} stamps stacked`;
+      stackWrap.appendChild(countBadge);
+    }
+    grid.appendChild(stackWrap);
+    const title2 = document.createElement("div");
+    title2.className = "modal-stamp-section-title";
+    title2.textContent = "Affix one of your stamps atop the stack:";
+    grid.appendChild(title2);
+  } else if (stackCount > 0) {
     const topStampId = postcardStampStack[stackCount - 1];
     const topStamp = stampMeta(topStampId);
     const title = document.createElement("div");
@@ -4693,7 +4744,7 @@ function renderStampModal() {
   if (owned.length === 0) {
     const empty = document.createElement("div");
     empty.className = "muted small";
-    empty.textContent = stackCount > 0
+    empty.textContent = totalStackCount > 0
       ? "No stamps in your inventory to affix."
       : "No stamps yet — visit the Post Office to buy packs.";
     grid.appendChild(empty);
@@ -6685,6 +6736,26 @@ class MainScene extends Phaser.Scene {
       label.setResolution(2);
       label.setDepth(1900);
       this.placeStationLabel(label, clubhouseGeom, placedLabels, buildingRects);
+      // The clubhouse is fixed at 60% on the crowded lower-left loop, so keep
+      // its label centered below its stop dot instead of the far fallback spot.
+      {
+        const labelIdx = placedLabels.length - 1;
+        const levelH = this.level?.pxHei || 288;
+        const lx = bx;
+        const ly = Math.min(
+          levelH - label.height / 2 - 1,
+          clubhouseGeom.p.y + 8 + 2 + label.height / 2
+        );
+        label.setPosition(lx, ly);
+        const rect = {
+          x: lx - label.width / 2,
+          y: ly - label.height / 2,
+          w: label.width,
+          h: label.height,
+        };
+        if (labelIdx >= 0) placedLabels[labelIdx] = rect;
+        else placedLabels.push(rect);
+      }
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
         if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
