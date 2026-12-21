@@ -7,6 +7,7 @@ RUN bun install --frozen-lockfile --production
 
 COPY server ./server
 COPY client ./client
+COPY vendor ./vendor
 COPY postage.json tsconfig.json ./
 
 RUN mkdir -p /app/data

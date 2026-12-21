@@ -9,8 +9,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
   <link rel="stylesheet" href="/style.css" />
-  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
-  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+  <script src="/vendor/phaser.min.js"></script>
+  <script src="/vendor/socket.io.min.js"></script>
 </head>
 <body>
   <div id="app">
@@ -124,6 +124,12 @@
               <button id="btnIdChangeName" class="btn primary" type="button">Change Name</button>
             </div>
             <div id="idOfficeMsg" class="msg"></div>
+            <div class="section-title">Passkey</div>
+            <div class="id-name-row">
+              <button id="btnPasskeySetup" class="btn primary" type="button">Set up passkey</button>
+              <button id="btnPasskeyLogin" class="btn" type="button">Sign in with passkey</button>
+            </div>
+            <div id="passkeyMsg" class="msg"></div>
           </div>
 
           <div id="hereClubhousePanel" style="display:none">

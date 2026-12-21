@@ -2,13 +2,22 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Server, type Socket } from "socket.io";
 import { readFileSync, existsSync, statSync, mkdirSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Database } from "bun:sqlite";
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+  type AuthenticationResponseJSON,
+  type RegistrationResponseJSON,
+} from "@simplewebauthn/server";
 import { buildTrackPathFromLdtk, type TrackPath } from "../client/track.js";
 import { containsProfanity } from "./profanity";
 
 const PORT = Number(process.env.PORT || 3000);
 const CLIENT_DIR = join(import.meta.dir, "../client");
+const VENDOR_DIR = join(import.meta.dir, "../vendor");
 const WORLD_FILE = join(CLIENT_DIR, "world/crystal-express.ldtk");
 const POSTAGE_FILE = join(import.meta.dir, "../postage.json");
 
@@ -89,6 +98,39 @@ const BTCPAY_API_KEY = (process.env.BTCPAY_API_KEY || "").trim();
 const BTCPAY_WEBHOOK_SECRET = (process.env.BTCPAY_WEBHOOK_SECRET || "").trim();
 const BTCPAY_POLL_MS = Math.max(5_000, Number(process.env.BTCPAY_POLL_MS || 60_000) || 60_000);
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.APP_URL || "").replace(/\/+$/, "");
+
+// --- Auth, passkeys, and security ---
+const PASSKEY_COOKIE_NAME = "ce_passkey_session";
+const PASSKEY_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PASSKEY_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const WEBAUTHN_RP_NAME = "Crystal Express: Postcard Pals";
+const WEBAUTHN_RP_ID_ENV = (process.env.WEBAUTHN_RP_ID || "").trim();
+const ALLOWED_ORIGINS = new Set(
+  [PUBLIC_URL, ...(process.env.ALLOWED_ORIGINS || "").split(",")]
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      try {
+        return new URL(value).origin;
+      } catch {
+        return "";
+      }
+    })
+    .filter(Boolean)
+);
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "media-src 'self'",
+  "connect-src 'self' ws: wss:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 type CrystalPack = {
   id: string;
@@ -1077,6 +1119,29 @@ db.exec(`
     ON btcpay_invoices(btcpay_invoice_id);
   CREATE INDEX IF NOT EXISTS idx_btcpay_invoices_pending
     ON btcpay_invoices(status, monitoring_expires_at);
+  CREATE TABLE IF NOT EXISTS passkey_credentials (
+    id TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    counter INTEGER NOT NULL DEFAULT 0,
+    transports_json TEXT NOT NULL DEFAULT '[]',
+    device_type TEXT NOT NULL DEFAULT 'singleDevice',
+    backed_up INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_passkey_credentials_player
+    ON passkey_credentials(player_id);
+  CREATE TABLE IF NOT EXISTS passkey_sessions (
+    token_hash TEXT PRIMARY KEY,
+    player_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    revoked_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_passkey_sessions_player
+    ON passkey_sessions(player_id);
 `);
 
 // Additive migrations (never drops/rewrites existing data): add new metadata columns if missing.
@@ -1128,6 +1193,10 @@ for (const [col, def] of [
     db.exec(`ALTER TABLE gallery_entries ADD COLUMN ${col} ${def}`);
   }
 }
+
+// Row 0 of the villager sheet is the unclothed base sprite. Existing players
+// are moved onto the first clothed row; all new appearances must use 1..10.
+db.exec("UPDATE players SET row = 1 WHERE row < 1 OR row > 10");
 
 type PlayerRow = {
   id: string;
@@ -1232,6 +1301,25 @@ type BtcpayInvoiceRow = {
   settled_at: number | null;
   credited_at: number | null;
 };
+type PasskeyCredentialRow = {
+  id: string;
+  player_id: string;
+  public_key: string;
+  counter: number;
+  transports_json: string;
+  device_type: string;
+  backed_up: number;
+  created_at: number;
+  last_used_at: number | null;
+};
+type PasskeySessionRow = {
+  token_hash: string;
+  player_id: string;
+  created_at: number;
+  expires_at: number;
+  last_seen_at: number;
+  revoked_at: number | null;
+};
 
 const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
 const insertPlayerStmt = db.query(
@@ -1318,6 +1406,30 @@ const addPlayerCrystalsStmt = db.query(
 const pendingBtcpayInvoicesStmt = db.query(
   "SELECT * FROM btcpay_invoices WHERE credited_at IS NULL AND btcpay_invoice_id IS NOT NULL AND status != 'Invalid' AND (monitoring_expires_at IS NULL OR monitoring_expires_at > ?) ORDER BY created_at ASC"
 );
+const findPlayerByIdStmt = db.query("SELECT * FROM players WHERE id = ?");
+const countPasskeyCredentialsStmt = db.query(
+  "SELECT COUNT(*) AS count FROM passkey_credentials WHERE player_id = ?"
+);
+const getPasskeyCredentialsForPlayerStmt = db.query(
+  "SELECT * FROM passkey_credentials WHERE player_id = ? ORDER BY created_at ASC"
+);
+const getPasskeyCredentialStmt = db.query("SELECT * FROM passkey_credentials WHERE id = ?");
+const upsertPasskeyCredentialStmt = db.query(
+  `INSERT INTO passkey_credentials (id, player_id, public_key, counter, transports_json, device_type, backed_up, created_at, last_used_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET public_key = excluded.public_key, counter = excluded.counter, transports_json = excluded.transports_json, device_type = excluded.device_type, backed_up = excluded.backed_up, last_used_at = excluded.last_used_at`
+);
+const updatePasskeyCounterStmt = db.query(
+  "UPDATE passkey_credentials SET counter = ?, device_type = ?, backed_up = ?, last_used_at = ? WHERE id = ? AND player_id = ?"
+);
+const insertPasskeySessionStmt = db.query(
+  "INSERT INTO passkey_sessions (token_hash, player_id, created_at, expires_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)"
+);
+const getPasskeySessionStmt = db.query("SELECT * FROM passkey_sessions WHERE token_hash = ?");
+const touchPasskeySessionStmt = db.query(
+  "UPDATE passkey_sessions SET last_seen_at = ? WHERE token_hash = ?"
+);
+const updatePlayerSessionIdStmt = db.query("UPDATE players SET session_id = ? WHERE id = ?");
 {
   const row = getWorldStmt.get("time_offset_ms") as { value: string } | null;
   const saved = Number(row?.value);
@@ -2153,7 +2265,7 @@ function playerFromRow(row: PlayerRow): Player {
     postcards: Math.max(0, Number(row.postcards) || 0),
     stationIds: stations.filter((s) => s.owner === row.id).map((s) => s.id),
     col: Math.max(0, Math.min(7, row.col)),
-    row: Math.max(0, Math.min(10, row.row)),
+    row: Math.max(1, Math.min(10, row.row)),
     stationId,
     ridingTo,
     aboard,
@@ -2191,7 +2303,7 @@ function createPlayer(sessionId: string | null): Player {
     postcards: 0,
     stationIds: [],
     col: Math.floor(Math.random() * 8),
-    row: Math.floor(Math.random() * 11),
+    row: 1 + Math.floor(Math.random() * 10),
     stationId: start?.id ?? 0,
     ridingTo: null,
     aboard: false,
@@ -2231,8 +2343,248 @@ function createPlayer(sessionId: string | null): Player {
 
 function findOrCreatePlayer(sessionId: string | null): Player {
   const row = sessionId ? (findPlayerBySessionStmt.get(sessionId) as PlayerRow | null) : null;
-  if (row) return playerFromRow(row);
+  if (row) {
+    if (passkeyCountForPlayer(row.id) === 0) {
+      return playerFromRow(row);
+    }
+    // A passkey-protected account cannot be entered with a stored guest token.
+    return createPlayer(null);
+  }
   return createPlayer(sessionId);
+}
+
+function passkeyCountForPlayer(playerId: string): number {
+  const row = countPasskeyCredentialsStmt.get(playerId) as { count?: number } | null;
+  return Math.max(0, Number(row?.count) || 0);
+}
+
+function loadPlayerById(playerId: string): Player | null {
+  const existing = players.get(playerId);
+  if (existing) return existing;
+  const row = findPlayerByIdStmt.get(playerId) as PlayerRow | null;
+  return row ? playerFromRow(row) : null;
+}
+
+function hashOpaqueToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function parseCookies(header: string | string[] | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  const raw = Array.isArray(header) ? header.join("; ") : header || "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const value = part.slice(idx + 1).trim();
+    if (key) result[key] = value;
+  }
+  return result;
+}
+
+function issuePasskeySession(playerId: string): { token: string; expiresAt: number } {
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = hashOpaqueToken(token);
+  const now = Date.now();
+  const expiresAt = now + PASSKEY_SESSION_TTL_MS;
+  insertPasskeySessionStmt.run(tokenHash, playerId, now, expiresAt, now);
+  return { token, expiresAt };
+}
+
+function lookupPasskeySession(token: string): { tokenHash: string; row: PasskeySessionRow } | null {
+  if (!token) return null;
+  const tokenHash = hashOpaqueToken(token);
+  const row = getPasskeySessionStmt.get(tokenHash) as PasskeySessionRow | null;
+  if (!row || row.revoked_at || row.expires_at <= Date.now()) return null;
+  touchPasskeySessionStmt.run(Date.now(), tokenHash);
+  return { tokenHash, row };
+}
+
+function passkeyCookieHeader(req: IncomingMessage, token: string): string {
+  const secure = requestOrigin(req).startsWith("https://") ? "; Secure" : "";
+  const maxAge = Math.floor(PASSKEY_SESSION_TTL_MS / 1000);
+  return `${PASSKEY_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+function extractGuestSessionToken(req: IncomingMessage): string {
+  const authorization = req.headers.authorization;
+  if (typeof authorization === "string" && authorization.toLowerCase().startsWith("bearer ")) {
+    return authorization.slice(7).trim().slice(0, 128);
+  }
+  const header = req.headers["x-session-id"];
+  if (typeof header === "string") return header.trim().slice(0, 128);
+  return "";
+}
+
+type RequestAuth = { mode: "passkey" | "guest"; player: Player; tokenHash?: string };
+
+function resolveRequestAuth(req: IncomingMessage): RequestAuth | null {
+  const cookies = parseCookies(req.headers.cookie);
+  const passkeyToken = cookies[PASSKEY_COOKIE_NAME];
+  if (passkeyToken) {
+    const session = lookupPasskeySession(passkeyToken);
+    if (session) {
+      const player = loadPlayerById(session.row.player_id);
+      if (player) return { mode: "passkey", player, tokenHash: session.tokenHash };
+    }
+  }
+  const guestToken = extractGuestSessionToken(req);
+  if (guestToken) {
+    const row = findPlayerBySessionStmt.get(guestToken) as PlayerRow | null;
+    if (row && passkeyCountForPlayer(row.id) === 0) {
+      return { mode: "guest", player: players.get(row.id) ?? playerFromRow(row) };
+    }
+  }
+  return null;
+}
+
+function resolveSocketAuth(
+  cookieHeader: string | string[] | undefined,
+  guestSessionId: string
+): RequestAuth {
+  const cookies = parseCookies(cookieHeader);
+  const passkeyToken = cookies[PASSKEY_COOKIE_NAME];
+  if (passkeyToken) {
+    const session = lookupPasskeySession(passkeyToken);
+    if (session) {
+      const player = loadPlayerById(session.row.player_id);
+      if (player) return { mode: "passkey", player, tokenHash: session.tokenHash };
+    }
+  }
+  return { mode: "guest", player: findOrCreatePlayer(guestSessionId || null) };
+}
+
+function firstHeaderValue(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value[0] : value || "").split(",")[0].trim();
+}
+
+function requestHost(req: IncomingMessage): string {
+  return firstHeaderValue(req.headers["x-forwarded-host"]) || String(req.headers.host || "");
+}
+
+function requestIp(req: IncomingMessage): string {
+  return (
+    firstHeaderValue(req.headers["x-forwarded-for"]) ||
+    String(req.socket?.remoteAddress || "unknown")
+  );
+}
+
+function isAllowedOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    const parsed = new URL(origin);
+    if (ALLOWED_ORIGINS.has(parsed.origin)) return true;
+    if (host && parsed.host === host) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function allowRateLimit(key: string, limit: number, windowMs: number): boolean {
+  const now = Date.now();
+  let bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    rateBuckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (rateBuckets.size > 5000) {
+    for (const [bucketKey, value] of rateBuckets) {
+      if (value.resetAt <= now) rateBuckets.delete(bucketKey);
+    }
+  }
+  return bucket.count <= limit;
+}
+
+function cleanRequestedName(raw: unknown): string {
+  return String(raw ?? "")
+    .normalize("NFKC")
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 24)
+    .trim();
+}
+
+function validateRequestedName(
+  raw: unknown
+): { ok: true; name: string; key: string } | { ok: false; error: string } {
+  const name = cleanRequestedName(raw);
+  if (!name) return { ok: false, error: "Enter a name" };
+  if (containsProfanity(name)) return { ok: false, error: NAUGHTY_NAME_MESSAGE };
+  if (!/^[A-Za-z0-9 _.'-]+$/.test(name)) {
+    return {
+      ok: false,
+      error:
+        "Names can only use letters, numbers, spaces, apostrophes, periods, underscores and hyphens",
+    };
+  }
+  return { ok: true, name, key: name.toLowerCase() };
+}
+
+type WebAuthnFlow = {
+  kind: "register" | "login";
+  playerId: string;
+  challenge: string;
+  origin: string;
+  rpID: string;
+  expiresAt: number;
+};
+
+const webauthnFlows = new Map<string, WebAuthnFlow>();
+
+function pruneWebAuthnFlows(now = Date.now()): void {
+  for (const [id, flow] of webauthnFlows) {
+    if (flow.expiresAt <= now) webauthnFlows.delete(id);
+  }
+}
+
+function storeWebAuthnFlow(flow: Omit<WebAuthnFlow, "expiresAt">): string {
+  pruneWebAuthnFlows();
+  if (webauthnFlows.size > 500) {
+    const oldest = webauthnFlows.keys().next().value;
+    if (oldest) webauthnFlows.delete(oldest);
+  }
+  const flowId = randomUUID();
+  webauthnFlows.set(flowId, { ...flow, expiresAt: Date.now() + PASSKEY_CHALLENGE_TTL_MS });
+  return flowId;
+}
+
+function takeWebAuthnFlow(
+  flowId: string,
+  kind: WebAuthnFlow["kind"],
+  playerId: string
+): WebAuthnFlow | null {
+  const flow = webauthnFlows.get(flowId);
+  if (!flow) return null;
+  if (flow.expiresAt <= Date.now()) {
+    webauthnFlows.delete(flowId);
+    return null;
+  }
+  if (flow.kind !== kind || flow.playerId !== playerId) return null;
+  webauthnFlows.delete(flowId);
+  return flow;
+}
+
+function webauthnConfigForRequest(req: IncomingMessage): { origin: string; rpID: string } {
+  const origin = requestOrigin(req);
+  let rpID = WEBAUTHN_RP_ID_ENV;
+  if (!rpID) {
+    try {
+      rpID = new URL(origin).hostname;
+    } catch {
+      rpID = "localhost";
+    }
+  }
+  return { origin, rpID };
+}
+
+function playerAtIdOffice(playerId: string): Player | null {
+  const person = people.get(playerId);
+  if (!person || person.stationId !== ID_OFFICE_ID || person.aboard) return null;
+  return players.get(playerId) ?? loadPlayerById(playerId);
 }
 
 // Backfill the claimed-names registry for players created before it existed.
@@ -2702,11 +3054,34 @@ function invoiceStatusPayload(row: BtcpayInvoiceRow) {
 
 function requestOrigin(req: IncomingMessage): string {
   if (PUBLIC_URL) return PUBLIC_URL;
-  const firstHeader = (v: string | string[] | undefined) =>
-    (Array.isArray(v) ? v[0] : v || "").split(",")[0].trim();
-  const proto = firstHeader(req.headers["x-forwarded-proto"]) || "http";
-  const host = firstHeader(req.headers["x-forwarded-host"]) || req.headers.host || `localhost:${PORT}`;
+  const proto = firstHeaderValue(req.headers["x-forwarded-proto"]) || "http";
+  const host = firstHeaderValue(req.headers["x-forwarded-host"]) || req.headers.host || `localhost:${PORT}`;
   return `${proto}://${host}`;
+}
+
+async function parseJsonRequest(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown>> {
+  try {
+    const raw = (await readRequestBuffer(req, limit)).toString("utf8");
+    const parsed = JSON.parse(raw || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("invalid-json");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (err) {
+    if (err instanceof Error && err.message === "request body too large") throw err;
+    throw new Error("invalid-json");
+  }
+}
+
+function applySecurityHeaders(res: ServerResponse): void {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  );
+  res.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
 }
 
 function readRequestBuffer(req: IncomingMessage, limit: number): Promise<Buffer> {
@@ -2738,13 +3113,289 @@ function readRequestBuffer(req: IncomingMessage, limit: number): Promise<Buffer>
   });
 }
 
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders?: Record<string, string | string[]>
+): void {
   if (res.writableEnded) return;
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) res.setHeader(key, value);
+  }
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
   });
   res.end(JSON.stringify(payload));
+}
+
+function parseStringArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const value = JSON.parse(raw);
+    return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+async function handlePasskeyRegisterOptions(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  const auth = resolveRequestAuth(req);
+  if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+  if (!allowRateLimit(`passkey-reg-options:${auth.player.id}`, 20, 60_000)) {
+    return sendJson(res, 429, { error: "Too many passkey requests. Try again shortly." });
+  }
+  const player = playerAtIdOffice(auth.player.id);
+  if (!player) {
+    return sendJson(res, 403, {
+      error: "You must be at the ID Office to set up a passkey",
+    });
+  }
+  const { origin, rpID } = webauthnConfigForRequest(req);
+  const credentials = getPasskeyCredentialsForPlayerStmt.all(
+    player.id
+  ) as PasskeyCredentialRow[];
+  try {
+    const options = await generateRegistrationOptions({
+      rpName: WEBAUTHN_RP_NAME,
+      rpID,
+      userName: player.name,
+      userID: new TextEncoder().encode(player.id),
+      userDisplayName: player.name,
+      timeout: 60_000,
+      attestationType: "none",
+      excludeCredentials: credentials.map((credential) => ({
+        id: credential.id,
+        transports: parseStringArray(credential.transports_json),
+      })),
+      authenticatorSelection: {
+        residentKey: "required",
+        userVerification: "preferred",
+      },
+    });
+    const flowId = storeWebAuthnFlow({
+      kind: "register",
+      playerId: player.id,
+      challenge: options.challenge,
+      origin,
+      rpID,
+    });
+    return sendJson(res, 200, { ok: true, flowId, options });
+  } catch (err) {
+    console.error("Passkey registration options failed:", err);
+    return sendJson(res, 500, { error: "Could not create passkey options" });
+  }
+}
+
+async function handlePasskeyRegisterVerify(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  const auth = resolveRequestAuth(req);
+  if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+  if (!allowRateLimit(`passkey-reg-verify:${auth.player.id}`, 20, 60_000)) {
+    return sendJson(res, 429, { error: "Too many passkey requests. Try again shortly." });
+  }
+  const player = playerAtIdOffice(auth.player.id);
+  if (!player) {
+    return sendJson(res, 403, {
+      error: "You must be at the ID Office to set up a passkey",
+    });
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = await parseJsonRequest(req);
+  } catch (err) {
+    if (err instanceof Error && err.message === "invalid-json") {
+      return sendJson(res, 400, { error: "Invalid JSON" });
+    }
+    throw err;
+  }
+  const flowId = typeof parsed.flowId === "string" ? parsed.flowId : "";
+  const response = parsed.response as RegistrationResponseJSON | undefined;
+  if (!flowId || !response || typeof response !== "object") {
+    return sendJson(res, 400, { error: "Passkey response missing" });
+  }
+  const flow = takeWebAuthnFlow(flowId, "register", player.id);
+  if (!flow) {
+    return sendJson(res, 400, { error: "Passkey setup expired. Please try again." });
+  }
+  let verification;
+  try {
+    verification = await verifyRegistrationResponse({
+      response,
+      expectedChallenge: flow.challenge,
+      expectedOrigin: flow.origin,
+      expectedRPID: flow.rpID,
+      requireUserVerification: false,
+    });
+  } catch (err) {
+    console.error("Passkey registration verification failed:", err);
+    return sendJson(res, 400, { error: "Passkey verification failed" });
+  }
+  if (!verification.verified || !verification.registrationInfo) {
+    return sendJson(res, 400, { error: "Passkey verification failed" });
+  }
+  const info = verification.registrationInfo;
+  const credentialId = info.credential.id;
+  const existing = getPasskeyCredentialStmt.get(credentialId) as PasskeyCredentialRow | null;
+  if (existing && existing.player_id !== player.id) {
+    return sendJson(res, 409, {
+      error: "That passkey is already registered to another account",
+    });
+  }
+  const now = Date.now();
+  upsertPasskeyCredentialStmt.run(
+    credentialId,
+    player.id,
+    Buffer.from(info.credential.publicKey).toString("base64url"),
+    info.credential.counter,
+    JSON.stringify(info.credential.transports ?? []),
+    info.credentialDeviceType,
+    info.credentialBackedUp ? 1 : 0,
+    now,
+    now
+  );
+  if (auth.mode === "guest") {
+    const freshSessionId = randomUUID();
+    updatePlayerSessionIdStmt.run(freshSessionId, player.id);
+    player.sessionId = freshSessionId;
+  }
+  const session = issuePasskeySession(player.id);
+  return sendJson(
+    res,
+    200,
+    {
+      ok: true,
+      credentialId,
+      authMode: "passkey",
+      passkeyCount: passkeyCountForPlayer(player.id),
+    },
+    { "Set-Cookie": passkeyCookieHeader(req, session.token) }
+  );
+}
+
+async function handlePasskeyLoginOptions(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  const auth = resolveRequestAuth(req);
+  if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+  if (!allowRateLimit(`passkey-login-options:${auth.player.id}`, 20, 60_000)) {
+    return sendJson(res, 429, { error: "Too many passkey requests. Try again shortly." });
+  }
+  const player = playerAtIdOffice(auth.player.id);
+  if (!player) {
+    return sendJson(res, 403, {
+      error: "You must be at the ID Office to sign in with a passkey",
+    });
+  }
+  const { origin, rpID } = webauthnConfigForRequest(req);
+  try {
+    const options = await generateAuthenticationOptions({
+      rpID,
+      timeout: 60_000,
+      userVerification: "preferred",
+    });
+    const flowId = storeWebAuthnFlow({
+      kind: "login",
+      playerId: player.id,
+      challenge: options.challenge,
+      origin,
+      rpID,
+    });
+    return sendJson(res, 200, { ok: true, flowId, options });
+  } catch (err) {
+    console.error("Passkey login options failed:", err);
+    return sendJson(res, 500, { error: "Could not create passkey options" });
+  }
+}
+
+async function handlePasskeyLoginVerify(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  const auth = resolveRequestAuth(req);
+  if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+  if (!allowRateLimit(`passkey-login-verify:${auth.player.id}`, 20, 60_000)) {
+    return sendJson(res, 429, { error: "Too many passkey requests. Try again shortly." });
+  }
+  const player = playerAtIdOffice(auth.player.id);
+  if (!player) {
+    return sendJson(res, 403, {
+      error: "You must be at the ID Office to sign in with a passkey",
+    });
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = await parseJsonRequest(req);
+  } catch (err) {
+    if (err instanceof Error && err.message === "invalid-json") {
+      return sendJson(res, 400, { error: "Invalid JSON" });
+    }
+    throw err;
+  }
+  const flowId = typeof parsed.flowId === "string" ? parsed.flowId : "";
+  const response = parsed.response as AuthenticationResponseJSON | undefined;
+  if (!flowId || !response || typeof response !== "object") {
+    return sendJson(res, 400, { error: "Passkey response missing" });
+  }
+  const flow = takeWebAuthnFlow(flowId, "login", player.id);
+  if (!flow) {
+    return sendJson(res, 400, { error: "Passkey sign-in expired. Please try again." });
+  }
+  const credentialId = typeof response.id === "string" ? response.id : "";
+  const credential = credentialId
+    ? (getPasskeyCredentialStmt.get(credentialId) as PasskeyCredentialRow | null)
+    : null;
+  if (!credential) {
+    return sendJson(res, 400, { error: "Passkey not recognized" });
+  }
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: flow.challenge,
+      expectedOrigin: flow.origin,
+      expectedRPID: flow.rpID,
+      credential: {
+        id: credential.id,
+        publicKey: new Uint8Array(Buffer.from(credential.public_key, "base64url")),
+        counter: credential.counter,
+        transports: parseStringArray(credential.transports_json),
+      },
+      requireUserVerification: false,
+    });
+  } catch (err) {
+    console.error("Passkey login verification failed:", err);
+    return sendJson(res, 400, { error: "Passkey verification failed" });
+  }
+  if (!verification.verified) {
+    return sendJson(res, 400, { error: "Passkey verification failed" });
+  }
+  const info = verification.authenticationInfo;
+  if (!loadPlayerById(credential.player_id)) {
+    return sendJson(res, 400, { error: "Passkey account not found" });
+  }
+  updatePasskeyCounterStmt.run(
+    info.newCounter,
+    info.credentialDeviceType,
+    info.credentialBackedUp ? 1 : 0,
+    Date.now(),
+    credential.id,
+    credential.player_id
+  );
+  const session = issuePasskeySession(credential.player_id);
+  return sendJson(
+    res,
+    200,
+    { ok: true, playerId: credential.player_id, authMode: "passkey" },
+    { "Set-Cookie": passkeyCookieHeader(req, session.token) }
+  );
 }
 
 // --- Static file server ---
@@ -2765,7 +3416,14 @@ const mime: Record<string, string> = {
 
 const httpServer = createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://localhost:${PORT}`);
+  applySecurityHeaders(res);
   try {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+      if (!isAllowedOrigin(origin, requestHost(req))) {
+        return sendJson(res, 403, { error: "Origin not allowed" });
+      }
+    }
     if (url.pathname === "/api/packs" && req.method === "GET") {
       return sendJson(res, 200, {
         packs: Object.values(CRYSTAL_PACKS).map((p) => ({
@@ -2781,20 +3439,33 @@ const httpServer = createServer(async (req, res) => {
     }
 
     if (url.pathname === "/api/btcpay/create-invoice" && req.method === "POST") {
-      const raw = (await readRequestBuffer(req, 8 * 1024)).toString("utf8");
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (
+        !allowRateLimit(`invoice:${auth.player.id}`, 10, 60_000) ||
+        !allowRateLimit(`invoice-ip:${requestIp(req)}`, 30, 60_000)
+      ) {
+        return sendJson(res, 429, { error: "Too many invoice requests. Try again shortly." });
+      }
       let parsed: Record<string, unknown>;
       try {
-        const value = JSON.parse(raw || "{}");
-        if (!value || typeof value !== "object") throw new Error("not an object");
-        parsed = value as Record<string, unknown>;
-      } catch {
-        return sendJson(res, 400, { error: "Invalid JSON" });
+        parsed = await parseJsonRequest(req, 8 * 1024);
+      } catch (err) {
+        if (err instanceof Error && err.message === "invalid-json") {
+          return sendJson(res, 400, { error: "Invalid JSON" });
+        }
+        throw err;
       }
       const pack = CRYSTAL_PACKS[String(parsed.packId || "")];
       if (!pack) return sendJson(res, 400, { error: "Unknown crystal pack" });
-      const playerId = typeof parsed.playerId === "string" ? parsed.playerId : "";
-      const player = playerId ? players.get(playerId) : undefined;
+      const player = players.get(auth.player.id);
       if (!player) return sendJson(res, 400, { error: "Player not connected" });
+      const person = people.get(player.id);
+      if (!person || person.stationId !== CLUBHOUSE_ID || person.aboard) {
+        return sendJson(res, 403, {
+          error: "You must be at the Crystal Clubhouse to buy crystals",
+        });
+      }
       if (!BTCPAY_API_KEY) {
         return sendJson(res, 503, { error: "BTCPay is not configured" });
       }
@@ -2866,20 +3537,37 @@ const httpServer = createServer(async (req, res) => {
     }
 
     if (url.pathname.startsWith("/api/btcpay/order/") && req.method === "GET") {
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (!allowRateLimit(`order-status:${auth.player.id}`, 180, 60_000)) {
+        return sendJson(res, 429, { error: "Too many status requests. Try again shortly." });
+      }
       let orderId = "";
       try {
         orderId = decodeURIComponent(url.pathname.slice("/api/btcpay/order/".length));
       } catch {
         return sendJson(res, 400, { error: "Invalid order id" });
       }
-      const playerId = url.searchParams.get("playerId") || "";
       const existing = getBtcpayInvoiceStmt.get(orderId) as BtcpayInvoiceRow | null;
-      if (!existing || !playerId || existing.player_id !== playerId) {
+      if (!existing || existing.player_id !== auth.player.id) {
         return sendJson(res, 404, { error: "Invoice not found" });
       }
       const synced = await syncBtcpayInvoice(orderId);
       if (!synced) return sendJson(res, 404, { error: "Invoice not found" });
       return sendJson(res, 200, invoiceStatusPayload(synced));
+    }
+
+    if (url.pathname === "/api/passkey/register/options" && req.method === "POST") {
+      return await handlePasskeyRegisterOptions(req, res);
+    }
+    if (url.pathname === "/api/passkey/register/verify" && req.method === "POST") {
+      return await handlePasskeyRegisterVerify(req, res);
+    }
+    if (url.pathname === "/api/passkey/login/options" && req.method === "POST") {
+      return await handlePasskeyLoginOptions(req, res);
+    }
+    if (url.pathname === "/api/passkey/login/verify" && req.method === "POST") {
+      return await handlePasskeyLoginVerify(req, res);
     }
 
     if (url.pathname === "/api/btcpay/webhook" && req.method === "POST") {
@@ -2940,9 +3628,14 @@ const httpServer = createServer(async (req, res) => {
     }
 
     // Static files
-    const filePath = url.pathname === "/" ? "/index.html" : url.pathname;
+    const isVendor = url.pathname.startsWith("/vendor/");
+    const filePath = isVendor
+      ? url.pathname.slice("/vendor/".length)
+      : url.pathname === "/"
+        ? "/index.html"
+        : url.pathname;
     // prevent path traversal
-    const safePath = join(CLIENT_DIR, filePath.replace(/\.\./g, ""));
+    const safePath = join(isVendor ? VENDOR_DIR : CLIENT_DIR, filePath.replace(/\.\./g, ""));
     if (existsSync(safePath) && statSync(safePath).isFile()) {
       const ext = extname(safePath);
       res.writeHead(200, { "content-type": mime[ext] || "application/octet-stream" });
@@ -2962,7 +3655,21 @@ const httpServer = createServer(async (req, res) => {
 });
 
 const io = new Server(httpServer, {
-  cors: { origin: "*" },
+  allowRequest: (req, callback) => {
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    if (!isAllowedOrigin(origin, req.headers.host)) {
+      callback("Origin not allowed", false);
+      return;
+    }
+    const ip =
+      firstHeaderValue(req.headers["x-forwarded-for"]) ||
+      String(req.socket?.remoteAddress || "unknown");
+    if (!allowRateLimit(`socket:${ip}`, 120, 60_000)) {
+      callback("Too many connections", false);
+      return;
+    }
+    callback(null, true);
+  },
 });
 
 io.on("connection", (socket) => {
@@ -2970,8 +3677,10 @@ io.on("connection", (socket) => {
     socket.handshake.auth && typeof socket.handshake.auth.sessionId === "string"
       ? socket.handshake.auth.sessionId.trim().slice(0, 64)
       : "";
-  const player = findOrCreatePlayer(rawSession || null);
+  const auth = resolveSocketAuth(socket.handshake.headers.cookie, rawSession);
+  const player = auth.player;
   socket.data.playerId = player.id;
+  socket.data.authMode = auth.mode;
   players.set(player.id, player);
 
   let socketSet = socketsByPlayer.get(player.id);
@@ -2990,7 +3699,11 @@ io.on("connection", (socket) => {
 
   socket.emit("init", {
     player,
-    sessionId: player.sessionId,
+    sessionId: auth.mode === "guest" ? player.sessionId : null,
+    auth: {
+      mode: auth.mode,
+      passkeyCount: passkeyCountForPlayer(player.id),
+    },
     stations,
     postOffice,
     postOfficeId: POST_OFFICE_ID,
@@ -3151,7 +3864,7 @@ io.on("connection", (socket) => {
     }
     const c = Number(col);
     const r = Number(row);
-    if (!Number.isInteger(c) || c < 0 || c > 7 || !Number.isInteger(r) || r < 0 || r > 10) {
+    if (!Number.isInteger(c) || c < 0 || c > 7 || !Number.isInteger(r) || r < 1 || r > 10) {
       return socket.emit("error:msg", "Invalid appearance");
     }
     p.col = c;
@@ -3166,13 +3879,13 @@ io.on("connection", (socket) => {
 
   socket.on("idoffice:check-name", ({ name }: { name?: string } = {}, ack?: (result: { ok: boolean; error?: string }) => void) => {
     if (typeof ack !== "function") return;
-    const requested = String(name ?? "").trim().replace(/\s+/g, " ").slice(0, 24).trim();
-    if (!requested) {
-      ack({ ok: false, error: "Enter a name" });
+    if (!allowRateLimit(`namecheck:${people.get(String(socket.data.playerId))?.id || socket.id}`, 30, 60_000)) {
+      ack({ ok: false, error: "Too many name checks. Try again in a minute." });
       return;
     }
-    if (containsProfanity(requested)) {
-      ack({ ok: false, error: NAUGHTY_NAME_MESSAGE });
+    const validation = validateRequestedName(name);
+    if (!validation.ok) {
+      ack({ ok: false, error: validation.error });
       return;
     }
     ack({ ok: true });
@@ -3184,12 +3897,13 @@ io.on("connection", (socket) => {
     if (!person || person.stationId !== ID_OFFICE_ID || person.aboard) {
       return socket.emit("error:msg", "You must be at the ID Office to change your name");
     }
-    const requested = String(name ?? "").trim().replace(/\s+/g, " ").slice(0, 24).trim();
-    if (!requested) return socket.emit("error:msg", "Enter a name");
-    if (containsProfanity(requested)) {
-      return socket.emit("error:msg", NAUGHTY_NAME_MESSAGE);
+    if (!allowRateLimit(`rename:${p.id}`, 10, 60_000)) {
+      return socket.emit("error:msg", "Too many name change attempts. Try again in a minute.");
     }
-    const key = requested.toLowerCase();
+    const validation = validateRequestedName(name);
+    if (!validation.ok) return socket.emit("error:msg", validation.error);
+    const requested = validation.name;
+    const key = validation.key;
     if (key === p.name.trim().toLowerCase()) {
       return socket.emit("error:msg", "That is already your name.");
     }

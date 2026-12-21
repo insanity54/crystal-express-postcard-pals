@@ -20,6 +20,45 @@ let sessionId = loadOrCreateSessionId();
 const socket = sessionId ? io({ auth: { sessionId } }) : io();
 
 let me = null;
+let authMode = "guest";
+let passkeyCount = 0;
+let passkeyBusy = false;
+let pendingPasskeyNotice = "";
+
+function syncSocketAuth() {
+  socket.auth = sessionId ? { sessionId } : {};
+}
+
+async function authFetch(input, init = {}) {
+  const headers = new Headers(init.headers || {});
+  if (sessionId) headers.set("Authorization", `Bearer ${sessionId}`);
+  return fetch(input, { ...init, headers, credentials: "same-origin" });
+}
+
+function switchToStoredSession() {
+  syncSocketAuth();
+  socket.disconnect();
+  socket.connect();
+}
+
+function base64UrlToBuffer(value) {
+  const normalized = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
+function bufferToBase64Url(value) {
+  const bytes =
+    value instanceof ArrayBuffer
+      ? new Uint8Array(value)
+      : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
 const invoiceParams = new URLSearchParams(window.location.search);
 let pendingInvoiceOrderId = invoiceParams.get("invoice");
 if (pendingInvoiceOrderId) {
@@ -852,11 +891,22 @@ socket.on("disconnect", () => {
 });
 
 socket.on("init", (data) => {
-  if (data.sessionId && data.sessionId !== sessionId) {
-    sessionId = data.sessionId;
+  authMode = data.auth && data.auth.mode === "passkey" ? "passkey" : "guest";
+  passkeyCount = Math.max(0, Number(data.auth?.passkeyCount) || 0);
+  if (authMode === "passkey") {
+    sessionId = null;
     try {
-      localStorage.setItem("crystal-express-session", sessionId);
+      localStorage.removeItem("crystal-express-session");
     } catch {}
+    socket.auth = {};
+  } else if (data.sessionId) {
+    if (data.sessionId !== sessionId) {
+      sessionId = data.sessionId;
+      try {
+        localStorage.setItem("crystal-express-session", sessionId);
+      } catch {}
+    }
+    syncSocketAuth();
   }
   me = data.player;
   stations = data.stations;
@@ -898,6 +948,12 @@ socket.on("init", (data) => {
   maybeBrowseClubhouse();
   refreshCassetteUI();
   maybeAutoPlayCassette();
+  refreshPasskeyUI();
+  if (pendingPasskeyNotice) {
+    const notice = pendingPasskeyNotice;
+    pendingPasskeyNotice = "";
+    if ($("passkeyMsg")) setMsg($("passkeyMsg"), notice, "ok");
+  }
   if (pendingInvoiceOrderId) {
     const orderId = pendingInvoiceOrderId;
     pendingInvoiceOrderId = null;
@@ -1998,10 +2054,9 @@ function startInvoiceTracking(orderId) {
       return;
     }
     try {
-      const res = await fetch(
-        `/api/btcpay/order/${encodeURIComponent(orderId)}?playerId=${encodeURIComponent(me.id)}`,
-        { cache: "no-store" }
-      );
+      const res = await authFetch(`/api/btcpay/order/${encodeURIComponent(orderId)}`, {
+        cache: "no-store",
+      });
       const data = await res.json().catch(() => ({}));
       if (token !== invoicePollGeneration) return;
       if (!res.ok || !data.ok) {
@@ -2067,10 +2122,10 @@ document.querySelectorAll("[data-pack]").forEach((btn) => {
     });
     setMsg($("shopMsg"), "Creating BTCPay invoice...", "");
     try {
-      const res = await fetch("/api/btcpay/create-invoice", {
+      const res = await authFetch("/api/btcpay/create-invoice", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ packId, playerId: me.id }),
+        body: JSON.stringify({ packId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok || !data.checkoutLink) {
@@ -3267,8 +3322,9 @@ function refreshGalleryUI() {
 }
 
 // ---------- ID Office ----------
+// Row 0 in villagers.png is the unclothed base sprite, so only rows 1..10
+// (the clothed colors) are selectable.
 const ID_VILLAGER_COLORS = [
-  { name: "Pink", cssVar: "--p-pink" },
   { name: "White", cssVar: "--p-white" },
   { name: "Light gray", cssVar: "--p-lt-gray" },
   { name: "Dark gray", cssVar: "--p-dk-gray" },
@@ -3285,14 +3341,14 @@ function idAppearanceValues() {
   if (idAppearanceDraft) return idAppearanceDraft;
   return {
     col: Math.max(0, Math.min(7, Number(me?.col) || 0)),
-    row: Math.max(0, Math.min(10, Number(me?.row) || 0)),
+    row: Math.max(1, Math.min(10, Number(me?.row) || 1)),
   };
 }
 
 function selectIdAppearance(col, row) {
   if (!isAtIdOffice() || !me) return;
   const c = Math.max(0, Math.min(7, Number(col) || 0));
-  const r = Math.max(0, Math.min(10, Number(row) || 0));
+  const r = Math.max(1, Math.min(10, Number(row) || 1));
   idAppearanceDraft = { col: c, row: r };
   refreshIdOfficeUI();
   setMsg($("idOfficeMsg"), "Updating appearance...", "");
@@ -3306,10 +3362,24 @@ function cycleIdCharacterType(delta) {
   selectIdAppearance(nextCol, row);
 }
 
+function refreshPasskeyUI() {
+  const setup = $("btnPasskeySetup");
+  const login = $("btnPasskeyLogin");
+  if (setup) {
+    setup.textContent = authMode === "passkey" ? "Add passkey" : "Set up passkey";
+    setup.disabled = passkeyBusy;
+  }
+  if (login) {
+    login.style.display = authMode === "passkey" ? "none" : "";
+    login.disabled = passkeyBusy;
+  }
+}
+
 function refreshIdOfficeUI() {
   const preview = $("idAppearancePreview");
   const current = $("idAppearanceCurrent");
   const picker = $("idColorPicker");
+  refreshPasskeyUI();
   if (!preview || !picker || !me) return;
   if (
     idAppearanceDraft &&
@@ -3320,10 +3390,10 @@ function refreshIdOfficeUI() {
   }
   const { col, row } = idAppearanceValues();
   preview.style.backgroundPosition = `-${col * 64}px -${row * 64}px`;
-  if (current) current.textContent = `Type ${col + 1} · Color ${row + 1}`;
+  if (current) current.textContent = `Type ${col + 1} · Color ${row}`;
   picker.innerHTML = "";
-  for (let r = 0; r < ID_VILLAGER_COLORS.length; r++) {
-    const color = ID_VILLAGER_COLORS[r];
+  for (let r = 1; r <= ID_VILLAGER_COLORS.length; r++) {
+    const color = ID_VILLAGER_COLORS[r - 1];
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "id-color-swatch" + (r === row ? " active" : "");
@@ -3332,7 +3402,7 @@ function refreshIdOfficeUI() {
     btn.title = color.name;
     btn.setAttribute("role", "radio");
     btn.setAttribute("aria-checked", r === row ? "true" : "false");
-    btn.setAttribute("aria-label", `Color ${r + 1}: ${color.name}`);
+    btn.setAttribute("aria-label", `Color ${r}: ${color.name}`);
     btn.addEventListener("click", () => selectIdAppearance(col, r));
     picker.appendChild(btn);
   }
@@ -3340,6 +3410,201 @@ function refreshIdOfficeUI() {
 
 $("btnIdTypePrev")?.addEventListener("click", () => cycleIdCharacterType(-1));
 $("btnIdTypeNext")?.addEventListener("click", () => cycleIdCharacterType(1));
+
+function buildPublicKeyCreationOptions(options) {
+  const publicKey = {
+    ...options,
+    challenge: base64UrlToBuffer(options.challenge),
+    user: { ...options.user, id: base64UrlToBuffer(options.user.id) },
+  };
+  if (Array.isArray(options.excludeCredentials)) {
+    publicKey.excludeCredentials = options.excludeCredentials.map((credential) => ({
+      ...credential,
+      id: base64UrlToBuffer(credential.id),
+    }));
+  }
+  return publicKey;
+}
+
+function buildPublicKeyRequestOptions(options) {
+  const publicKey = {
+    ...options,
+    challenge: base64UrlToBuffer(options.challenge),
+  };
+  if (Array.isArray(options.allowCredentials)) {
+    publicKey.allowCredentials = options.allowCredentials.map((credential) => ({
+      ...credential,
+      id: base64UrlToBuffer(credential.id),
+    }));
+  }
+  return publicKey;
+}
+
+function serializeRegistrationCredential(credential) {
+  const response = {
+    clientDataJSON: bufferToBase64Url(credential.response.clientDataJSON),
+    attestationObject: bufferToBase64Url(credential.response.attestationObject),
+  };
+  if (typeof credential.response.getTransports === "function") {
+    response.transports = credential.response.getTransports();
+  }
+  const out = {
+    id: credential.id,
+    rawId: bufferToBase64Url(credential.rawId),
+    type: credential.type,
+    response,
+    clientExtensionResults:
+      typeof credential.getClientExtensionResults === "function"
+        ? credential.getClientExtensionResults()
+        : {},
+  };
+  if (credential.authenticatorAttachment) {
+    out.authenticatorAttachment = credential.authenticatorAttachment;
+  }
+  return out;
+}
+
+function serializeAuthenticationCredential(credential) {
+  const response = {
+    clientDataJSON: bufferToBase64Url(credential.response.clientDataJSON),
+    authenticatorData: bufferToBase64Url(credential.response.authenticatorData),
+    signature: bufferToBase64Url(credential.response.signature),
+  };
+  if (credential.response.userHandle) {
+    response.userHandle = bufferToBase64Url(credential.response.userHandle);
+  }
+  const out = {
+    id: credential.id,
+    rawId: bufferToBase64Url(credential.rawId),
+    type: credential.type,
+    response,
+    clientExtensionResults:
+      typeof credential.getClientExtensionResults === "function"
+        ? credential.getClientExtensionResults()
+        : {},
+  };
+  if (credential.authenticatorAttachment) {
+    out.authenticatorAttachment = credential.authenticatorAttachment;
+  }
+  return out;
+}
+
+async function setupPasskeyAtIdOffice() {
+  if (!isAtIdOffice() || !me) {
+    setMsg($("idOfficeMsg"), "You must be at the ID Office to set up a passkey", "error");
+    return;
+  }
+  if (passkeyBusy) return;
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    setMsg($("passkeyMsg"), "Passkeys are not supported on this browser", "error");
+    return;
+  }
+  passkeyBusy = true;
+  refreshPasskeyUI();
+  setMsg($("passkeyMsg"), "Creating passkey...", "");
+  try {
+    const optionsRes = await authFetch("/api/passkey/register/options", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    const optionsData = await optionsRes.json().catch(() => ({}));
+    if (!optionsRes.ok || !optionsData.ok) {
+      throw new Error(optionsData.error || "Could not start passkey setup");
+    }
+    const credential = await navigator.credentials.create({
+      publicKey: buildPublicKeyCreationOptions(optionsData.options),
+    });
+    if (!credential) throw new Error("Passkey setup cancelled");
+    const verifyRes = await authFetch("/api/passkey/register/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        flowId: optionsData.flowId,
+        response: serializeRegistrationCredential(credential),
+      }),
+    });
+    const verifyData = await verifyRes.json().catch(() => ({}));
+    if (!verifyRes.ok || !verifyData.ok) {
+      throw new Error(verifyData.error || "Passkey setup failed");
+    }
+    pendingPasskeyNotice = "Passkey set up.";
+    sessionId = null;
+    try {
+      localStorage.removeItem("crystal-express-session");
+    } catch {}
+    switchToStoredSession();
+  } catch (err) {
+    const message =
+      err && err.name === "NotAllowedError"
+        ? "Passkey setup cancelled."
+        : (err && err.message) || "Passkey setup failed";
+    setMsg($("passkeyMsg"), message, "error");
+  } finally {
+    passkeyBusy = false;
+    refreshPasskeyUI();
+  }
+}
+
+async function signInWithPasskey() {
+  if (!isAtIdOffice() || !me) {
+    setMsg($("idOfficeMsg"), "You must be at the ID Office to sign in with a passkey", "error");
+    return;
+  }
+  if (passkeyBusy) return;
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    setMsg($("passkeyMsg"), "Passkeys are not supported on this browser", "error");
+    return;
+  }
+  passkeyBusy = true;
+  refreshPasskeyUI();
+  setMsg($("passkeyMsg"), "Waiting for passkey...", "");
+  try {
+    const optionsRes = await authFetch("/api/passkey/login/options", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    const optionsData = await optionsRes.json().catch(() => ({}));
+    if (!optionsRes.ok || !optionsData.ok) {
+      throw new Error(optionsData.error || "Could not start passkey sign-in");
+    }
+    const credential = await navigator.credentials.get({
+      publicKey: buildPublicKeyRequestOptions(optionsData.options),
+    });
+    if (!credential) throw new Error("Passkey sign-in cancelled");
+    const verifyRes = await authFetch("/api/passkey/login/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        flowId: optionsData.flowId,
+        response: serializeAuthenticationCredential(credential),
+      }),
+    });
+    const verifyData = await verifyRes.json().catch(() => ({}));
+    if (!verifyRes.ok || !verifyData.ok) {
+      throw new Error(verifyData.error || "Passkey sign-in failed");
+    }
+    pendingPasskeyNotice = "Signed in with passkey.";
+    sessionId = null;
+    try {
+      localStorage.removeItem("crystal-express-session");
+    } catch {}
+    switchToStoredSession();
+  } catch (err) {
+    const message =
+      err && err.name === "NotAllowedError"
+        ? "Passkey sign-in cancelled."
+        : (err && err.message) || "Passkey sign-in failed";
+    setMsg($("passkeyMsg"), message, "error");
+  } finally {
+    passkeyBusy = false;
+    refreshPasskeyUI();
+  }
+}
+
+$("btnPasskeySetup")?.addEventListener("click", setupPasskeyAtIdOffice);
+$("btnPasskeyLogin")?.addEventListener("click", signInWithPasskey);
 
 function openEraseGradeModal() {
   const slot = currentGradeEditSlot();
@@ -6802,7 +7067,7 @@ class MainScene extends Phaser.Scene {
       placedPeopleRects.push({ x: px - 8, y: py - 8, w: 16, h: 16 });
 
       const col = Math.max(0, Math.min(7, Number(person.col) || 0));
-      const row = Math.max(0, Math.min(10, Number(person.row) || 0));
+      const row = Math.max(1, Math.min(10, Number(person.row) || 1));
       const frame = row * 8 + col;
       const c = this.add
         .container(px, py)
@@ -6850,7 +7115,7 @@ class MainScene extends Phaser.Scene {
       const van = vans[i % vans.length];
       if (!van) return;
       const col = Math.max(0, Math.min(7, Number(person.col) || 0));
-      const row = Math.max(0, Math.min(10, Number(person.row) || 0));
+      const row = Math.max(1, Math.min(10, Number(person.row) || 1));
       const frame = row * 8 + col;
       const sprite = this.add.sprite(0, 0, "villagers", frame).setOrigin(0.5, 0.5);
       const isSelf = !!me && person.id === me.id;

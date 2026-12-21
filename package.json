@@ -9,6 +9,7 @@
     "bots": "bun bots/simulated-players.mjs"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^14.2.1",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {
