@@ -2465,8 +2465,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .mg-grid {
   background-color: var(--p-tan);
-  background-image: linear-gradient(rgba(162, 136, 121, 0.5), rgba(162, 136, 121, 0.5)), url('/assets/ui/parchment.png');
-  background-size: auto, 256px 256px;
+  background-image: none;
   border: 3px solid var(--p-dk-brown);
   box-shadow: inset 0 0 0 2px var(--p-tan), inset 0 0 0 3px var(--p-yellow);
 }
