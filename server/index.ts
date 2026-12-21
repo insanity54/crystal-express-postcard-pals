@@ -551,7 +551,7 @@ function makeLegacyStations(): Station[] {
 
 const legacyStationsForPlacement: Station[] = makeLegacyStations();
 const STATION_POSITION_OVERRIDES: Record<number, { t: number; nx: number; ny: number }> = {
-  3: { t: 0.36, nx: -1, ny: 0 }, // Pine Junction moved to 36%
+  3: { t: 0.33, nx: -1, ny: 0 }, // Pine Junction moved north to 33%
 };
 const stations: Station[] = legacyStationsForPlacement
   .filter((s) => !REMOVED_STATION_IDS.has(s.id))
@@ -830,7 +830,11 @@ function computeIdOfficePlacement(
 const idOffice: LocationDef = {
   id: ID_OFFICE_ID,
   name: "ID Office",
-  ...computeIdOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, legacyStationsForPlacement, postOffice, legacyGalleryForPlacement),
+  // Fixed along the bottom track, west of Pine Junction so the building and
+  // labels stay clearly separated (stop dot 250,264; building centre 250,232).
+  t: 0.505,
+  nx: 0,
+  ny: -1,
 };
 
 const crystalClubhouse: LocationDef = {
