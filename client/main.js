@@ -216,6 +216,33 @@ function updatePocketPostcardButton() {
   if (btn) btn.disabled = pocketingPostcard || !me;
 }
 
+function isPostcardGradeLocked() {
+  return reusedPocketCard?.gradeRating != null;
+}
+
+function refreshPostcardGradeLock() {
+  const locked = isPostcardGradeLocked();
+  $("postcardEditor")?.classList.toggle("grade-locked", locked);
+  document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
+    btn.disabled = locked;
+  });
+  const undo = $("btnUndo");
+  if (undo) {
+    if (locked) {
+      undo.disabled = true;
+      undo.classList.remove("redo");
+    } else {
+      updateUndoButton();
+    }
+  }
+  const size = $("brushSize");
+  if (size) size.disabled = locked;
+  document.querySelectorAll(".color-swatch").forEach((btn) => {
+    btn.disabled = locked;
+  });
+  renderShapeContextOptions();
+}
+
 function refreshPostcardEditorAccess() {
   const hasStock = (me?.postcards || 0) > 0;
   const editingExisting = !!reusedPocketCard;
@@ -234,6 +261,7 @@ function refreshPostcardEditorAccess() {
       ? `Need ${cost} RP to buy ${qty} postcard${qty === 1 ? "" : "s"}`
       : `Buy ${qty} postcard${qty === 1 ? "" : "s"} for ${cost} RP`;
   });
+  refreshPostcardGradeLock();
   updatePocketPostcardButton();
 }
 
@@ -1109,17 +1137,6 @@ async function loadPocketPostcardIntoEditor(card) {
 socket.on("pocket:editing", (card) => {
   if ($("pocketMsg")) setMsg($("pocketMsg"), "", "");
   loadPocketPostcardIntoEditor(card);
-});
-
-socket.on("pocket:grade-warning", ({ slot } = {}) => {
-  const idx = Number(slot);
-  if (!Number.isInteger(idx) || idx < 0 || idx >= pocketCapacity()) return;
-  pendingGradeEditSlot = idx;
-  const modal = $("eraseGradeModal");
-  if (modal) {
-    modal.style.display = "flex";
-    $("btnConfirmEraseGrade")?.focus();
-  }
 });
 
 socket.on("letter:sent", ({ letterId, fromStationId, toStationId }) => {
@@ -2963,6 +2980,23 @@ function refreshIdOfficeUI() {
 
 $("btnIdTypePrev")?.addEventListener("click", () => cycleIdCharacterType(-1));
 $("btnIdTypeNext")?.addEventListener("click", () => cycleIdCharacterType(1));
+
+function openEraseGradeModal() {
+  const slot = currentGradeEditSlot();
+  if (slot == null) return;
+  pendingGradeEditSlot = slot;
+  const modal = $("eraseGradeModal");
+  if (modal) {
+    modal.style.display = "flex";
+    $("btnConfirmEraseGrade")?.focus();
+  }
+}
+
+function currentGradeEditSlot() {
+  const slot = Number(reusedPocketCard?.slot);
+  if (Number.isInteger(slot) && slot >= 0 && slot < pocketCapacity()) return slot;
+  return null;
+}
 
 function closeEraseGradeModal() {
   pendingGradeEditSlot = null;
@@ -5024,6 +5058,19 @@ function eventDrawColors(e) {
 function renderShapeContextOptions() {
   const container = $("shapeContextOptions");
   if (!container) return;
+  if (isPostcardGradeLocked()) {
+    container.classList.remove("shape-context-empty");
+    container.removeAttribute("aria-hidden");
+    container.innerHTML = "";
+    const eraseBtn = document.createElement("button");
+    eraseBtn.type = "button";
+    eraseBtn.className = "erase-grade-edit-btn";
+    eraseBtn.textContent = "Erase grade to edit";
+    eraseBtn.title = "Erase this postcard's grading to edit its artwork";
+    eraseBtn.addEventListener("click", openEraseGradeModal);
+    container.appendChild(eraseBtn);
+    return;
+  }
   const shape = tool === "rect" ? "rect" : tool === "ellipse" ? "ellipse" : null;
   if (!shape) {
     container.classList.add("shape-context-empty");
@@ -5079,11 +5126,13 @@ function refreshColorSelector() {
 }
 
 function setFgColor(color) {
+  if (isPostcardGradeLocked()) return;
   fgColor = color;
   refreshColorSelector();
 }
 
 function setBgColor(color) {
+  if (isPostcardGradeLocked()) return;
   bgColor = color;
   refreshColorSelector();
 }
@@ -5138,9 +5187,10 @@ function captureCanvas() {
 function updateUndoButton() {
   const btn = $("btnUndo");
   if (!btn) return;
+  const locked = isPostcardGradeLocked();
   const hasHistory = !!(undoBefore && undoAfter);
   const isRedo = hasHistory && undoShowingBefore;
-  btn.disabled = !hasHistory;
+  btn.disabled = locked || !hasHistory;
   btn.classList.toggle("redo", isRedo);
   const label = isRedo ? "Redo the undone action" : "Undo the last action";
   btn.title = label;
@@ -5179,6 +5229,7 @@ updateUndoButton();
 
 document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
   btn.addEventListener("click", () => {
+    if (isPostcardGradeLocked()) return;
     if (activeTextEdit) commitActiveTextEdit();
     document.querySelectorAll(".tool[data-tool]").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -5189,6 +5240,7 @@ document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
 });
 
 $("brushSize").addEventListener("input", (e) => {
+  if (isPostcardGradeLocked()) return;
   brushSize = Number(e.target.value);
   ctx.lineWidth = brushSize;
 });
@@ -5480,6 +5532,7 @@ textInputEl?.addEventListener("scroll", () => {
 });
 
 canvas.addEventListener("mousedown", (e) => {
+  if (isPostcardGradeLocked()) return;
   if (e.button !== 0 && e.button !== 2) return;
   if (e.button === 2 && isMobileEditor()) return;
   const colors = eventDrawColors(e);

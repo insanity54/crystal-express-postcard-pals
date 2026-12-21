@@ -380,6 +380,40 @@ body {
 .shape-option-preview.mode-stroke { background: transparent; }
 .shape-option-preview.mode-fill { border-color: transparent; background: var(--shape-fg); }
 .shape-option-preview.mode-both { border-color: var(--shape-fg); background: var(--shape-bg); }
+.erase-grade-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 4px 10px;
+  border: 2px solid var(--p-rust);
+  border-radius: 6px;
+  background: var(--p-yellow);
+  color: var(--p-dk-brown);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.1;
+  cursor: pointer;
+  box-shadow: 0 2px 0 var(--p-rust);
+}
+.erase-grade-edit-btn:hover { background: var(--p-orange); }
+.erase-grade-edit-btn:active { transform: translateY(1px); box-shadow: none; }
+.postcard-editor.grade-locked .paint-toolbar .tool,
+.postcard-editor.grade-locked .paint-toolbar .color-swatch,
+.postcard-editor.grade-locked .paint-toolbar .fg-bg-selector,
+.postcard-editor.grade-locked .paint-toolbar .size-label {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.postcard-editor.grade-locked .paint-toolbar .tool:hover { background-color: var(--p-peach); }
+.postcard-editor.grade-locked .paint-toolbar .tool.active {
+  border-color: var(--p-dk-gray);
+  background-color: var(--p-lt-gray);
+  background-image: none;
+  box-shadow: inset 0 0 0 1px var(--p-dk-gray), 0 2px 0 var(--p-dk-gray);
+}
+.postcard-editor.grade-locked #drawCanvas { cursor: not-allowed; }
 
 .canvas-wrap {
   position: relative;

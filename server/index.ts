@@ -3012,11 +3012,7 @@ io.on("connection", (socket) => {
     if (!letter || letter.status !== "pocketed") {
       return socket.emit("error:msg", "Postcard not found in your pocket");
     }
-    if (letter.gradeRating != null) {
-      if (!eraseGrade) {
-        socket.emit("pocket:grade-warning", { slot: slotIdx });
-        return;
-      }
+    if (letter.gradeRating != null && eraseGrade) {
       letter.gradeRating = null;
       letter.gradedAt = null;
       saveLetter(letter);
