@@ -64,6 +64,7 @@ const CLUBHOUSE_ID = -4;
 const GALLERY_SLOTS = 99;
 const GALLERY_SUBMIT_COST = 5;
 const GALLERY_PEDESTAL_MS = 7 * 24 * 60 * 60 * 1000; // 7 day grading period
+const MAILBOX_HOLD_MS = 24 * 60 * 60 * 1000; // delivered mail moves to public trash after 24 hours
 const CLUBHOUSE_POST_MS = 3 * 24 * 60 * 60 * 1000; // bulletin board post lasts 3 days
 const CLUBHOUSE_POST_RP_COST = 1000;
 const CLUBHOUSE_POST_TICKET_COST = 1;
@@ -130,7 +131,9 @@ type Letter = {
   gradeRating: number | null; // finalized crystal grade imprinted on the postage side
   gradedAt: number | null;
   createdAt: number;
-  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused" | "sold" | "bulletin" | "destroyed";
+  deliveredAt: number | null; // game time the postcard arrived in a mailbox / PO Box
+  poBoxOwner: string | null; // player id whose PO Box holds Post Office-addressed mail
+  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused" | "sold" | "bulletin" | "destroyed" | "trashed";
 };
 
 type CancelledStamp = {
@@ -154,6 +157,7 @@ type GalleryEntry = {
   toStationId: number | null; // postage-side destination snapshot
   stamps: string[]; // postage-side stamp stack snapshot
   cancels: CancelLayer[]; // postage-side cancellation layers snapshot
+  deliveryChoice: "po_box" | "random_station"; // where the graded postcard is mailed on completion
 };
 
 type ClubhousePost = {
@@ -952,7 +956,9 @@ db.exec(`
     status TEXT NOT NULL,
     affixed_stamp_id TEXT,
     grade_rating INTEGER,
-    graded_at INTEGER
+    graded_at INTEGER,
+    delivered_at INTEGER,
+    po_box_owner TEXT
   );
   CREATE TABLE IF NOT EXISTS world_state (
     key TEXT PRIMARY KEY,
@@ -976,7 +982,8 @@ db.exec(`
     released_letter_id TEXT,
     to_station_id INTEGER,
     stamps_json TEXT,
-    cancel_json TEXT
+    cancel_json TEXT,
+    delivery_choice TEXT DEFAULT 'random_station'
   );
   CREATE TABLE IF NOT EXISTS player_pocket (
     player_id TEXT NOT NULL,
@@ -1033,6 +1040,8 @@ for (const [col, def] of [
   ["affixed_stamp_id", "TEXT"],
   ["grade_rating", "INTEGER"],
   ["graded_at", "INTEGER"],
+  ["delivered_at", "INTEGER"],
+  ["po_box_owner", "TEXT"],
 ] as const) {
   if (!letterCols.some((c) => c.name === col)) {
     db.exec(`ALTER TABLE letters ADD COLUMN ${col} ${def}`);
@@ -1065,6 +1074,7 @@ for (const [col, def] of [
   ["to_station_id", "INTEGER"],
   ["stamps_json", "TEXT"],
   ["cancel_json", "TEXT"],
+  ["delivery_choice", "TEXT DEFAULT 'random_station'"],
 ] as const) {
   if (!galleryCols.some((c) => c.name === col)) {
     db.exec(`ALTER TABLE gallery_entries ADD COLUMN ${col} ${def}`);
@@ -1114,6 +1124,8 @@ type LetterRow = {
   affixed_stamp_id: string | null;
   grade_rating: number | null;
   graded_at: number | null;
+  delivered_at?: number | null;
+  po_box_owner?: string | null;
 };
 type GalleryEntryRow = {
   id: string;
@@ -1128,6 +1140,7 @@ type GalleryEntryRow = {
   to_station_id?: number | null;
   stamps_json?: string | null;
   cancel_json?: string | null;
+  delivery_choice?: string | null;
 };
 type PocketRow = {
   slot: number;
@@ -1170,9 +1183,9 @@ const upsertStationStmt = db.query(
 );
 const getStationStmt = db.query("SELECT * FROM stations WHERE id = ?");
 const upsertLetterStmt = db.query(
-  `INSERT INTO letters (id, from_player, from_name, from_station_id, to_station_id, image_data, created_at, status, stamp_id, stamps_json, cancel_json, affixed_stamp_id, grade_rating, graded_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, status = excluded.status, image_data = excluded.image_data, to_station_id = excluded.to_station_id, stamp_id = excluded.stamp_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json, affixed_stamp_id = excluded.affixed_stamp_id, grade_rating = excluded.grade_rating, graded_at = excluded.graded_at`
+  `INSERT INTO letters (id, from_player, from_name, from_station_id, to_station_id, image_data, created_at, status, stamp_id, stamps_json, cancel_json, affixed_stamp_id, grade_rating, graded_at, delivered_at, po_box_owner)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, status = excluded.status, image_data = excluded.image_data, to_station_id = excluded.to_station_id, stamp_id = excluded.stamp_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json, affixed_stamp_id = excluded.affixed_stamp_id, grade_rating = excluded.grade_rating, graded_at = excluded.graded_at, delivered_at = excluded.delivered_at, po_box_owner = excluded.po_box_owner`
 );
 const getPlayerStampsStmt = db.query("SELECT stamp_id, count FROM player_stamps WHERE player_id = ?");
 const upsertStampCountStmt = db.query(
@@ -1196,9 +1209,9 @@ const getCancelledStampsStmt = db.query(
   "SELECT * FROM player_cancelled_stamps WHERE player_id = ? ORDER BY lifted_at ASC, id ASC"
 );
 const upsertGalleryStmt = db.query(
-  `INSERT INTO gallery_entries (id, from_player, from_name, image_data, rating, submitted_at, expires_at, status, released_letter_id, to_station_id, stamps_json, cancel_json)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, rating = excluded.rating, expires_at = excluded.expires_at, status = excluded.status, released_letter_id = excluded.released_letter_id, to_station_id = excluded.to_station_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json`
+  `INSERT INTO gallery_entries (id, from_player, from_name, image_data, rating, submitted_at, expires_at, status, released_letter_id, to_station_id, stamps_json, cancel_json, delivery_choice)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, rating = excluded.rating, expires_at = excluded.expires_at, status = excluded.status, released_letter_id = excluded.released_letter_id, to_station_id = excluded.to_station_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json, delivery_choice = excluded.delivery_choice`
 );
 const getClaimedNameStmt = db.query("SELECT * FROM claimed_names WHERE name_key = ?");
 const insertClaimedNameStmt = db.query(
@@ -1408,6 +1421,8 @@ const letters: Letter[] = ((allLettersStmt.all() as unknown) as LetterRow[]).map
     affixedStampId: r.affixed_stamp_id ?? null,
     gradeRating: r.grade_rating == null ? null : Number(r.grade_rating),
     gradedAt: r.graded_at == null ? null : Number(r.graded_at),
+    deliveredAt: r.delivered_at == null ? null : Number(r.delivered_at),
+    poBoxOwner: r.po_box_owner ?? null,
   };
 });
 
@@ -1429,6 +1444,7 @@ const galleryEntries: GalleryEntry[] = ((allGalleryStmt.all() as unknown) as Gal
         : Number(r.to_station_id),
     stamps,
     cancels: parseCancelLayers(r.cancel_json ?? null, stamps),
+    deliveryChoice: r.delivery_choice === "po_box" ? "po_box" : "random_station",
   };
 });
 
@@ -1497,7 +1513,9 @@ function saveLetter(l: Letter) {
     JSON.stringify(Array.isArray(l.cancels) ? l.cancels : []),
     l.affixedStampId ?? null,
     l.gradeRating ?? null,
-    l.gradedAt ?? null
+    l.gradedAt ?? null,
+    l.deliveredAt ?? null,
+    l.poBoxOwner ?? null
   );
 }
 
@@ -1514,7 +1532,8 @@ function saveGalleryEntry(e: GalleryEntry) {
     e.releasedLetterId,
     e.toStationId ?? null,
     JSON.stringify(Array.isArray(e.stamps) ? e.stamps : []),
-    JSON.stringify(Array.isArray(e.cancels) ? e.cancels : [])
+    JSON.stringify(Array.isArray(e.cancels) ? e.cancels : []),
+    e.deliveryChoice === "po_box" ? "po_box" : "random_station"
   );
 }
 
@@ -1526,6 +1545,20 @@ for (const e of galleryEntries) {
     e.expiresAt = capped;
     saveGalleryEntry(e);
   }
+}
+
+// Backfill additive mailbox metadata for legacy rows without removing them.
+for (const l of letters) {
+  let changed = false;
+  if (l.toStationId === POST_OFFICE_ID && !l.poBoxOwner) {
+    l.poBoxOwner = l.from;
+    changed = true;
+  }
+  if ((l.status === "delivered" || l.status === "opened") && l.deliveredAt == null) {
+    l.deliveredAt = l.createdAt;
+    changed = true;
+  }
+  if (changed) saveLetter(l);
 }
 
 function pocketCardsFor(playerId: string): (PocketCard | null)[] {
@@ -1565,6 +1598,105 @@ function inboxForStation(stationId: number): Letter[] {
   );
 }
 
+function poBoxOwnerOf(letter: Letter): string | null {
+  if (letter.poBoxOwner) return letter.poBoxOwner;
+  return letter.toStationId === POST_OFFICE_ID ? letter.from : null;
+}
+
+function inboxForPoBox(playerId: string): Letter[] {
+  return letters.filter(
+    (l) =>
+      l.toStationId === POST_OFFICE_ID &&
+      poBoxOwnerOf(l) === playerId &&
+      (l.status === "delivered" || l.status === "opened")
+  );
+}
+
+function trashLetters(): Letter[] {
+  return letters.filter((l) => l.status === "trashed");
+}
+
+function notifyStationInbox(stationId: number) {
+  if (!stationById(stationId)) return;
+  const list = inboxForStation(stationId);
+  for (const person of people.values()) {
+    if (person.aboard || person.stationId !== stationId) continue;
+    if (!canUseMailbox(stationId, person.id)) continue;
+    io.to(playerRoom(person.id)).emit("station:inbox", { stationId, letters: list });
+  }
+}
+
+function notifyPoBox(ownerId: string) {
+  io.to(playerRoom(ownerId)).emit("pobox:inbox", { letters: inboxForPoBox(ownerId) });
+}
+
+function notifyTrash(letterId: string | null = null) {
+  const lettersList = trashLetters();
+  for (const person of people.values()) {
+    if (person.aboard || person.stationId !== POST_OFFICE_ID) continue;
+    io.to(playerRoom(person.id)).emit("trash:inbox", { letterId, letters: lettersList });
+  }
+}
+
+// Delivered mail stays in its station mailbox / PO Box for 24 hours, then
+// moves to the unlimited public trash bin at the Post Office.
+function expireMailboxes(now = gameNow()): boolean {
+  let changed = false;
+  const expiredLetterIds: string[] = [];
+  for (const l of letters) {
+    if (
+      (l.status === "delivered" || l.status === "opened") &&
+      l.deliveredAt != null &&
+      now - l.deliveredAt >= MAILBOX_HOLD_MS
+    ) {
+      l.status = "trashed";
+      saveLetter(l);
+      changed = true;
+      expiredLetterIds.push(l.id);
+      if (l.toStationId === POST_OFFICE_ID) {
+        const owner = poBoxOwnerOf(l);
+        if (owner) notifyPoBox(owner);
+      } else {
+        notifyStationInbox(l.toStationId);
+      }
+    }
+  }
+  if (changed) {
+    notifyTrash();
+    io.emit("mail:expired", { letterIds: expiredLetterIds });
+  }
+  return changed;
+}
+
+function mailActionAccessError(
+  l: Letter,
+  p: Player,
+  person: Person | undefined
+): string | null {
+  if (!person) return "Player not found";
+  if (l.status === "trashed") {
+    if (person.aboard || person.stationId !== POST_OFFICE_ID) {
+      return "You must be at the Post Office to use the public trash bin";
+    }
+    return null;
+  }
+  if (l.status !== "delivered" && l.status !== "opened") {
+    return "Postcard is not in a mailbox";
+  }
+  if (l.toStationId === POST_OFFICE_ID) {
+    if (poBoxOwnerOf(l) !== p.id) return "Not your PO Box";
+    if (person.aboard || person.stationId !== POST_OFFICE_ID) {
+      return "You must be at the Post Office to check your PO Box";
+    }
+    return null;
+  }
+  if (!canUseMailbox(l.toStationId, p.id)) return "Not your mailbox";
+  if (!playerAtLocation(p.id, l.toStationId)) {
+    return "You must be at that station to check its mailbox";
+  }
+  return null;
+}
+
 function playerAtLocation(playerId: string, locationId: number): boolean {
   const person = people.get(playerId);
   return !!person && !person.aboard && person.stationId === locationId;
@@ -1598,6 +1730,7 @@ function galleryState() {
     toStationId: number | null;
     stamps: string[];
     cancels: CancelLayer[];
+    deliveryChoice: "po_box" | "random_station";
   })[] = new Array(GALLERY_SLOTS).fill(null);
   active.slice(0, GALLERY_SLOTS).forEach((e, i) => {
     slots[i] = {
@@ -1612,6 +1745,7 @@ function galleryState() {
       toStationId: e.toStationId ?? null,
       stamps: Array.isArray(e.stamps) ? e.stamps.slice() : [],
       cancels: Array.isArray(e.cancels) ? e.cancels.map((c) => ({ ...c })) : [],
+      deliveryChoice: e.deliveryChoice === "po_box" ? "po_box" : "random_station",
     };
   });
   return {
@@ -1635,17 +1769,20 @@ function emitGalleryUpdate() {
 }
 
 // After the 7-day grading period ends, the postcard is finalized with its grade
-// imprint and sent to a random active/GM station through the normal train mail flow.
+// imprint and mailed to the artist's PO Box or a random active/GM station.
 function expireGalleryEntries(now = gameNow()): boolean {
   let changed = false;
   for (const e of galleryEntries) {
     if (e.status !== "displayed" || e.expiresAt > now) continue;
     e.status = "expired";
+    const sendToPoBox = e.deliveryChoice === "po_box";
     const candidates = stations.filter(
       (s) => s.status === "gm" || s.status === "active" || s.status === "building"
     );
     const pool = candidates.length > 0 ? candidates : stations;
-    const dest = pool[Math.floor(Math.random() * pool.length)] || stations[0];
+    const dest = sendToPoBox ? null : pool[Math.floor(Math.random() * pool.length)] || stations[0];
+    const toStationId = sendToPoBox ? POST_OFFICE_ID : dest ? dest.id : 0;
+    const poBoxOwner = sendToPoBox ? e.from : null;
     const commonStamp = randomCommonStamp();
     const releasedStamps = commonStamp ? [commonStamp.id] : [];
     const releasedCancels = commonStamp ? [freshCancelLayer()] : [];
@@ -1654,7 +1791,7 @@ function expireGalleryEntries(now = gameNow()): boolean {
       from: e.from,
       fromName: e.fromName,
       fromStationId: GALLERY_ID,
-      toStationId: dest ? dest.id : 0,
+      toStationId,
       imageData: e.imageData,
       stampId: commonStamp ? commonStamp.id : null,
       stamps: releasedStamps,
@@ -1663,6 +1800,8 @@ function expireGalleryEntries(now = gameNow()): boolean {
       gradeRating: e.rating,
       gradedAt: e.expiresAt,
       createdAt: now,
+      deliveredAt: null,
+      poBoxOwner,
       status: "waiting",
     };
     e.releasedLetterId = letter.id;
@@ -1670,7 +1809,13 @@ function expireGalleryEntries(now = gameNow()): boolean {
     saveLetter(letter);
     saveGalleryEntry(e);
     changed = true;
-    if (dest && dest.owner && dest.owner !== "GM") {
+    if (sendToPoBox) {
+      io.to(playerRoom(e.from)).emit("letter:incoming", {
+        letterId: letter.id,
+        fromName: e.fromName,
+        toStationId: POST_OFFICE_ID,
+      });
+    } else if (dest && dest.owner && dest.owner !== "GM") {
       io.to(playerRoom(dest.owner)).emit("letter:incoming", {
         letterId: letter.id,
         fromName: e.fromName,
@@ -1779,6 +1924,8 @@ function expireClubhousePosts(now = gameNow()): boolean {
       gradeRating: original?.gradeRating ?? null,
       gradedAt: original?.gradedAt ?? null,
       createdAt: now,
+      deliveredAt: null,
+      poBoxOwner: null,
       status: "waiting",
     };
     post.releasedLetterId = letter.id;
@@ -2156,8 +2303,15 @@ function handleTrainStop(stationId: number) {
   for (const l of letters) {
     if (l.status === "in_transit" && l.toStationId === stationId) {
       l.status = "delivered";
+      l.deliveredAt = gameNow();
       saveLetter(l);
       lettersChanged = true;
+      if (l.toStationId === POST_OFFICE_ID) {
+        const owner = poBoxOwnerOf(l);
+        if (owner) notifyPoBox(owner);
+      } else {
+        notifyStationInbox(l.toStationId);
+      }
     } else if (l.status === "waiting" && l.fromStationId === stationId) {
       l.status = "in_transit";
       saveLetter(l);
@@ -2430,7 +2584,13 @@ io.on("connection", (socket) => {
     train,
     people: peopleList(),
     mail: mailSummary(),
-    letters: letters.filter((l) => l.from === player.id || stationOwnedBy(l.toStationId, player.id)),
+    letters: letters.filter(
+      (l) =>
+        l.from === player.id ||
+        stationOwnedBy(l.toStationId, player.id) ||
+        (l.toStationId === POST_OFFICE_ID && poBoxOwnerOf(l) === player.id) ||
+        l.status === "trashed"
+    ),
     config: { CRYSTAL_COST_LETTER, CRYSTAL_COST_STATION, RP_PER_TICKET, BUILD_TIME_MS, TRAIN_SPEED, POCKET_SLOTS },
     serverNow: gameNow(),
     timeOffsetMs,
@@ -2449,6 +2609,7 @@ io.on("connection", (socket) => {
     updateStationFires();
     expireGalleryEntries();
     expireClubhousePosts();
+    expireMailboxes();
     io.emit("time:update", {
       serverNow: gameNow(),
       timeOffsetMs,
@@ -2808,13 +2969,22 @@ io.on("connection", (socket) => {
     socket.emit("gallery:state", galleryState());
   });
 
-  socket.on("gallery:submit", ({ slot }: { slot?: number } = {}) => {
+  socket.on("gallery:submit", ({ slot, deliveryChoice }: { slot?: number; deliveryChoice?: string } = {}) => {
     const p = socketPlayer(socket);
     const person = people.get(p.id);
     if (!person) return socket.emit("error:msg", "Player not found");
     if (person.stationId !== GALLERY_ID || person.aboard) {
       return socket.emit("error:msg", "You must be at the Art Gallery to submit a postcard");
     }
+    if (
+      deliveryChoice !== undefined &&
+      deliveryChoice !== null &&
+      deliveryChoice !== "po_box" &&
+      deliveryChoice !== "random_station"
+    ) {
+      return socket.emit("error:msg", "Choose a grading completion destination");
+    }
+    const chosenDelivery = deliveryChoice === "po_box" ? "po_box" : "random_station";
     expireGalleryEntries();
     const now = gameNow();
     if (sortedGalleryEntries(now).length >= GALLERY_SLOTS) {
@@ -2848,6 +3018,7 @@ io.on("connection", (socket) => {
       toStationId: letter.toStationId,
       stamps: letterStampsOf(letter),
       cancels: letterCancelsOf(letter).map((c) => ({ ...c })),
+      deliveryChoice: chosenDelivery,
     };
     galleryEntries.push(entry);
     saveGalleryEntry(entry);
@@ -2863,6 +3034,7 @@ io.on("connection", (socket) => {
       slot: gallerySlot,
       rating: entry.rating,
       expiresAt: entry.expiresAt,
+      deliveryChoice: entry.deliveryChoice,
       crystals: p.crystals,
     });
     emitGalleryUpdate();
@@ -2920,10 +3092,16 @@ io.on("connection", (socket) => {
       const pick = candidates[Math.floor(Math.random() * candidates.length)];
       targetId = pick?.id ?? 0;
     }
-    const target = stationById(Number(targetId));
-    if (!target || (target.status !== "gm" && target.status !== "active" && target.status !== "building")) {
-      return socket.emit("error:msg", "Destination station not available");
+    const resolvedTargetId = Number(targetId);
+    let targetStation: Station | null = null;
+    if (resolvedTargetId !== POST_OFFICE_ID) {
+      const target = stationById(resolvedTargetId);
+      if (!target || (target.status !== "gm" && target.status !== "active" && target.status !== "building")) {
+        return socket.emit("error:msg", "Destination station not available");
+      }
+      targetStation = target;
     }
+    const targetLocationId = resolvedTargetId === POST_OFFICE_ID ? POST_OFFICE_ID : targetStation!.id;
     // If this postcard was loaded from the pocket, resolve it before consuming
     // the newly affixed stamp, and enforce the 64-stamp / 64-cancellation limit.
     let reusedLetter: Letter | null = null;
@@ -2964,7 +3142,7 @@ io.on("connection", (socket) => {
       from: p.id,
       fromName: p.name,
       fromStationId: person.stationId,
-      toStationId: target.id,
+      toStationId: targetLocationId,
       imageData,
       stampId: stamp.id,
       stamps: [...oldStamps, stamp.id],
@@ -2973,6 +3151,8 @@ io.on("connection", (socket) => {
       gradeRating: reusedLetter ? reusedLetter.gradeRating ?? null : null,
       gradedAt: reusedLetter ? reusedLetter.gradedAt ?? null : null,
       createdAt: gameNow(),
+      deliveredAt: null,
+      poBoxOwner: targetLocationId === POST_OFFICE_ID ? p.id : null,
       status: "waiting",
     };
     letters.push(letter);
@@ -2988,12 +3168,12 @@ io.on("connection", (socket) => {
     socket.emit("letter:sent", {
       letterId: letter.id,
       fromStationId: letter.fromStationId,
-      toStationId: target.id,
+      toStationId: targetLocationId,
     });
     broadcastMail();
     // notify station owner if online
-    if (target.owner && target.owner !== "GM") {
-      io.to(playerRoom(target.owner)).emit("letter:incoming", { letterId: letter.id, fromName: p.name, toStationId: target.id });
+    if (targetStation?.owner && targetStation.owner !== "GM") {
+      io.to(playerRoom(targetStation.owner)).emit("letter:incoming", { letterId: letter.id, fromName: p.name, toStationId: targetStation.id });
     }
     io.emit("mail:count", { count: letters.filter((l) => l.status === "in_transit").length });
   });
@@ -3023,57 +3203,59 @@ io.on("connection", (socket) => {
 
   socket.on("letter:open", ({ letterId }: { letterId: string }) => {
     const p = socketPlayer(socket);
+    expireMailboxes();
     const l = letters.find((x) => x.id === letterId);
     if (!l) return socket.emit("error:msg", "Postcard not found");
-    if (l.from !== p.id) {
-      if (!canUseMailbox(l.toStationId, p.id)) {
-        return socket.emit("error:msg", "Not your postcard");
-      }
-      if (!playerAtLocation(p.id, l.toStationId)) {
-        return socket.emit("error:msg", "You must be at that station to check its mailbox");
-      }
-    }
+    const accessError = mailActionAccessError(l, p, people.get(p.id));
+    if (accessError) return socket.emit("error:msg", accessError);
     if (l.status === "delivered") {
       l.status = "opened";
       saveLetter(l);
+      if (l.toStationId === POST_OFFICE_ID) {
+        const owner = poBoxOwnerOf(l);
+        if (owner) notifyPoBox(owner);
+      } else {
+        notifyStationInbox(l.toStationId);
+      }
     }
     socket.emit("letter:content", l);
   });
 
   socket.on("letter:recycle", ({ letterId }: { letterId: string }) => {
     const p = socketPlayer(socket);
+    expireMailboxes();
     const l = letters.find((x) => x.id === letterId);
     if (!l) return socket.emit("error:msg", "Postcard not found");
-    if (l.from !== p.id) {
-      if (!canUseMailbox(l.toStationId, p.id)) {
-        return socket.emit("error:msg", "Not your postcard");
-      }
-      if (!playerAtLocation(p.id, l.toStationId)) {
-        return socket.emit("error:msg", "You must be at that station to check its mailbox");
-      }
-    }
-    if (l.status === "recycled" || l.status === "pocketed" || l.status === "submitted") return;
+    const accessError = mailActionAccessError(l, p, people.get(p.id));
+    if (accessError) return socket.emit("error:msg", accessError);
+    const wasTrashed = l.status === "trashed";
+    const destinationId = l.toStationId;
+    const owner = poBoxOwnerOf(l);
     l.status = "recycled";
     saveLetter(l);
     p.rp += 10; // recycle yields RP
     savePlayer(p);
     socket.emit("player:update", p);
     socket.emit("letter:recycled", { letterId, rp: p.rp });
+    if (wasTrashed) notifyTrash(letterId);
+    else if (destinationId === POST_OFFICE_ID) {
+      if (owner) notifyPoBox(owner);
+    } else notifyStationInbox(destinationId);
   });
 
   socket.on("letter:pocket", ({ letterId }: { letterId: string }) => {
     const p = socketPlayer(socket);
+    expireMailboxes();
     const l = letters.find((x) => x.id === letterId);
     if (!l) return socket.emit("error:msg", "Postcard not found");
-    if (!canUseMailbox(l.toStationId, p.id)) {
-      return socket.emit("error:msg", "Not your mailbox");
-    }
-    if (!playerAtLocation(p.id, l.toStationId)) {
-      return socket.emit("error:msg", "You must be at that station to check its mailbox");
-    }
-    if (l.status !== "delivered" && l.status !== "opened") {
+    const accessError = mailActionAccessError(l, p, people.get(p.id));
+    if (accessError) return socket.emit("error:msg", accessError);
+    if (l.status !== "delivered" && l.status !== "opened" && l.status !== "trashed") {
       return socket.emit("error:msg", "Only delivered postcards can be pocketed");
     }
+    const wasTrashed = l.status === "trashed";
+    const destinationId = l.toStationId;
+    const owner = poBoxOwnerOf(l);
     const pocket = pocketCardsFor(p.id);
     const freeSlot = pocket.findIndex((x) => !x);
     if (freeSlot < 0) {
@@ -3084,7 +3266,10 @@ io.on("connection", (socket) => {
     savePocketSlot(p.id, freeSlot, l.id, true);
     socket.emit("letter:pocketed", { letterId: l.id, slot: freeSlot });
     io.to(playerRoom(p.id)).emit("pocket:update", pocketCardsFor(p.id));
-    socket.emit("station:inbox", { stationId: l.toStationId, letters: inboxForStation(l.toStationId) });
+    if (wasTrashed) notifyTrash(l.id);
+    else if (destinationId === POST_OFFICE_ID) {
+      if (owner) notifyPoBox(owner);
+    } else notifyStationInbox(destinationId);
   });
 
   socket.on("pocket:edit", ({ slot, eraseGrade }: { slot?: number; eraseGrade?: boolean } = {}) => {
@@ -3176,6 +3361,9 @@ io.on("connection", (socket) => {
         gradeRating: null,
         gradedAt: null,
         createdAt: gameNow(),
+        deliveredAt: null,
+        poBoxOwner:
+          (dest ? dest.id : fallbackDest ? fallbackDest.id : 0) === POST_OFFICE_ID ? p.id : null,
         status: "pocketed",
       };
       letters.push(letter);
@@ -3184,7 +3372,10 @@ io.on("connection", (socket) => {
     }
     if (reused && letter) {
       letter.imageData = imageData;
-      if (dest) letter.toStationId = dest.id;
+      if (dest) {
+        letter.toStationId = dest.id;
+        letter.poBoxOwner = dest.id === POST_OFFICE_ID ? p.id : null;
+      }
       letter.affixedStampId = affixed;
       saveLetter(letter);
     }
@@ -3310,7 +3501,30 @@ io.on("connection", (socket) => {
     if (!playerAtLocation(p.id, sid)) {
       return socket.emit("error:msg", "You must be at that station to check its mailbox");
     }
+    expireMailboxes();
     socket.emit("station:inbox", { stationId: sid, letters: inboxForStation(sid) });
+  });
+
+  socket.on("pobox:collect", () => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.aboard || person.stationId !== POST_OFFICE_ID) {
+      return socket.emit("error:msg", "You must be at the Post Office to check your PO Box");
+    }
+    expireMailboxes();
+    socket.emit("pobox:inbox", { letters: inboxForPoBox(p.id) });
+  });
+
+  socket.on("trash:collect", () => {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person) return socket.emit("error:msg", "Player not found");
+    if (person.aboard || person.stationId !== POST_OFFICE_ID) {
+      return socket.emit("error:msg", "You must be at the Post Office to use the public trash bin");
+    }
+    expireMailboxes();
+    socket.emit("trash:inbox", { letters: trashLetters() });
   });
 
   socket.on("rp:exchange", () => {
@@ -3383,6 +3597,7 @@ setInterval(saveTrainT, 1000);
 setInterval(() => {
   expireGalleryEntries();
   expireClubhousePosts();
+  expireMailboxes();
 }, 30_000);
 
 // Broadcast train position at ~15fps
@@ -3397,6 +3612,7 @@ setInterval(() => {
 
 expireGalleryEntries();
 expireClubhousePosts();
+expireMailboxes();
 updateStationFires();
 httpServer.listen(PORT, () => {
   console.log(`Crystal Express: Postcard Pals running on http://localhost:${PORT}`);

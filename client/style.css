@@ -775,7 +775,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .footer .pill { pointer-events: auto; text-shadow: none; }
 
 /* 5-tab controls column */
-.tabs .tab { padding: 9px 3px; font-size: 11px; }
+.tabs .tab { min-height: 32px; }
 
 /* 3D postcard */
 .postcard-stage {
@@ -1551,6 +1551,20 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .gallery-submit-panel { margin: 10px 0 14px; }
 .gallery-submit-info { margin: -4px 0 8px; line-height: 1.45; }
+.gallery-delivery-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.gallery-delivery-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+  margin-right: 2px;
+}
+.gallery-delivery-btn { flex: 0 0 auto; min-width: 88px; }
 .gallery-submit-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
@@ -2458,12 +2472,13 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   background-repeat: repeat;
   border: 20px solid transparent;
   border-image-source: url('/assets/ui/panel-gold-border.png');
-  border-image-slice: 34 32 32 33;
+  border-image-slice: 20;
   border-image-width: 20px;
   border-image-outset: 0;
-  border-image-repeat: round;
+  border-image-repeat: repeat;
   border-radius: 0;
   box-shadow: none;
+  image-rendering: pixelated;
 }
 .topbar {
   padding: 8px 10px;
@@ -2484,7 +2499,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .pill.ok { background: var(--p-lime); color: var(--p-dk-brown); border-color: var(--p-dk-green); box-shadow: inset 0 0 0 1px var(--p-green); }
 .pill.bad { background: var(--p-pink); color: var(--p-dk-brown); border-color: var(--p-rust); box-shadow: inset 0 0 0 1px var(--p-red); }
 
-/* Tabs: pills with stroke, no underline/thumbnail look */
+/* Tabs: game-styled 9-slice RPG button bar tabs */
 .tabs {
   display: flex;
   gap: 6px;
@@ -2502,34 +2517,41 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 8px 11px;
-  border: 2px solid var(--p-dk-brown);
-  border-bottom: 2px solid var(--p-dk-brown);
-  border-radius: 999px;
-  background-color: var(--p-peach);
-  background-image: linear-gradient(rgba(255, 241, 232, 0.78), rgba(255, 241, 232, 0.78)), url('/assets/ui/parchment.png');
-  background-size: auto, 128px 128px;
-  color: var(--p-dk-brown);
+  min-height: 32px;
+  padding: 0 2px;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 8px 14px;
+  border-radius: 0;
+  border-image-source: url('/assets/ui/btn.png');
+  border-image-slice: 16 40 16 40 fill;
+  border-image-width: 8px 14px;
+  border-image-outset: 0;
+  border-image-repeat: stretch;
+  background: transparent;
+  color: var(--p-white);
   font-family: inherit;
   font-weight: 800;
   font-size: 12px;
-  line-height: 1.15;
+  line-height: 1.1;
+  text-shadow: 1px 1px 0 var(--p-dk-brown);
+  box-shadow: none;
   cursor: pointer;
-  box-shadow: inset 0 0 0 1px rgba(255, 236, 39, 0.55), 0 2px 0 rgba(41, 24, 20, 0.55);
-  transition: box-shadow 0.08s ease;
+  image-rendering: pixelated;
 }
 .tab:hover {
-  background-color: var(--p-peach);
-  background-image: linear-gradient(rgba(255, 241, 232, 0.5), rgba(255, 241, 232, 0.5)), url('/assets/ui/parchment.png');
-  background-size: auto, 128px 128px;
+  border-image-source: url('/assets/ui/btn_primary.png');
+  color: var(--p-white);
 }
 .tab.active {
-  color: var(--p-white);
-  border-color: var(--p-yellow);
-  background-color: var(--p-dk-brown);
-  background-image: linear-gradient(rgba(41, 24, 20, 0.5), rgba(41, 24, 20, 0.5)), url('/assets/ui/wood.png');
-  background-size: auto, 128px 128px;
-  box-shadow: inset 0 0 0 1px var(--p-yellow), 0 2px 0 var(--p-rust);
+  border-image-source: url('/assets/ui/btn_primary.png');
+  color: var(--p-yellow);
+}
+.tab.active:hover {
+  color: var(--p-yellow);
+}
+.tab:active {
+  transform: translateY(1px);
 }
 .tab-icon,
 .tab .crystal-icon {
@@ -2682,6 +2704,12 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border-image-source: url('/assets/ui/btn.png');
   color: var(--p-white);
 }
+.btn.gallery-delivery-btn.active,
+.btn.gallery-delivery-btn.active:hover {
+  border-image-source: url('/assets/ui/btn_primary.png');
+  color: var(--p-yellow);
+  box-shadow: inset 0 0 0 1px var(--p-yellow);
+}
 .btn.small {
   min-height: 30px;
   padding: 0 4px;
@@ -2785,8 +2813,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   margin: 8px 0 10px;
 }
 .dev-time-row .btn { flex: 1 1 100px; }
-.tab.dev-tab { border-color: var(--p-orange); }
-.tab.dev-tab.active { border-color: var(--p-yellow); }
+.tab.dev-tab { color: var(--p-orange); }
+.tab.dev-tab.active { color: var(--p-yellow); }
 
 /* Cassette player */
 .cassette-player-top {
@@ -3173,7 +3201,12 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
     vertical-align: -2px;
   }
   .stat .ticket-icon { width: 13px; }
-  .tab { padding: 7px 4px; font-size: 10px; }
+  .tab {
+    padding: 0 1px;
+    border-width: 7px 9px;
+    border-image-width: 7px 9px;
+    font-size: 10px;
+  }
   .tab .crystal-icon { height: 11px; vertical-align: -1px; }
   .tab-body { padding: 10px; }
   .footer { display: none; }

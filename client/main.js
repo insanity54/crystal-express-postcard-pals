@@ -33,6 +33,7 @@ let clubhouseConfig = { postDurationMs: 3 * 24 * 60 * 60 * 1000, rpCost: 1000, t
 let galleryState = null;
 let galleryLoaded = false;
 let gallerySubmittingSlot = null;
+let galleryDeliveryChoice = "po_box";
 let selectedGalleryEntryId = null;
 let clubhouseState = null;
 let clubhouseLoaded = false;
@@ -43,6 +44,13 @@ let postageReorderDrag = null;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
 let inboxLetters = [];
+let activeMailboxKind = null;
+let postOfficeMailLoaded = { pobox: false, trash: false };
+const mailboxLists = {
+  station: { key: null, letters: [] },
+  pobox: { letters: [] },
+  trash: { letters: [] },
+};
 let postage = { rarities: [], stamps: [], packs: [] };
 let postcardRotation = 0;
 let affixedStampId = null;
@@ -284,6 +292,11 @@ function stationName(id) {
   return s ? s.name : `Station #${id}`;
 }
 
+function mailDestinationName(id) {
+  if (postOffice && id === postOffice.id) return "My PO Box";
+  return stationName(id);
+}
+
 function locationForId(id) {
   if (postOffice && id === postOffice.id) return postOffice;
   if (galleryLoc && id === galleryLoc.id) return galleryLoc;
@@ -400,6 +413,12 @@ function refreshStationSelect() {
     opt.value = String(s.id);
     opt.textContent = `${s.id} - ${s.name}${s.status === "building" ? " (building)" : ""}`;
     sel.appendChild(opt);
+  }
+  if (postOffice) {
+    const poOpt = document.createElement("option");
+    poOpt.value = String(postOffice.id);
+    poOpt.textContent = "My PO Box (Post Office)";
+    sel.appendChild(poOpt);
   }
   const randomOpt = document.createElement("option");
   randomOpt.value = "random";
@@ -741,6 +760,7 @@ function refreshHereUI() {
   if (locKey !== hereLocationKey) {
     hereLocationKey = locKey;
     inboxStationId = null;
+    resetPostOfficeMailUI();
     if (selectedLetterId) closeLetterViewer();
   }
   hidePanels();
@@ -840,6 +860,8 @@ socket.on("init", (data) => {
     ? data.pocket
     : Array.from({ length: Number(config.POCKET_SLOTS) || 16 }, () => null);
   inboxStationId = null;
+  activeMailboxKind = null;
+  resetPostOfficeMailUI();
   trainState = data.train;
   people = data.people || [];
   stationMail = data.mail || { waiting: {} };
@@ -1015,9 +1037,10 @@ socket.on("gallery:contributed", ({ entryId, amount, rating, slot }) => {
   }
 });
 
-socket.on("gallery:submitted", ({ slot, rating }) => {
+socket.on("gallery:submitted", ({ slot, rating, deliveryChoice }) => {
   gallerySubmittingSlot = null;
-  const text = `Postcard submitted to the Art Gallery! On display in slot ${slot} with rating ${rating} {crystal}.`;
+  const destination = deliveryChoice === "po_box" ? "your PO Box" : "a random station";
+  const text = `Postcard submitted to the Art Gallery! On display in slot ${slot} with rating ${rating} {crystal}; on completion it will be sent to ${destination}.`;
   setMsg($("galleryMsg"), text, "ok");
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   refreshGalleryUI();
@@ -1146,13 +1169,13 @@ socket.on("pocket:editing", (card) => {
 
 socket.on("letter:sent", ({ letterId, fromStationId, toStationId }) => {
   const fromName = stationName(fromStationId ?? currentPerson()?.stationId);
-  const message = `Postcard sent! Waiting in front of ${fromName} for pickup → ${stationName(toStationId)}.`;
+  const message = `Postcard sent! Waiting in front of ${fromName} for pickup → ${mailDestinationName(toStationId)}.`;
   setMsg($("letterMsg"), message, "ok");
   showPostcardSentAnimation(message);
 });
 
 socket.on("letter:incoming", ({ fromName, toStationId }) => {
-  setMsg($("letterMsg"), `New postcard incoming for ${stationName(toStationId)} from ${fromName}!`, "ok");
+  setMsg($("letterMsg"), `New postcard incoming for ${mailDestinationName(toStationId)} from ${fromName}!`, "ok");
 });
 
 function setLetterRecycleBusy(busy) {
@@ -1261,7 +1284,7 @@ function renderLetterPostageFace(letter) {
   }
   const toText = document.createElement("div");
   toText.className = "pocket-card-to mail-card-to";
-  toText.textContent = letter.toStationId != null ? stationName(letter.toStationId) : "";
+  toText.textContent = letter.toStationId != null ? mailDestinationName(letter.toStationId) : "";
   const fromText = document.createElement("div");
   fromText.className = "pocket-card-from mail-card-from";
   fromText.textContent = letter.fromName || "";
@@ -1276,6 +1299,9 @@ function closeLetterViewer() {
   const modal = $("letterViewer");
   if (modal) modal.style.display = "none";
   selectedLetterId = null;
+  activeMailboxKind = null;
+  const closeBtn = $("btnCloseLetter");
+  if (closeBtn) closeBtn.textContent = "Close";
   setLetterViewerFlipped(false, false);
   const img = $("letterImage");
   if (img) img.classList.remove("recycling-postcard", "pocket-grabbing", "mail-next-enter");
@@ -1291,9 +1317,14 @@ function closeLetterViewer() {
 }
 
 function advanceMailboxViewer(removedLetterId) {
-  const prevIndex = inboxLetters.findIndex((l) => l.id === removedLetterId);
-  const remaining = inboxLetters.filter((l) => l.id !== removedLetterId);
-  inboxLetters = remaining;
+  const kind = activeMailboxKind;
+  const source =
+    kind && mailboxLists[kind] ? mailboxLists[kind].letters : inboxLetters;
+  const list = Array.isArray(source) ? source : [];
+  const prevIndex = list.findIndex((l) => l.id === removedLetterId);
+  const remaining = list.filter((l) => l.id !== removedLetterId);
+  list.splice(0, list.length, ...remaining);
+  inboxLetters = list;
   if (remaining.length === 0) {
     closeLetterViewer();
     return;
@@ -1314,7 +1345,7 @@ socket.on("letter:content", (letter) => {
   setLetterViewerFlipped(false, false);
   renderLetterPostageFace(letter);
   const meta = $("letterViewerMeta");
-  meta.textContent = `Postcard from ${letter.fromName} → ${stationName(letter.toStationId)} (${letter.status})`;
+  meta.textContent = `Postcard from ${letter.fromName} → ${mailDestinationName(letter.toStationId)} (${letter.status})`;
   const img = $("letterImage");
   img.classList.remove("recycling-postcard", "pocket-grabbing", "mail-next-enter");
   img.src = letter.imageData;
@@ -1336,7 +1367,10 @@ socket.on("letter:content", (letter) => {
   if (pocketBtn) {
     const occupied = (pocketSlots || []).filter(Boolean).length;
     const capacity = pocketCapacity();
-    const pocketable = letter.status === "delivered" || letter.status === "opened";
+    const pocketable =
+      letter.status === "delivered" ||
+      letter.status === "opened" ||
+      letter.status === "trashed";
     const full = occupied >= capacity;
     pocketBtn.disabled = !pocketable || full;
     pocketBtn.title = !pocketable
@@ -1346,7 +1380,10 @@ socket.on("letter:content", (letter) => {
         : "Put this postcard in your pocket";
   }
   const closeBtn = $("btnCloseLetter");
-  if (closeBtn) closeBtn.disabled = false;
+  if (closeBtn) {
+    closeBtn.disabled = false;
+    closeBtn.textContent = letter.status === "trashed" ? "Return to Trash Bin" : "Close";
+  }
   viewer.style.display = "flex";
   closeBtn?.focus();
 });
@@ -1354,6 +1391,8 @@ socket.on("letter:content", (letter) => {
 socket.on("letter:recycled", ({ letterId, rp }) => {
   setMsg($("letterMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
+  if ($("poBoxMsg") && isAtPostOffice()) setMsg($("poBoxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
+  if ($("trashMsg") && isAtPostOffice()) setMsg($("trashMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if (
     activeRecycleAnimation?.kind === "letter" &&
     activeRecycleAnimation.letterId === letterId
@@ -1363,13 +1402,30 @@ socket.on("letter:recycled", ({ letterId, rp }) => {
   if (selectedLetterId === letterId) {
     advanceMailboxViewer(letterId);
   }
-  // refresh inbox at the station the player is physically at
-  const person = currentPerson();
-  if (person && !person.aboard) socket.emit("station:collect", { stationId: person.stationId });
+  refreshMailboxesAtLocation();
 });
 
 socket.on("station:inbox", ({ stationId, letters }) => {
+  if (inboxStationId !== stationId) return;
   renderInbox(stationId, letters);
+});
+
+socket.on("pobox:inbox", ({ letters } = {}) => {
+  if (!isAtPostOffice() || !postOfficeMailLoaded.pobox) return;
+  renderPoBoxInbox(letters);
+});
+
+socket.on("trash:inbox", ({ letters } = {}) => {
+  if (!isAtPostOffice() || !postOfficeMailLoaded.trash) return;
+  renderTrashInbox(letters);
+});
+
+socket.on("mail:expired", ({ letterIds } = {}) => {
+  const ids = new Set(Array.isArray(letterIds) ? letterIds : []);
+  if (selectedLetterId && ids.has(selectedLetterId) && !isAtPostOffice()) {
+    closeLetterViewer();
+  }
+  refreshMailboxesAtLocation();
 });
 
 socket.on("letter:pocketed", ({ letterId, slot }) => {
@@ -1382,8 +1438,11 @@ socket.on("letter:pocketed", ({ letterId, slot }) => {
   const text = `Postcard pocketed in slot ${Number(slot) + 1}.`;
   setMsg($("letterMsg"), text, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), text, "ok");
+  if ($("poBoxMsg") && isAtPostOffice()) setMsg($("poBoxMsg"), text, "ok");
+  if ($("trashMsg") && isAtPostOffice()) setMsg($("trashMsg"), text, "ok");
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   if (selectedLetterId === letterId) advanceMailboxViewer(letterId);
+  refreshMailboxesAtLocation();
 });
 
 socket.on("error:msg", (m) => {
@@ -1422,6 +1481,8 @@ socket.on("error:msg", (m) => {
   if ($("postOfficeSellMsg")) setMsg($("postOfficeSellMsg"), m, "error");
   if ($("idOfficeMsg")) setMsg($("idOfficeMsg"), m, "error");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), m, "error");
+  if ($("poBoxMsg")) setMsg($("poBoxMsg"), m, "error");
+  if ($("trashMsg")) setMsg($("trashMsg"), m, "error");
   if ($("clubhouseMsg")) setMsg($("clubhouseMsg"), m, "error");
   if ($("devMsg")) setMsg($("devMsg"), m, "error");
   updateSendState();
@@ -1544,7 +1605,23 @@ $("btnCloseCut")?.addEventListener("click", closeDesignCutOverlay);
 $("btnCollect").addEventListener("click", () => {
   const person = currentPerson();
   if (!person || person.aboard) return;
+  inboxStationId = person.stationId;
+  setMsg($("mailboxMsg"), "", "");
   socket.emit("station:collect", { stationId: person.stationId });
+});
+
+$("btnCheckPoBox")?.addEventListener("click", () => {
+  if (!isAtPostOffice()) return;
+  postOfficeMailLoaded.pobox = true;
+  setMsg($("poBoxMsg"), "", "");
+  socket.emit("pobox:collect");
+});
+
+$("btnCheckTrash")?.addEventListener("click", () => {
+  if (!isAtPostOffice()) return;
+  postOfficeMailLoaded.trash = true;
+  setMsg($("trashMsg"), "", "");
+  socket.emit("trash:collect");
 });
 
 $("btnPutOutFire")?.addEventListener("click", () => {
@@ -2237,12 +2314,24 @@ $("cassetteAutoplayToggle")?.addEventListener("change", (e) => {
   refreshCassetteUI();
 });
 
-function renderInbox(stationId, letters) {
-  const box = $("inbox");
-  inboxStationId = stationId;
-  inboxLetters = Array.isArray(letters) ? letters.slice() : [];
+function setMailboxList(kind, letters) {
+  const arr = Array.isArray(letters) ? letters.slice() : [];
+  if (kind === "station") mailboxLists.station.key = inboxStationId;
+  if (mailboxLists[kind]) mailboxLists[kind].letters = arr;
+  if (activeMailboxKind === kind) inboxLetters = arr;
+  return arr;
+}
+
+function openMailboxLetter(kind, letterId) {
+  activeMailboxKind = kind;
+  if (mailboxLists[kind]) inboxLetters = mailboxLists[kind].letters;
+  socket.emit("letter:open", { letterId });
+}
+
+function renderMailListInto(box, kind, letters, emptyHtml) {
+  if (!box) return;
   if (!letters || letters.length === 0) {
-    box.innerHTML = `<div class="muted">No delivered postcards at ${escapeHtml(stationName(stationId))}.</div>`;
+    box.innerHTML = emptyHtml;
     return;
   }
   box.innerHTML = "";
@@ -2259,9 +2348,68 @@ function renderInbox(stationId, letters) {
       </div>
     `;
     row.querySelector("[data-open]").addEventListener("click", () => {
-      socket.emit("letter:open", { letterId: l.id });
+      openMailboxLetter(kind, l.id);
     });
     box.appendChild(row);
+  }
+}
+
+function renderInbox(stationId, letters) {
+  const box = $("inbox");
+  inboxStationId = stationId;
+  const list = setMailboxList("station", letters);
+  renderMailListInto(
+    box,
+    "station",
+    list,
+    `<div class="muted">No delivered postcards at ${escapeHtml(stationName(stationId))}.</div>`
+  );
+}
+
+function renderPoBoxInbox(letters) {
+  postOfficeMailLoaded.pobox = true;
+  const list = setMailboxList("pobox", letters);
+  renderMailListInto(
+    $("poBoxInbox"),
+    "pobox",
+    list,
+    `<div class="muted">No postcards in your PO Box.</div>`
+  );
+}
+
+function renderTrashInbox(letters) {
+  postOfficeMailLoaded.trash = true;
+  const list = setMailboxList("trash", letters);
+  renderMailListInto(
+    $("trashInbox"),
+    "trash",
+    list,
+    `<div class="muted">The public trash bin is empty.</div>`
+  );
+}
+
+function resetPostOfficeMailUI() {
+  postOfficeMailLoaded = { pobox: false, trash: false };
+  mailboxLists.pobox.letters = [];
+  mailboxLists.trash.letters = [];
+  const poBox = $("poBoxInbox");
+  if (poBox) poBox.innerHTML = `<div class="muted">PO Box not checked.</div>`;
+  const trash = $("trashInbox");
+  if (trash) trash.innerHTML = `<div class="muted">Trash bin not checked.</div>`;
+  if ($("poBoxMsg")) setMsg($("poBoxMsg"), "", "");
+  if ($("trashMsg")) setMsg($("trashMsg"), "", "");
+}
+
+function refreshMailboxesAtLocation() {
+  const person = currentPerson();
+  if (!person || person.aboard) return;
+  if (isAtPostOffice()) {
+    if (postOfficeMailLoaded.pobox) socket.emit("pobox:collect");
+    if (postOfficeMailLoaded.trash) socket.emit("trash:collect");
+  } else if (stations.some((s) => s.id === person.stationId)) {
+    if (inboxStationId === person.stationId) {
+      socket.emit("station:collect", { stationId: person.stationId });
+    }
   }
 }
 
@@ -2555,7 +2703,7 @@ function submitPocketCardToGallery(slot) {
   gallerySubmittingSlot = slot;
   setMsg($("galleryMsg"), `Submitting postcard for ${cost} {crystal}...`, "");
   renderGallerySubmitPanel();
-  socket.emit("gallery:submit", { slot });
+  socket.emit("gallery:submit", { slot, deliveryChoice: galleryDeliveryChoice });
 }
 
 function closeRegradeConfirm() {
@@ -2575,8 +2723,26 @@ function confirmRegrade() {
   gallerySubmittingSlot = slot;
   setMsg($("galleryMsg"), `Submitting postcard for ${cost} {crystal}...`, "");
   renderGallerySubmitPanel();
-  socket.emit("gallery:submit", { slot });
+  socket.emit("gallery:submit", { slot, deliveryChoice: galleryDeliveryChoice });
 }
+
+function updateGalleryDeliveryChoiceUI() {
+  document.querySelectorAll(".gallery-delivery-btn").forEach((btn) => {
+    const selected = btn.dataset.galleryDelivery === galleryDeliveryChoice;
+    btn.classList.toggle("primary", selected);
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-checked", selected ? "true" : "false");
+  });
+}
+
+document.querySelectorAll(".gallery-delivery-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const choice = btn.dataset.galleryDelivery;
+    if (choice !== "po_box" && choice !== "random_station") return;
+    galleryDeliveryChoice = choice;
+    updateGalleryDeliveryChoiceUI();
+  });
+});
 
 function renderGallerySubmitPanel() {
   const panel = $("gallerySubmitPanel");
@@ -2606,6 +2772,7 @@ function renderGallerySubmitPanel() {
       `Submit a pocketed postcard for ${cost} {crystal} — the crystals seed its rating and it stays on display for ${galleryGradingDays()} days of grading. You have ${crystals} {crystal}.`
     );
   }
+  updateGalleryDeliveryChoiceUI();
   grid.innerHTML = "";
   const pocket = Array.isArray(pocketSlots) ? pocketSlots : [];
   let shown = 0;
@@ -2728,7 +2895,7 @@ function renderGalleryPostcardPostage(entry) {
   }
   const toText = document.createElement("div");
   toText.className = "pocket-card-to mail-card-to";
-  toText.textContent = entry.toStationId != null ? stationName(entry.toStationId) : "";
+  toText.textContent = entry.toStationId != null ? mailDestinationName(entry.toStationId) : "";
   const fromText = document.createElement("div");
   fromText.className = "pocket-card-from mail-card-from";
   fromText.textContent = entry.fromName || "";
@@ -2760,9 +2927,10 @@ function renderGalleryPostcardModal() {
   if (artist) artist.textContent = `By ${entry.fromName}`;
   const rating = $("galleryPostcardRating");
   if (rating) {
+    const completion = entry.deliveryChoice === "po_box" ? "My PO Box" : "Random station";
     setTextWithIcons(
       rating,
-      `Slot ${slotIndex} · Rating ${entry.rating} {crystal} · ${galleryTimeLeft(entry.expiresAt)}`
+      `Slot ${slotIndex} · Rating ${entry.rating} {crystal} · ${galleryTimeLeft(entry.expiresAt)} · On completion: ${completion}`
     );
   }
   const card = $("galleryPostcardCard");
@@ -2912,7 +3080,7 @@ function refreshGalleryUI() {
   }
   const totalSlots = gallerySlotCount();
   const gradingDays = galleryGradingDays();
-  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Submit a pocketed postcard for a ${gradingDays}-day grading, upvote artwork with +1/+5/+10 crystals, or downvote it with -1/-5/-10 crystals (same crystal cost) to influence the rankings. When grading ends the final count is imprinted on the postcard and it is sent to a random station.</span>`;
+  loc.innerHTML = `<b>You are at the ${escapeHtml(galleryLoc.name || "Art Gallery")}.</b><br><span class="muted">The ${totalSlots} display pedestals are ranked by rating: the highest rated postcard is in slot 0, the next in slot 1, and so on. Submit a pocketed postcard for a ${gradingDays}-day grading, upvote artwork with +1/+5/+10 crystals, or downvote it with -1/-5/-10 crystals (same crystal cost) to influence the rankings. When grading ends the final count is imprinted on the postcard and it is sent to your PO Box or a random station, as chosen on submission.</span>`;
   if (!galleryState) {
     if (info) info.textContent = "Loading display pedestals...";
     renderGallerySubmitPanel();
@@ -2923,7 +3091,7 @@ function refreshGalleryUI() {
   if (info) {
     const occupied = (galleryState.slots || []).filter(Boolean).length;
     const gradingDays = galleryGradingDays();
-    info.textContent = `${occupied} / ${totalSlots} pedestals occupied · Each postcard is graded for ${gradingDays} days, then finalized and sent to a random station.`;
+    info.textContent = `${occupied} / ${totalSlots} pedestals occupied · Each postcard is graded for ${gradingDays} days, then finalized and sent to your PO Box or a random station.`;
   }
   renderGallerySubmitPanel();
   renderGallerySlots();
@@ -6463,19 +6631,79 @@ class MainScene extends Phaser.Scene {
     });
     txt.setOrigin(0.5, 0.5);
     txt.setResolution(2);
+    // Snap font anti-aliasing to opaque/transparent pixels so the 8px pixel
+    // font stays crisp at the map camera's 2x zoom.
+    {
+      const tctx = txt.context;
+      const cw = txt.canvas.width;
+      const ch = txt.canvas.height;
+      const img = tctx.getImageData(0, 0, cw, ch);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] >= 96) {
+          d[i] = 255;
+          d[i + 1] = 241;
+          d[i + 2] = 232;
+          d[i + 3] = 255;
+        } else {
+          d[i + 3] = 0;
+        }
+      }
+      tctx.putImageData(img, 0, 0);
+      txt.texture?.refresh?.();
+    }
     const w = Math.ceil(txt.width) + 4;
     const h = Math.ceil(txt.height) + 4;
     const wood = this.add.tileSprite(0, 0, w, h, "ui-label-wood").setOrigin(0.5, 0.5);
     wood.tilePositionX = Math.abs(Math.round(x * 7)) % 256;
     wood.tilePositionY = Math.abs(Math.round(y * 11)) % 256;
-    const trim = this.add
-      .nineslice(0, 0, "ui-label-trim", undefined, w, h, 4, 4, 4, 4)
-      .setOrigin(0.5, 0.5);
+    // Build a pixel-exact 1:1 trim texture for this label so edges/corners
+    // never get resampled or blurred by 9-slice scaling.
+    const trimKey = `ui-label-trim-${++this.labelTrimSeq || (this.labelTrimSeq = 1)}`;
+    if (this.textures.exists(trimKey)) this.textures.remove(trimKey);
+    const trimTex = this.textures.createCanvas(trimKey, w, h);
+    const tc = trimTex.getContext();
+    tc.imageSmoothingEnabled = false;
+    tc.clearRect(0, 0, w, h);
+    const trimSource = this.textures.get("ui-label-trim").getSourceImage();
+    const srcCanvas = document.createElement("canvas");
+    srcCanvas.width = 64;
+    srcCanvas.height = 16;
+    const sc = srcCanvas.getContext("2d");
+    sc.imageSmoothingEnabled = false;
+    sc.drawImage(trimSource, 0, 0, 64, 16, 0, 0, 64, 16);
+    const cs = 4;
+    const tile = (sx, sy, sw, sh, dx0, dy0, dw, dh) => {
+      for (let y = 0; y < dh; y += sh) {
+        for (let x = 0; x < dw; x += sw) {
+          const cw = Math.min(sw, dw - x);
+          const ch = Math.min(sh, dh - y);
+          tc.drawImage(srcCanvas, sx, sy, cw, ch, dx0 + x, dy0 + y, cw, ch);
+        }
+      }
+    };
+    const iw = w - cs * 2;
+    const ih = h - cs * 2;
+    if (iw > 0 && ih > 0) {
+      tile(4, 0, 24, cs, cs, 0, iw, cs);
+      tile(4, 12, 24, cs, cs, h - cs, iw, cs);
+      tile(0, 4, cs, 8, 0, cs, cs, ih);
+      tile(60, 4, cs, 8, w - cs, cs, cs, ih);
+    }
+    tc.drawImage(srcCanvas, 0, 0, cs, cs, 0, 0, cs, cs);
+    tc.drawImage(srcCanvas, 60, 0, cs, cs, w - cs, 0, cs, cs);
+    tc.drawImage(srcCanvas, 0, 12, cs, cs, 0, h - cs, cs, cs);
+    tc.drawImage(srcCanvas, 60, 12, cs, cs, w - cs, h - cs, cs, cs);
+    trimTex.refresh();
+    const trim = this.add.image(0, 0, trimKey).setOrigin(0.5, 0.5);
     const hit = this.add.zone(0, 0, w, h).setOrigin(0.5, 0.5);
     if (locationId != null) this.bindLocationClick(hit, locationId);
     const label = this.add.container(x, y, [wood, trim, hit, txt]);
     label.setSize(w, h);
     label.setDepth(1900);
+    label.once("destroy", () => {
+      if (this.textures.exists(trimKey)) this.textures.remove(trimKey);
+    });
     return label;
   }
 

@@ -32,8 +32,8 @@
           <button class="tab" data-tab="letter">✉️ Postcard</button>
           <button class="tab" data-tab="postage">📮 Postage</button>
           <button class="tab" data-tab="pocket">🎒 Pocket</button>
-          <button class="tab" data-tab="minigame"><img src="/assets/shovel.png" alt="" class="tab-icon" draggable="false" /> PT Job</button>
-          <button class="tab" data-tab="cassette"><img src="/assets/casetteplayer.png" alt="" class="tab-icon" draggable="false" /> Cassette</button>
+          <button class="tab" data-tab="minigame"><img src="/assets/broom.png" alt="" class="tab-icon" draggable="false" /> PT Job</button>
+          <button class="tab" data-tab="cassette"><img src="/assets/casetteplayer.png" alt="" class="tab-icon" draggable="false" /> Music</button>
           <button class="tab dev-tab" id="tabBtnDev" data-tab="dev" type="button" style="display:none">DEV</button>
         </div>
 
@@ -68,6 +68,18 @@
             <div class="section-title">Sell Postage Designs</div>
             <div id="postOfficeSellGrid" class="po-sell-grid"></div>
             <div id="postOfficeSellMsg" class="msg"></div>
+            <div class="section-title">Your PO Box</div>
+            <div class="station-actions">
+              <button id="btnCheckPoBox" class="btn" type="button">Check PO Box</button>
+            </div>
+            <div id="poBoxInbox" class="inbox"><div class="muted">PO Box not checked.</div></div>
+            <div id="poBoxMsg" class="msg"></div>
+            <div class="section-title">Public Trash Bin</div>
+            <div class="station-actions">
+              <button id="btnCheckTrash" class="btn" type="button">Check Trash Bin</button>
+            </div>
+            <div id="trashInbox" class="inbox"><div class="muted">Trash bin not checked.</div></div>
+            <div id="trashMsg" class="msg"></div>
           </div>
 
           <div id="hereGalleryPanel" style="display:none">
@@ -78,6 +90,11 @@
             <div id="gallerySubmitPanel" class="gallery-submit-panel">
               <div class="section-title">Submit a Postcard</div>
               <div id="gallerySubmitInfo" class="muted small gallery-submit-info"></div>
+              <div class="gallery-delivery-choice" role="radiogroup" aria-label="Grading completion destination">
+                <span class="gallery-delivery-label">On completion</span>
+                <button type="button" class="btn small gallery-delivery-btn primary active" data-gallery-delivery="po_box" role="radio" aria-checked="true">My PO Box</button>
+                <button type="button" class="btn small gallery-delivery-btn" data-gallery-delivery="random_station" role="radio" aria-checked="false">Random station</button>
+              </div>
               <div id="gallerySubmitGrid" class="gallery-submit-grid"></div>
             </div>
             <div class="section-title">Display Pedestals</div>
