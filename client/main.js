@@ -5782,6 +5782,8 @@ class MainScene extends Phaser.Scene {
     this.load.image("art-gallery", "/assets/art-gallery.png");
     this.load.image("id-office", "/assets/id-office.png");
     this.load.image("crystal-clubhouse", "/assets/crystal-clubhouse.png");
+    this.load.image("ui-label-wood", "/assets/ui/wood.png");
+    this.load.image("ui-label-trim", "/assets/ui/label-gold-trim.png");
     for (const kind of ["loco", "van"]) {
       for (const dir of ["e", "w", "n", "s"]) {
         const version = kind === "loco" ? "?v=2" : "";
@@ -6450,6 +6452,30 @@ class MainScene extends Phaser.Scene {
     }
   }
 
+  makeBuildingLabel(x, y, text) {
+    const txt = this.add.text(0, 0, text, {
+      fontFamily: "Astonpoliz, sans-serif",
+      fontSize: "8px",
+      fontStyle: "bold",
+      color: "#fff1e8",
+      padding: { x: 2, y: 1 },
+    });
+    txt.setOrigin(0.5, 0.5);
+    txt.setResolution(2);
+    const w = Math.ceil(txt.width) + 2;
+    const h = Math.ceil(txt.height) + 2;
+    const wood = this.add.tileSprite(0, 0, w, h, "ui-label-wood").setOrigin(0.5, 0.5);
+    wood.tilePositionX = Math.abs(Math.round(x * 7)) % 256;
+    wood.tilePositionY = Math.abs(Math.round(y * 11)) % 256;
+    const trim = this.add
+      .nineslice(0, 0, "ui-label-trim", undefined, w, h, 2, 2, 2, 2)
+      .setOrigin(0.5, 0.5);
+    const label = this.add.container(x, y, [wood, trim, txt]);
+    label.setSize(w, h);
+    label.setDepth(1900);
+    return label;
+  }
+
   renderStations() {
     for (const node of this.stationNodes.values()) {
       if (node.dustTweens) {
@@ -6541,17 +6567,7 @@ class MainScene extends Phaser.Scene {
       // Name label lives at scene level (depth 1900) so it stays above buildings,
       // mailbags, trains and below player name tags. Position is chosen to avoid
       // the rails, buildings, other labels and the map title.
-      const label = this.add.text(bx, by, s.name, {
-        fontFamily: "Astonpoliz, sans-serif",
-        fontSize: "8px",
-        fontStyle: "bold",
-        color: "#291814",
-        backgroundColor: "#fff1e8",
-        padding: { x: 2, y: 1 },
-      });
-      label.setOrigin(0.5, 0.5);
-      label.setResolution(2);
-      label.setDepth(1900);
+      const label = this.makeBuildingLabel(bx, by, s.name);
       this.placeStationLabel(label, geom, placedLabels, buildingRects);
 
       const fireSprites = [];
@@ -6643,17 +6659,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 39, 39);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.add.text(bx, by, postOffice.name || "Post Office", {
-        fontFamily: "Astonpoliz, sans-serif",
-        fontSize: "8px",
-        fontStyle: "bold",
-        color: "#291814",
-        backgroundColor: "#fff1e8",
-        padding: { x: 2, y: 1 },
-      });
-      label.setOrigin(0.5, 0.5);
-      label.setResolution(2);
-      label.setDepth(1900);
+      const label = this.makeBuildingLabel(bx, by, postOffice.name || "Post Office");
       this.placeStationLabel(label, poGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
@@ -6678,17 +6684,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.add.text(bx, by, galleryLoc.name || "Art Gallery", {
-        fontFamily: "Astonpoliz, sans-serif",
-        fontSize: "8px",
-        fontStyle: "bold",
-        color: "#291814",
-        backgroundColor: "#fff1e8",
-        padding: { x: 2, y: 1 },
-      });
-      label.setOrigin(0.5, 0.5);
-      label.setResolution(2);
-      label.setDepth(1900);
+      const label = this.makeBuildingLabel(bx, by, galleryLoc.name || "Art Gallery");
       this.placeStationLabel(label, galleryGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
@@ -6713,17 +6709,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.add.text(bx, by, idOfficeLoc.name || "ID Office", {
-        fontFamily: "Astonpoliz, sans-serif",
-        fontSize: "8px",
-        fontStyle: "bold",
-        color: "#291814",
-        backgroundColor: "#fff1e8",
-        padding: { x: 2, y: 1 },
-      });
-      label.setOrigin(0.5, 0.5);
-      label.setResolution(2);
-      label.setDepth(1900);
+      const label = this.makeBuildingLabel(bx, by, idOfficeLoc.name || "ID Office");
       this.placeStationLabel(label, idOfficeGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
@@ -6748,17 +6734,7 @@ class MainScene extends Phaser.Scene {
       const selBox = this.add.rectangle(0, 0, 35, 35);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
-      const label = this.add.text(bx, by, clubhouseLoc.name || "Crystal Clubhouse", {
-        fontFamily: "Astonpoliz, sans-serif",
-        fontSize: "8px",
-        fontStyle: "bold",
-        color: "#291814",
-        backgroundColor: "#fff1e8",
-        padding: { x: 2, y: 1 },
-      });
-      label.setOrigin(0.5, 0.5);
-      label.setResolution(2);
-      label.setDepth(1900);
+      const label = this.makeBuildingLabel(bx, by, clubhouseLoc.name || "Crystal Clubhouse");
       this.placeStationLabel(label, clubhouseGeom, placedLabels, buildingRects);
       // The clubhouse is fixed at 58% on the crowded lower-left loop, so keep
       // its label centered below its stop dot instead of the far fallback spot.

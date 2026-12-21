@@ -85,7 +85,9 @@ const RP_PER_TICKET = 50;
 const BUILD_TIME_MS = 5_000;
 const TRAIN_SPEED = 0.00002; // progress per ms around loop (0..1) ~50s per full loop
 const STATION_STOP_MS = 4000;
-const TOTAL_STATIONS = 8;
+const TOTAL_STATIONS = 7; // Station 1 (14.2% slot) is removed; the Art Gallery occupies it
+const LEGACY_STATION_SLOTS = 8;
+const REMOVED_STATION_ID = 1;
 const STATION_FIRE_AFTER_MS = 6 * 24 * 60 * 60 * 1000; // catches fire after 6 days unvisited
 const STATION_EXPLODE_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // explodes on the 7th day
 const STATION_VISIT_REFRESH_MS = 60 * 1000;
@@ -511,11 +513,17 @@ const WORLD_DATA = readWorldJson();
 const TRACK_PATH_DATA = loadTrackPath(WORLD_DATA);
 const LAYOUT_DATA = extractLayoutObstacles(WORLD_DATA);
 
-function makeStations(): Station[] {
-  const placements = computeStationPlacements(TRACK_PATH_DATA, LAYOUT_DATA);
-  // 3 GM stations, 5 claimable plots, spread around the 8 station positions.
+const LEGACY_STATION_PLACEMENTS = computeStationPlacements(
+  TRACK_PATH_DATA,
+  LAYOUT_DATA,
+  LEGACY_STATION_SLOTS
+);
+
+function makeLegacyStations(): Station[] {
+  // Keep the original 8-slot station layout so remaining station IDs, positions
+  // and persisted ownership stay stable when Station 1 is removed.
   const gmNames: Record<number, string> = { 0: "Grand Central", 3: "Pine Junction", 6: "Harbor Stop" };
-  const list: Station[] = placements.map((pl, i) => {
+  return LEGACY_STATION_PLACEMENTS.map((pl, i) => {
     const isGM = i in gmNames;
     return {
       id: i,
@@ -529,10 +537,10 @@ function makeStations(): Station[] {
       burning: false,
     };
   });
-  return list.sort((a, b) => a.t - b.t).map((s, idx) => ({ ...s, id: idx }));
 }
 
-const stations: Station[] = makeStations();
+const legacyStationsForPlacement: Station[] = makeLegacyStations();
+const stations: Station[] = legacyStationsForPlacement.filter((s) => s.id !== REMOVED_STATION_ID);
 
 // --- Post Office: one extra building placed beside the tracks like a station ---
 type LocationDef = { id: number; name: string; t: number; nx: number; ny: number };
@@ -609,7 +617,7 @@ function computePostOfficePlacement(
 const postOffice: LocationDef = {
   id: POST_OFFICE_ID,
   name: "Post Office",
-  ...computePostOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations),
+  ...computePostOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, legacyStationsForPlacement),
 };
 
 function computeGalleryPlacement(
@@ -694,7 +702,15 @@ function computeGalleryPlacement(
 const artGallery: LocationDef = {
   id: GALLERY_ID,
   name: "Art Gallery",
-  ...computeGalleryPlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice),
+  // Fixed at 14.2% where Station 1 used to sit, just below the top track.
+  t: 0.142,
+  nx: 0,
+  ny: 1,
+};
+const legacyGalleryForPlacement: LocationDef = {
+  id: GALLERY_ID,
+  name: "Art Gallery",
+  ...computeGalleryPlacement(TRACK_PATH_DATA, LAYOUT_DATA, legacyStationsForPlacement, postOffice),
 };
 
 function computeIdOfficePlacement(
@@ -796,7 +812,7 @@ function computeIdOfficePlacement(
 const idOffice: LocationDef = {
   id: ID_OFFICE_ID,
   name: "ID Office",
-  ...computeIdOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, stations, postOffice, artGallery),
+  ...computeIdOfficePlacement(TRACK_PATH_DATA, LAYOUT_DATA, legacyStationsForPlacement, postOffice, legacyGalleryForPlacement),
 };
 
 const crystalClubhouse: LocationDef = {
