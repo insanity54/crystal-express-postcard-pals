@@ -4064,11 +4064,16 @@ function updateSendState() {
 
 function setPostcardRotation(deg, animate = true) {
   postcardRotation = Math.max(0, Math.min(180, deg));
+  const onPostageSide = postcardRotation >= 90;
+  const artBtn = $("btnSpinArt");
+  if (artBtn) artBtn.disabled = !onPostageSide;
+  const postageBtn = $("btnSpinPostage");
+  if (postageBtn) postageBtn.disabled = onPostageSide;
   const el = $("postcard3d");
   if (!el) return;
   el.classList.toggle("dragging", !animate);
   el.style.setProperty("--pc-rot", `${postcardRotation}deg`);
-  el.classList.toggle("flipped", postcardRotation >= 90);
+  el.classList.toggle("flipped", onPostageSide);
   el.classList.toggle("front-flat", postcardRotation < 1);
   if (postcardRotation >= 1) {
     if (activeTextEdit) commitActiveTextEdit();

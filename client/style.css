@@ -893,6 +893,14 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   display: block;
   max-width: none;
 }
+#btnSpinArt:disabled,
+#btnSpinPostage:disabled {
+  border-image-source: url('/assets/ui/btn.png');
+  color: var(--p-lt-gray);
+  opacity: 0.6;
+  cursor: default;
+  transform: none;
+}
 
 /* Stamps & postage */
 .stamp {
