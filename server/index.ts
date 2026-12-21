@@ -799,11 +799,12 @@ const idOffice: LocationDef = {
 const crystalClubhouse: LocationDef = {
   id: CLUBHOUSE_ID,
   name: "Crystal Clubhouse",
-  // Fixed at 60% along the track loop. The non-unit normal places the
-  // 32x32 building 56px inward so it clears the parallel upper track while
-  // the stop dot still sits on the track point at 60%.
-  t: 0.6,
-  nx: 0,
+  // Fixed at 58% along the track loop. The non-unit normal places the
+  // 32x32 building 56px inward and slightly left so it clears the parallel
+  // upper track and Station 5, while the stop dot still sits on the track
+  // point at 58%.
+  t: 0.58,
+  nx: -0.55,
   ny: -1.75,
 };
 

@@ -6736,12 +6736,12 @@ class MainScene extends Phaser.Scene {
       label.setResolution(2);
       label.setDepth(1900);
       this.placeStationLabel(label, clubhouseGeom, placedLabels, buildingRects);
-      // The clubhouse is fixed at 60% on the crowded lower-left loop, so keep
+      // The clubhouse is fixed at 58% on the crowded lower-left loop, so keep
       // its label centered below its stop dot instead of the far fallback spot.
       {
         const labelIdx = placedLabels.length - 1;
         const levelH = this.level?.pxHei || 288;
-        const lx = bx;
+        const lx = Math.round(clubhouseGeom.p.x);
         const ly = Math.min(
           levelH - label.height / 2 - 1,
           clubhouseGeom.p.y + 8 + 2 + label.height / 2
