@@ -2941,6 +2941,77 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .pack-opening-footer .btn { min-width: 136px; }
 
+/* Post Office design sale result modal + handshake */
+.design-sale-result-card { width: min(440px, 100%); }
+.design-sale-result-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.design-sale-handshake { display: flex; justify-content: center; }
+.handshake-stage {
+  position: relative;
+  width: 240px;
+  max-width: 100%;
+  height: 184px;
+  overflow: hidden;
+  background: var(--p-navy);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 var(--p-dk-brown);
+}
+.handshake-hands {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  width: 64px;
+  height: 64px;
+  margin-left: -32px;
+  margin-top: -32px;
+  will-change: transform;
+}
+.handshake-hand {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+  pointer-events: none;
+  user-select: none;
+  will-change: transform, opacity;
+}
+.handshake-hand.front { z-index: 2; }
+.handshake-papers {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.handshake-paper {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  width: 32px;
+  height: 32px;
+  margin-left: -16px;
+  margin-top: -16px;
+  opacity: 0;
+  image-rendering: pixelated;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.design-sale-result-text {
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 820px) {
   #app {
     height: 100vh;

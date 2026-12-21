@@ -93,6 +93,22 @@ let pendingRegradeSlot = null;
 let pendingIdName = null;
 let pendingDesignOffer = null;
 let pendingSaleResolver = null;
+let designSaleOfferPending = false;
+let designSaleResultAnimToken = 0;
+let designSaleResultAnims = [];
+const HANDSHAKE_HAND_SRCS = {
+  fistLeft: "/assets/hands/back21.png",
+  fistRight: "/assets/hands/palm12.png",
+  thumbLeft: "/assets/hands/back23.png",
+  thumbRight: "/assets/hands/palm23.png",
+  gripLeft: "/assets/hands/back16.png",
+  gripRight: "/assets/hands/palm16.png",
+};
+const handshakeImagePreload = Object.values(HANDSHAKE_HAND_SRCS).map((src) => {
+  const img = new Image();
+  img.src = src;
+  return img;
+});
 let designCrop = null;
 let designCropDrag = null;
 let hereLocationKey = null;
@@ -953,6 +969,7 @@ socket.on("postage:catalog", (catalog) => {
 });
 
 socket.on("postoffice:design-offer", (offer) => {
+  designSaleOfferPending = false;
   openDesignCropModal(offer);
 });
 
@@ -1369,6 +1386,10 @@ socket.on("error:msg", (m) => {
     renderClubhousePostComposer();
   }
   if (pendingSaleResolver) resolvePendingDesignSale({ error: m });
+  if (designSaleOfferPending) {
+    designSaleOfferPending = false;
+    openDesignSaleResultModal({ accepted: false, message: m });
+  }
   if (idAppearanceDraft) {
     idAppearanceDraft = null;
     if (isAtIdOffice()) refreshIdOfficeUI();
@@ -1668,6 +1689,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if ($("packOpeningModal")?.style.display === "flex") {
     closePackOpeningModal();
+    return;
+  }
+  if ($("designSaleResultModal")?.style.display === "flex") {
+    closeDesignSaleResultModal();
     return;
   }
   if (pendingPocketRecycle) {
@@ -2995,6 +3020,7 @@ function renderPostOfficeSellPanel() {
     btn.addEventListener("click", () => {
       if (!isAtPostOffice()) return;
       if (!pocketSlots?.[slot]) return;
+      designSaleOfferPending = true;
       setMsg($("postOfficeSellMsg"), "Offering design to the Post Office...", "");
       socket.emit("postoffice:offer-design", { slot });
     });
@@ -3305,24 +3331,22 @@ async function playDesignCutSequence(offer, crop, artData) {
 
   msg.textContent = "Sending design to the Post Office...";
   const result = await requestSellDesign(offer, artData);
+  closeDesignCutOverlay();
   if (result?.error) {
-    msg.textContent = result.error;
-    msg.className = "design-cut-msg error";
+    openDesignSaleResultModal({ accepted: false, message: result.error });
   } else if (result?.stamp) {
     const payout = Number(result.payout) > 0 ? ` · +${result.payout} crystals` : "";
-    msg.textContent = `${result.stamp.name} (${result.rarityName}) is now in circulation${payout}.`;
-    msg.className = "design-cut-msg";
+    const text = `${result.stamp.name} (${result.rarityName}) is now in circulation${payout}.`;
     if ($("postOfficeSellMsg")) {
       setMsg($("postOfficeSellMsg"), `${result.stamp.name} entered circulation!`, "ok");
     }
     if ($("postageMsg")) {
       setMsg($("postageMsg"), `${result.stamp.name} entered circulation!`, "ok");
     }
+    openDesignSaleResultModal({ accepted: true, message: text });
   } else {
-    msg.textContent = "Design sent to the Post Office.";
+    openDesignSaleResultModal({ accepted: false, message: "Design sent to the Post Office." });
   }
-  doneBtn.style.display = "inline-flex";
-  doneBtn.focus();
 }
 
 function closeDesignCutOverlay() {
@@ -3333,6 +3357,206 @@ function closeDesignCutOverlay() {
   const scissors = $("cutScissors");
   if (scissors) scissors.style.display = "none";
 }
+
+function playUiSfx(src, volume = 0.8) {
+  try {
+    const audio = new Audio(src);
+    audio.volume = volume;
+    const played = audio.play();
+    if (played && typeof played.catch === "function") played.catch(() => {});
+  } catch {}
+}
+
+function cancelDesignSaleAnimations() {
+  designSaleResultAnimToken += 1;
+  for (const anim of designSaleResultAnims) {
+    try { anim.cancel(); } catch {}
+  }
+  designSaleResultAnims = [];
+}
+
+function closeDesignSaleResultModal() {
+  cancelDesignSaleAnimations();
+  const modal = $("designSaleResultModal");
+  if (modal) modal.style.display = "none";
+  const handshake = $("designSaleHandshake");
+  if (handshake) handshake.style.display = "none";
+  const papers = $("handshakePapers");
+  if (papers) papers.innerHTML = "";
+  const hands = $("handshakeHands");
+  if (hands) hands.style.transform = "";
+  for (const id of ["handshakeBack", "handshakeFront"]) {
+    const img = $(id);
+    if (img) {
+      img.removeAttribute("src");
+      img.style.transform = "";
+      img.style.opacity = "";
+    }
+  }
+  const text = $("designSaleResultText");
+  if (text) text.textContent = "";
+}
+
+function spawnDesignSalePapers(token) {
+  const papers = $("handshakePapers");
+  if (!papers) return;
+  papers.innerHTML = "";
+  for (let i = 0; i < 8; i++) {
+    const paper = document.createElement("img");
+    paper.className = "handshake-paper";
+    paper.src = "/assets/paper.png";
+    paper.alt = "";
+    paper.draggable = false;
+    papers.appendChild(paper);
+    const startX = Math.round((Math.random() - 0.5) * 26);
+    const startY = Math.round((Math.random() - 0.5) * 16);
+    const burstX = Math.round((Math.random() - 0.5) * 168);
+    const burstY = 52 + Math.round(Math.random() * 42);
+    const flutterX = burstX + Math.round((Math.random() - 0.5) * 44);
+    const fallY = burstY * -0.2 + 70 + Math.round(Math.random() * 36);
+    const spin1 = Math.round((Math.random() - 0.5) * 260);
+    const spin2 = spin1 + Math.round((Math.random() - 0.5) * 240);
+    const spin3 = spin2 + Math.round((Math.random() - 0.5) * 220);
+    const anim = paper.animate(
+      [
+        {
+          transform: `translate(${startX}px, ${startY}px) rotate(0deg) scale(0.3)`,
+          opacity: 0,
+        },
+        {
+          transform: `translate(${Math.round(burstX * 0.55)}px, ${-burstY}px) rotate(${spin1}deg) scale(1)`,
+          opacity: 1,
+          offset: 0.28,
+        },
+        {
+          transform: `translate(${Math.round(burstX * 0.85)}px, ${Math.round(-burstY * 0.55)}px) rotate(${spin2}deg) scale(1)`,
+          opacity: 1,
+          offset: 0.52,
+        },
+        {
+          transform: `translate(${flutterX}px, ${fallY}px) rotate(${spin3}deg) scale(0.85)`,
+          opacity: 0,
+        },
+      ],
+      {
+        duration: 980 + Math.round(Math.random() * 300),
+        delay: i * 35,
+        easing: "cubic-bezier(0.2, 0.7, 0.3, 1)",
+        fill: "forwards",
+      }
+    );
+    designSaleResultAnims.push(anim);
+  }
+}
+
+function playDesignHandshake(token) {
+  const handshake = $("designSaleHandshake");
+  const hands = $("handshakeHands");
+  const left = $("handshakeBack");
+  const right = $("handshakeFront");
+  const papers = $("handshakePapers");
+  if (!handshake || !hands || !left || !right || !papers) return;
+  const alive = () =>
+    token === designSaleResultAnimToken &&
+    $("designSaleResultModal")?.style.display === "flex";
+  const track = (el, keyframes, options) => {
+    const anim = el.animate(keyframes, options);
+    designSaleResultAnims.push(anim);
+    return anim;
+  };
+  left.src = HANDSHAKE_HAND_SRCS.fistLeft;
+  right.src = HANDSHAKE_HAND_SRCS.fistRight;
+  left.style.transform = "translateX(-46px)";
+  right.style.transform = "translateX(46px)";
+  left.style.opacity = "0";
+  right.style.opacity = "0";
+  (async () => {
+    const enterL = track(
+      left,
+      [
+        { transform: "translateX(-118px)", opacity: 0 },
+        { transform: "translateX(-46px)", opacity: 1 },
+      ],
+      { duration: 260, easing: "ease-out", fill: "forwards" }
+    );
+    const enterR = track(
+      right,
+      [
+        { transform: "translateX(118px)", opacity: 0 },
+        { transform: "translateX(46px)", opacity: 1 },
+      ],
+      { duration: 260, easing: "ease-out", fill: "forwards" }
+    );
+    await Promise.all([enterL.finished.catch(() => {}), enterR.finished.catch(() => {})]);
+    enterL.cancel();
+    enterR.cancel();
+    if (!alive()) return;
+    left.src = HANDSHAKE_HAND_SRCS.thumbLeft;
+    right.src = HANDSHAKE_HAND_SRCS.thumbRight;
+    left.style.transform = "translateX(-46px)";
+    right.style.transform = "translateX(46px)";
+    left.style.opacity = "1";
+    right.style.opacity = "1";
+    const reachL = track(
+      left,
+      [{ transform: "translateX(-46px)" }, { transform: "translateX(0px)" }],
+      { duration: 220, easing: "ease-in-out", fill: "forwards" }
+    );
+    const reachR = track(
+      right,
+      [{ transform: "translateX(46px)" }, { transform: "translateX(0px)" }],
+      { duration: 220, easing: "ease-in-out", fill: "forwards" }
+    );
+    await Promise.all([reachL.finished.catch(() => {}), reachR.finished.catch(() => {})]);
+    reachL.cancel();
+    reachR.cancel();
+    if (!alive()) return;
+    left.src = HANDSHAKE_HAND_SRCS.gripLeft;
+    right.src = HANDSHAKE_HAND_SRCS.gripRight;
+    left.style.transform = "none";
+    right.style.transform = "none";
+    playUiSfx("/assets/sfx/clap.mp3", 0.9);
+    const shake = track(
+      hands,
+      [
+        { transform: "translateY(0px)" },
+        { transform: "translateY(-7px)" },
+        { transform: "translateY(0px)" },
+        { transform: "translateY(-7px)" },
+        { transform: "translateY(0px)" },
+        { transform: "translateY(-7px)" },
+        { transform: "translateY(0px)" },
+      ],
+      { duration: 480, easing: "ease-in-out", fill: "forwards" }
+    );
+    await shake.finished.catch(() => {});
+    shake.cancel();
+    if (!alive()) return;
+    playUiSfx("/assets/sfx/cha_ching.mp3", 0.9);
+    spawnDesignSalePapers(token);
+  })();
+}
+
+function openDesignSaleResultModal({ accepted, message = "" }) {
+  cancelDesignSaleAnimations();
+  const modal = $("designSaleResultModal");
+  if (!modal) return;
+  const title = $("designSaleResultTitle");
+  if (title) title.textContent = accepted ? "Design Accepted" : "Design Declined";
+  const text = $("designSaleResultText");
+  if (text) text.textContent = message;
+  const handshake = $("designSaleHandshake");
+  if (handshake) handshake.style.display = accepted ? "flex" : "none";
+  const papers = $("handshakePapers");
+  if (papers) papers.innerHTML = "";
+  modal.style.display = "flex";
+  if (accepted) playDesignHandshake(designSaleResultAnimToken);
+}
+
+$("btnCloseDesignSaleResult")?.addEventListener("click", closeDesignSaleResultModal);
+$("designSaleResultModal")?.addEventListener("click", (e) => {
+  if (e.target === $("designSaleResultModal")) closeDesignSaleResultModal();
+});
 
 // ---------- Pocket ----------
 function pocketCapacity() {

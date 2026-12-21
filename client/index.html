@@ -438,6 +438,27 @@
     <div id="cutFlightPiece" class="cut-flight-piece" style="display:none"><img id="cutFlightImg" alt="" draggable="false" /></div>
   </div>
 
+  <div id="designSaleResultModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="designSaleResultTitle">
+    <div class="modal-card design-sale-result-card">
+      <div class="modal-header">
+        <div id="designSaleResultTitle" class="modal-title">Post Office</div>
+        <button id="btnCloseDesignSaleResult" class="btn small" type="button">Close</button>
+      </div>
+      <div class="modal-body design-sale-result-body">
+        <div id="designSaleHandshake" class="design-sale-handshake" style="display:none" aria-hidden="true">
+          <div class="handshake-stage">
+            <div id="handshakeHands" class="handshake-hands">
+              <img id="handshakeBack" class="handshake-hand" alt="" draggable="false" />
+              <img id="handshakeFront" class="handshake-hand front" alt="" draggable="false" />
+            </div>
+            <div id="handshakePapers" class="handshake-papers"></div>
+          </div>
+        </div>
+        <div id="designSaleResultText" class="design-sale-result-text"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="letterViewer" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="letterViewerMeta">
     <div class="modal-card mail-modal-card">
       <div class="modal-header">
