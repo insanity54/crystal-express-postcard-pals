@@ -3017,11 +3017,10 @@ function renderPostOfficeSellPanel() {
     shown++;
     const item = document.createElement("div");
     item.className = "po-sell-slot";
-    const img = document.createElement("img");
-    img.className = "po-sell-img";
-    img.src = card.imageData;
-    img.alt = `Postcard by ${card.fromName || "Unknown"}`;
-    img.draggable = false;
+    const imgWrap = makePostcardFlipElement(card, {
+      altPrefix: "Postcard",
+      wrapperClass: "po-sell-card-wrap",
+    });
     const artist = document.createElement("div");
     artist.className = "po-sell-artist";
     artist.textContent = `By ${card.fromName || "Unknown"}`;
@@ -3037,7 +3036,7 @@ function renderPostOfficeSellPanel() {
       setMsg($("postOfficeSellMsg"), "Offering design to the Post Office...", "");
       socket.emit("postoffice:offer-design", { slot });
     });
-    item.append(img, artist, btn);
+    item.append(imgWrap, artist, btn);
     grid.appendChild(item);
   }
   if (shown === 0) {
@@ -3746,30 +3745,10 @@ function makeCancelledStampCard(collectible) {
   return card;
 }
 
-function makePocketSlotElement(slot, card) {
-  const el = document.createElement("div");
-  if (!card) {
-    el.className = "pocket-slot empty";
-    const num = document.createElement("div");
-    num.className = "pedestal-num";
-    num.textContent = `Slot ${slot + 1}`;
-    const empty = document.createElement("div");
-    empty.className = "pedestal-empty";
-    empty.textContent = "Empty";
-    el.append(num, empty);
-    return el;
-  }
-  el.className = "pocket-slot occupied";
-  const head = document.createElement("div");
-  head.className = "pedestal-head";
-  const num = document.createElement("span");
-  num.className = "pedestal-num";
-  num.textContent = `Slot ${slot + 1}`;
-  head.appendChild(num);
-
-  const imgWrap = document.createElement("div");
+function makePostcardFlipElement(card, { altPrefix = "Postcard", wrapperClass = "" } = {}) {
   const isFlipped = pocketFlippedLetters.has(card.letterId);
-  imgWrap.className = "pocket-image-wrap" + (isFlipped ? " flipped" : "");
+  const imgWrap = document.createElement("div");
+  imgWrap.className = "pocket-image-wrap" + (wrapperClass ? ` ${wrapperClass}` : "") + (isFlipped ? " flipped" : "");
   imgWrap.setAttribute("role", "button");
   imgWrap.tabIndex = 0;
   imgWrap.setAttribute("aria-pressed", isFlipped ? "true" : "false");
@@ -3783,7 +3762,7 @@ function makePocketSlotElement(slot, card) {
   const img = document.createElement("img");
   img.className = "pocket-postcard-img";
   img.src = card.imageData;
-  img.alt = `Pocketed postcard by ${card.fromName || "Unknown"}`;
+  img.alt = `${altPrefix} by ${card.fromName || "Unknown"}`;
   img.draggable = false;
   artFace.appendChild(img);
 
@@ -3811,7 +3790,6 @@ function makePocketSlotElement(slot, card) {
   if (card.gradeRating != null) {
     postageFace.appendChild(makeGradeImprintElement(card.gradeRating, "pocket-grade-imprint"));
   }
-
   flipper.append(artFace, postageFace);
   imgWrap.appendChild(flipper);
   const toggleFlip = () => {
@@ -3827,6 +3805,31 @@ function makePocketSlotElement(slot, card) {
       toggleFlip();
     }
   });
+  return imgWrap;
+}
+
+function makePocketSlotElement(slot, card) {
+  const el = document.createElement("div");
+  if (!card) {
+    el.className = "pocket-slot empty";
+    const num = document.createElement("div");
+    num.className = "pedestal-num";
+    num.textContent = `Slot ${slot + 1}`;
+    const empty = document.createElement("div");
+    empty.className = "pedestal-empty";
+    empty.textContent = "Empty";
+    el.append(num, empty);
+    return el;
+  }
+  el.className = "pocket-slot occupied";
+  const head = document.createElement("div");
+  head.className = "pedestal-head";
+  const num = document.createElement("span");
+  num.className = "pedestal-num";
+  num.textContent = `Slot ${slot + 1}`;
+  head.appendChild(num);
+
+  const imgWrap = makePostcardFlipElement(card, { altPrefix: "Pocketed postcard" });
   const recycleOverlay = document.createElement("div");
   recycleOverlay.className = "pocket-recycle-overlay";
   recycleOverlay.style.display = "none";
@@ -4003,6 +4006,7 @@ function makeStampElement(stamp, { count = null, showName = false, showStars = f
 const PACK_BURST_FRAME_COUNT = 60;
 const PACK_BURST_DURATION_MS = 950;
 const PACK_STAMP_FLIGHT_MS = 850;
+const PACK_REVEAL_SFX = ["/assets/sfx/sticker-rip.mp3", "/assets/sfx/paper-folder.mp3"];
 
 function packBurstFrameSrc(index) {
   return `/assets/starburst/burst${String(index + 1).padStart(4, "0")}.png`;
@@ -4101,6 +4105,7 @@ function playPackOpeningReveal() {
     return;
   }
   stampWrap.appendChild(makeStampElement(meta, { showName: true, showStars: true }));
+  playUiSfx(PACK_REVEAL_SFX[Math.floor(Math.random() * PACK_REVEAL_SFX.length)], 0.85);
   const angle = Math.random() * Math.PI * 2;
   const distance = 210 + Math.random() * 110;
   const startX = Math.round(Math.cos(angle) * distance);

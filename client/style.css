@@ -2176,6 +2176,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.po-sell-slot .po-sell-card-wrap { width: 100%; }
 .po-sell-slot .btn { width: 100%; padding: 4px 3px; font-size: 10px; }
 .po-sell-empty { grid-column: 1 / -1; font-weight: 700; color: var(--ink-soft); }
 
