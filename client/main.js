@@ -3850,33 +3850,25 @@ function onPostageReorderMove(e) {
   }
 }
 
-function nearestPostageDropSlot(grid, draggedCard, clientX, clientY) {
-  const otherCards = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")].filter(
-    (el) => el !== draggedCard
-  );
-  if (otherCards.length === 0) return { otherCards, index: 0 };
+function nearestPostageDropSlot(grid, clientX, clientY) {
+  const slots = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")];
+  if (slots.length === 0) return { slots, index: 0 };
   let bestIndex = 0;
   let bestDist = Infinity;
-  for (let i = 0; i < otherCards.length; i++) {
-    const r = otherCards[i].getBoundingClientRect();
-    const cx = r.left + r.width / 2;
-    const cy = r.top + r.height / 2;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
+  for (let i = 0; i < slots.length; i++) {
+    const r = slots[i].getBoundingClientRect();
+    const inside =
+      clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom;
+    if (inside) return { slots, index: i };
+    const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+    const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
     const dist = dx * dx + dy * dy;
     if (dist < bestDist) {
       bestDist = dist;
       bestIndex = i;
     }
   }
-  const bestRect = otherCards[bestIndex].getBoundingClientRect();
-  const centerX = bestRect.left + bestRect.width / 2;
-  const centerY = bestRect.top + bestRect.height / 2;
-  const rowTolerance = Math.max(6, bestRect.height * 0.25);
-  const before =
-    clientY < centerY - rowTolerance ||
-    (Math.abs(clientY - centerY) <= rowTolerance && clientX < centerX);
-  return { otherCards, index: bestIndex + (before ? 0 : 1) };
+  return { slots, index: bestIndex };
 }
 
 function onPostageReorderCancel(e) {
@@ -3909,7 +3901,8 @@ function endPostageReorder(e) {
   const beforeIds = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")]
     .map((el) => el.dataset.reorderId)
     .filter((id) => typeof id === "string" && id.length > 0);
-  const { otherCards, index } = nearestPostageDropSlot(grid, card, dropX, dropY);
+  const { slots, index } = nearestPostageDropSlot(grid, dropX, dropY);
+  const otherCards = slots.filter((el) => el !== card);
   const reference = otherCards[index] || null;
   if (reference) grid.insertBefore(card, reference);
   else grid.appendChild(card);
