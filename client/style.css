@@ -2451,20 +2451,28 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
    assets/rpg_gui_v1/* (paper/wood textures and button bars).
    ============================================================ */
 .side-panel {
+  position: relative;
   background-color: var(--p-dk-brown);
   background-image: url('/assets/ui/wood.png');
   background-size: 256px 256px;
   background-repeat: repeat;
-  border: 3px solid var(--p-dk-brown);
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 2px var(--p-yellow), 0 4px 0 var(--p-dk-brown), 0 8px 18px rgba(17, 29, 53, 0.35);
+  border: 20px solid transparent;
+  border-image-source: url('/assets/ui/panel-gold-border.png');
+  border-image-slice: 34 32 32 33;
+  border-image-width: 20px;
+  border-image-outset: 0;
+  border-image-repeat: round;
+  border-radius: 0;
+  box-shadow: none;
 }
 .topbar {
+  padding: 8px 10px;
   background: var(--p-peach);
   border-bottom: 3px solid var(--p-dk-brown);
-  border-radius: 8px 8px 0 0;
-  box-shadow: inset 0 -1px 0 var(--p-yellow);
+  border-radius: 0;
+  box-shadow: none;
 }
+.player-bar { gap: 8px; }
 .pill {
   border: 1px solid var(--p-dk-brown);
   background-color: var(--p-dk-brown);
@@ -3145,10 +3153,9 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
     height: 66.667dvh;
     margin: 0;
     z-index: 3;
+    border: 0;
+    border-image: none;
     border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 0;
     box-shadow: none;
   }
   .topbar {
