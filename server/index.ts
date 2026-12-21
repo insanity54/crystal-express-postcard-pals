@@ -5,6 +5,7 @@ import { join, extname, dirname } from "node:path";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { buildTrackPathFromLdtk, type TrackPath } from "../client/track.js";
+import { containsProfanity } from "./profanity";
 
 const PORT = Number(process.env.PORT || 3000);
 const CLIENT_DIR = join(import.meta.dir, "../client");
@@ -76,6 +77,7 @@ const POSTCARD_BUNDLE_COSTS: Record<number, number> = { 1: 3, 5: 12, 15: 27 };
 const NAME_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // one name change per 7 days
 const MAX_POSTAGE_DESIGNS = 999;
 const DESIGN_DECLINED_MSG = "The Post Office declined to purchase this design.";
+const NAUGHTY_NAME_MESSAGE = "That name is too naughty! Please choose a different name";
 const DESIGN_LIMIT_MSG =
   "Thank you for the artwork you’ve created for our stamp program. We’ve greatly appreciated your contribution. At this time, we won’t be commissioning additional artwork, as our current plans and needs have changed.. We're grateful for the work we've done together and wish you all the best. Sincerely, The Post Office.";
 
@@ -3162,6 +3164,20 @@ io.on("connection", (socket) => {
     socket.emit("idoffice:appearance-set", { col: c, row: r });
   });
 
+  socket.on("idoffice:check-name", ({ name }: { name?: string } = {}, ack?: (result: { ok: boolean; error?: string }) => void) => {
+    if (typeof ack !== "function") return;
+    const requested = String(name ?? "").trim().replace(/\s+/g, " ").slice(0, 24).trim();
+    if (!requested) {
+      ack({ ok: false, error: "Enter a name" });
+      return;
+    }
+    if (containsProfanity(requested)) {
+      ack({ ok: false, error: NAUGHTY_NAME_MESSAGE });
+      return;
+    }
+    ack({ ok: true });
+  });
+
   socket.on("idoffice:rename", ({ name }: { name?: string } = {}) => {
     const p = socketPlayer(socket);
     const person = people.get(p.id);
@@ -3170,6 +3186,9 @@ io.on("connection", (socket) => {
     }
     const requested = String(name ?? "").trim().replace(/\s+/g, " ").slice(0, 24).trim();
     if (!requested) return socket.emit("error:msg", "Enter a name");
+    if (containsProfanity(requested)) {
+      return socket.emit("error:msg", NAUGHTY_NAME_MESSAGE);
+    }
     const key = requested.toLowerCase();
     if (key === p.name.trim().toLowerCase()) {
       return socket.emit("error:msg", "That is already your name.");

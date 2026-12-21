@@ -1608,7 +1608,7 @@ $("regradeConfirmModal")?.addEventListener("click", (e) => {
   if (e.target === $("regradeConfirmModal")) closeRegradeConfirm();
 });
 
-$("btnIdChangeName")?.addEventListener("click", () => {
+$("btnIdChangeName")?.addEventListener("click", async () => {
   if (!isAtIdOffice()) {
     setMsg($("idOfficeMsg"), "You must be at the ID Office to change your name", "error");
     return;
@@ -1621,6 +1621,17 @@ $("btnIdChangeName")?.addEventListener("click", () => {
   }
   if (me && name.toLowerCase() === String(me.name || "").trim().toLowerCase()) {
     setMsg($("idOfficeMsg"), "That is already your name.", "error");
+    return;
+  }
+  const check = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ ok: true }), 1500);
+    socket.emit("idoffice:check-name", { name }, (result) => {
+      clearTimeout(timer);
+      resolve(result && typeof result === "object" ? result : { ok: true });
+    });
+  });
+  if (!check.ok) {
+    if (check.error) setMsg($("idOfficeMsg"), check.error, "error");
     return;
   }
   openIdRenameWarning(name);
