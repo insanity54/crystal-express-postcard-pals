@@ -1072,11 +1072,39 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .postage-drag-handle:hover { opacity: 1; background-color: var(--p-yellow); }
 .stamp-card.postage-dragging {
-  opacity: 0.45;
-  z-index: 5;
+  z-index: 1;
 }
-.stamp-card.postage-dragging .postage-drag-handle { cursor: grabbing; }
-.stamp-grid.postage-reordering { user-select: none; -webkit-user-select: none; }
+.stamp-card.postage-dragging > .stamp {
+  filter: blur(5px);
+  opacity: 0.45;
+  pointer-events: none;
+}
+.stamp-card.postage-dragging .postage-drag-handle { display: none; }
+.stamp-card.postage-dragging::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: 8px;
+  background: rgba(41, 24, 20, 0.38);
+  pointer-events: none;
+}
+.stamp-card.postage-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  margin: 0;
+  z-index: 9999;
+  pointer-events: none;
+  will-change: transform;
+  transform-origin: top left;
+  filter: drop-shadow(0 4px 4px rgba(41, 24, 20, 0.35));
+}
+.stamp-grid.postage-reordering {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
 .rarity-odds-group {
   display: inline-flex;
   align-items: center;

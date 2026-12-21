@@ -33,6 +33,12 @@ function registerStampDef(def: StampDef) {
   stampsByRarity.set(def.rarity, list);
 }
 
+function randomCommonStamp(): StampDef | null {
+  const list = stampsByRarity.get("common") || POSTAGE.stamps.filter((s) => s.rarity === "common");
+  if (list.length === 0) return null;
+  return list[Math.floor(Math.random() * list.length)];
+}
+
 function rollRarityDef(): RarityDef {
   const rarities = POSTAGE.rarities;
   const total = rarities.reduce((sum, r) => sum + Math.max(0, Number(r.weight) || 0), 0);
@@ -1538,6 +1544,9 @@ function expireGalleryEntries(now = gameNow()): boolean {
     );
     const pool = candidates.length > 0 ? candidates : stations;
     const dest = pool[Math.floor(Math.random() * pool.length)] || stations[0];
+    const commonStamp = randomCommonStamp();
+    const releasedStamps = commonStamp ? [commonStamp.id] : [];
+    const releasedCancels = commonStamp ? [freshCancelLayer()] : [];
     const letter: Letter = {
       id: randomUUID(),
       from: e.from,
@@ -1545,9 +1554,9 @@ function expireGalleryEntries(now = gameNow()): boolean {
       fromStationId: GALLERY_ID,
       toStationId: dest ? dest.id : 0,
       imageData: e.imageData,
-      stampId: null,
-      stamps: [],
-      cancels: [],
+      stampId: commonStamp ? commonStamp.id : null,
+      stamps: releasedStamps,
+      cancels: releasedCancels,
       affixedStampId: null,
       gradeRating: e.rating,
       gradedAt: e.expiresAt,
@@ -1649,6 +1658,11 @@ function expireClubhousePosts(now = gameNow()): boolean {
     const dest = pool[Math.floor(Math.random() * pool.length)] || stations[0];
     const originalStamps = original ? letterStampsOf(original) : [];
     const originalCancels = original ? letterCancelsOf(original).map((c) => ({ ...c })) : [];
+    const commonStamp = randomCommonStamp();
+    if (commonStamp) {
+      originalStamps.push(commonStamp.id);
+      originalCancels.push(freshCancelLayer());
+    }
     const letter: Letter = {
       id: randomUUID(),
       from: post.playerId,

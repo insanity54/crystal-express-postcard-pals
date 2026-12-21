@@ -3695,7 +3695,8 @@ function cancelPostageReorder() {
   postageReorderDrag = null;
   window.removeEventListener("pointermove", onPostageReorderMove);
   window.removeEventListener("pointerup", endPostageReorder);
-  window.removeEventListener("pointercancel", endPostageReorder);
+  window.removeEventListener("pointercancel", onPostageReorderCancel);
+  if (d.ghost) d.ghost.remove();
   if (d.card) d.card.classList.remove("postage-dragging");
   if (d.grid) d.grid.classList.remove("postage-reordering");
   try { d.card?.releasePointerCapture?.(d.pointerId); } catch {}
@@ -3715,42 +3716,94 @@ function applyLocalPostageOrder(kind, ids) {
   }
 }
 
+function createPostageDragGhost(card, rect, clientX, clientY, offsetX, offsetY) {
+  const ghost = card.cloneNode(true);
+  ghost.classList.remove("postage-dragging");
+  ghost.classList.add("postage-drag-ghost");
+  ghost.removeAttribute("id");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+  ghost.querySelectorAll(".postage-drag-handle").forEach((el) => el.remove());
+  const sourceCanvases = card.querySelectorAll("canvas");
+  const ghostCanvases = ghost.querySelectorAll("canvas");
+  ghostCanvases.forEach((ghostCanvas, idx) => {
+    const sourceCanvas = sourceCanvases[idx];
+    if (!sourceCanvas) return;
+    ghostCanvas.width = sourceCanvas.width;
+    ghostCanvas.height = sourceCanvas.height;
+    try {
+      ghostCanvas.getContext("2d")?.drawImage(sourceCanvas, 0, 0);
+    } catch {}
+  });
+  ghost.style.width = `${rect.width}px`;
+  ghost.style.height = `${rect.height}px`;
+  ghost.style.transform = `translate3d(${clientX - offsetX}px, ${clientY - offsetY}px, 0)`;
+  return ghost;
+}
+
 function onPostageReorderMove(e) {
   const d = postageReorderDrag;
   if (!d || e.pointerId !== d.pointerId) return;
   if (!d.active) {
     if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) return;
-    d.active = true;
+    const rect = d.card.getBoundingClientRect();
+    d.lastX = e.clientX;
+    d.lastY = e.clientY;
+    d.ghost = createPostageDragGhost(
+      d.card,
+      rect,
+      e.clientX,
+      e.clientY,
+      d.offsetX,
+      d.offsetY
+    );
+    document.body.appendChild(d.ghost);
     d.card.classList.add("postage-dragging");
     d.grid.classList.add("postage-reordering");
+    d.active = true;
+    return;
   }
-  if (!d.grid.contains(d.card)) return;
-  const siblings = [...d.grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")].filter(
-    (el) => el !== d.card
+  d.lastX = e.clientX;
+  d.lastY = e.clientY;
+  if (d.ghost) {
+    d.ghost.style.transform = `translate3d(${e.clientX - d.offsetX}px, ${e.clientY - d.offsetY}px, 0)`;
+  }
+}
+
+function nearestPostageDropSlot(grid, draggedCard, clientX, clientY) {
+  const otherCards = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")].filter(
+    (el) => el !== draggedCard
   );
-  if (siblings.length === 0) return;
-  let target = null;
-  let after = false;
+  if (otherCards.length === 0) return { otherCards, index: 0 };
+  let bestIndex = 0;
   let bestDist = Infinity;
-  for (const sib of siblings) {
-    const r = sib.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2);
-    const dy = e.clientY - (r.top + r.height / 2);
+  for (let i = 0; i < otherCards.length; i++) {
+    const r = otherCards[i].getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
     const dist = dx * dx + dy * dy;
     if (dist < bestDist) {
       bestDist = dist;
-      target = sib;
-      after = dx > 0;
+      bestIndex = i;
     }
   }
-  if (!target) return;
-  if (after) {
-    if (target.nextElementSibling === d.card) return;
-    d.grid.insertBefore(d.card, target.nextElementSibling);
-  } else {
-    if (d.card.nextElementSibling === target) return;
-    d.grid.insertBefore(d.card, target);
-  }
+  const bestRect = otherCards[bestIndex].getBoundingClientRect();
+  const centerX = bestRect.left + bestRect.width / 2;
+  const centerY = bestRect.top + bestRect.height / 2;
+  const rowTolerance = Math.max(6, bestRect.height * 0.25);
+  const before =
+    clientY < centerY - rowTolerance ||
+    (Math.abs(clientY - centerY) <= rowTolerance && clientX < centerX);
+  return { otherCards, index: bestIndex + (before ? 0 : 1) };
+}
+
+function onPostageReorderCancel(e) {
+  const d = postageReorderDrag;
+  if (!d) return;
+  if (e && e.pointerId !== undefined && e.pointerId !== d.pointerId) return;
+  cancelPostageReorder();
 }
 
 function endPostageReorder(e) {
@@ -3762,18 +3815,30 @@ function endPostageReorder(e) {
   const grid = d.grid;
   const kind = d.kind;
   const pointerId = d.pointerId;
+  const dropX = Number.isFinite(e?.clientX) ? e.clientX : d.lastX;
+  const dropY = Number.isFinite(e?.clientY) ? e.clientY : d.lastY;
   postageReorderDrag = null;
   window.removeEventListener("pointermove", onPostageReorderMove);
   window.removeEventListener("pointerup", endPostageReorder);
-  window.removeEventListener("pointercancel", endPostageReorder);
+  window.removeEventListener("pointercancel", onPostageReorderCancel);
+  if (d.ghost) d.ghost.remove();
   card.classList.remove("postage-dragging");
   grid.classList.remove("postage-reordering");
   try { card.releasePointerCapture?.(pointerId); } catch {}
   if (!wasActive) return;
+  const beforeIds = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")]
+    .map((el) => el.dataset.reorderId)
+    .filter((id) => typeof id === "string" && id.length > 0);
+  const { otherCards, index } = nearestPostageDropSlot(grid, card, dropX, dropY);
+  const reference = otherCards[index] || null;
+  if (reference) grid.insertBefore(card, reference);
+  else grid.appendChild(card);
   const ids = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")]
     .map((el) => el.dataset.reorderId)
     .filter((id) => typeof id === "string" && id.length > 0);
-  if (ids.length > 1) applyLocalPostageOrder(kind, ids);
+  if (ids.length > 1 && ids.join("|") !== beforeIds.join("|")) {
+    applyLocalPostageOrder(kind, ids);
+  }
 }
 
 function startPostageCardReorder(e, card, grid, kind) {
@@ -3784,6 +3849,7 @@ function startPostageCardReorder(e, card, grid, kind) {
   if (e.pointerType !== "mouse" && !onHandle) return;
   if (e.target.closest && e.target.closest("button")) return;
   e.preventDefault();
+  const rect = card.getBoundingClientRect();
   postageReorderDrag = {
     card,
     grid,
@@ -3792,11 +3858,16 @@ function startPostageCardReorder(e, card, grid, kind) {
     startX: e.clientX,
     startY: e.clientY,
     active: false,
+    ghost: null,
+    offsetX: e.clientX - rect.left,
+    offsetY: e.clientY - rect.top,
+    lastX: e.clientX,
+    lastY: e.clientY,
   };
   try { card.setPointerCapture?.(e.pointerId); } catch {}
   window.addEventListener("pointermove", onPostageReorderMove);
   window.addEventListener("pointerup", endPostageReorder);
-  window.addEventListener("pointercancel", endPostageReorder);
+  window.addEventListener("pointercancel", onPostageReorderCancel);
 }
 
 function decoratePostageReorderCard(card, id, kind, grid) {
