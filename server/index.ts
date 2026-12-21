@@ -86,6 +86,9 @@ const BUILD_TIME_MS = 5_000;
 const TRAIN_SPEED = 0.00002; // progress per ms around loop (0..1) ~50s per full loop
 const STATION_STOP_MS = 4000;
 const TOTAL_STATIONS = 8;
+const STATION_FIRE_AFTER_MS = 6 * 24 * 60 * 60 * 1000; // catches fire after 6 days unvisited
+const STATION_EXPLODE_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // explodes on the 7th day
+const STATION_VISIT_REFRESH_MS = 60 * 1000;
 
 type Station = {
   id: number;
@@ -96,6 +99,8 @@ type Station = {
   owner: string | null; // playerId or "GM"
   status: "gm" | "unclaimed" | "building" | "active";
   buildEndsAt?: number;
+  lastOwnerVisitAt: number; // gameNow timestamp of last owner visit
+  burning: boolean; // player-owned station caught fire after 6 unvisited days
 };
 
 type CancelTransform = {
@@ -122,7 +127,7 @@ type Letter = {
   gradeRating: number | null; // finalized crystal grade imprinted on the postage side
   gradedAt: number | null;
   createdAt: number;
-  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused" | "sold" | "bulletin";
+  status: "waiting" | "in_transit" | "delivered" | "opened" | "recycled" | "pocketed" | "submitted" | "editing" | "reused" | "sold" | "bulletin" | "destroyed";
 };
 
 type CancelledStamp = {
@@ -517,6 +522,8 @@ function makeStations(): Station[] {
       ny: pl.ny,
       owner: isGM ? "GM" : null,
       status: isGM ? "gm" : "unclaimed",
+      lastOwnerVisitAt: 0,
+      burning: false,
     };
   });
   return list.sort((a, b) => a.t - b.t).map((s, idx) => ({ ...s, id: idx }));
@@ -890,7 +897,9 @@ db.exec(`
     name TEXT NOT NULL,
     owner TEXT,
     status TEXT NOT NULL,
-    build_ends_at INTEGER
+    build_ends_at INTEGER,
+    last_owner_visit_at INTEGER NOT NULL DEFAULT 0,
+    burning INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS letters (
     id TEXT PRIMARY KEY,
@@ -999,6 +1008,15 @@ for (const [col, def] of [
     db.exec(`ALTER TABLE players ADD COLUMN ${col} ${def}`);
   }
 }
+const stationCols = db.query("PRAGMA table_info(stations)").all() as { name: string }[];
+for (const [col, def] of [
+  ["last_owner_visit_at", "INTEGER NOT NULL DEFAULT 0"],
+  ["burning", "INTEGER NOT NULL DEFAULT 0"],
+] as const) {
+  if (!stationCols.some((c) => c.name === col)) {
+    db.exec(`ALTER TABLE stations ADD COLUMN ${col} ${def}`);
+  }
+}
 
 type PlayerRow = {
   id: string;
@@ -1025,6 +1043,8 @@ type StationRow = {
   owner: string | null;
   status: string;
   build_ends_at: number | null;
+  last_owner_visit_at: number;
+  burning: number;
 };
 type LetterRow = {
   id: string;
@@ -1089,8 +1109,8 @@ const updatePlayerStmt = db.query(
    WHERE id = ?`
 );
 const upsertStationStmt = db.query(
-  `INSERT INTO stations (id, name, owner, status, build_ends_at) VALUES (?, ?, ?, ?, ?)
-   ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, status = excluded.status, build_ends_at = excluded.build_ends_at`
+  `INSERT INTO stations (id, name, owner, status, build_ends_at, last_owner_visit_at, burning) VALUES (?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, status = excluded.status, build_ends_at = excluded.build_ends_at, last_owner_visit_at = excluded.last_owner_visit_at, burning = excluded.burning`
 );
 const getStationStmt = db.query("SELECT * FROM stations WHERE id = ?");
 const upsertLetterStmt = db.query(
@@ -1385,7 +1405,15 @@ function savePlayer(p: Player) {
 }
 
 function saveStation(s: Station) {
-  upsertStationStmt.run(s.id, s.name, s.owner, s.status, s.buildEndsAt ?? null);
+  upsertStationStmt.run(
+    s.id,
+    s.name,
+    s.owner,
+    s.status,
+    s.buildEndsAt ?? null,
+    Math.max(0, Number(s.lastOwnerVisitAt) || 0),
+    s.burning ? 1 : 0
+  );
 }
 
 function saveLetter(l: Letter) {
@@ -1726,6 +1754,18 @@ function syncStationsWithDb() {
     s.owner = row.owner;
     s.status = row.status as Station["status"];
     s.buildEndsAt = row.build_ends_at ?? undefined;
+    s.lastOwnerVisitAt = Math.max(0, Number(row.last_owner_visit_at) || 0);
+    s.burning = s.owner && s.owner !== "GM" ? !!row.burning : false;
+    if (s.owner && s.owner !== "GM" && s.lastOwnerVisitAt === 0) {
+      // Backfill newly added tracking for existing player-owned stations.
+      s.lastOwnerVisitAt = gameNow();
+      saveStation(s);
+    }
+    if ((!s.owner || s.owner === "GM") && (s.lastOwnerVisitAt !== 0 || s.burning)) {
+      s.lastOwnerVisitAt = 0;
+      s.burning = false;
+      saveStation(s);
+    }
     if (s.status === "building" && !s.buildEndsAt) s.status = "active";
   }
 }
@@ -1752,6 +1792,7 @@ function persistPerson(person: Person) {
   p.ridingTo = person.ridingTo;
   p.aboard = person.aboard;
   savePlayer(p);
+  markOwnerStationVisit(person, { force: true });
 }
 
 function parseIdList(raw: string | null | undefined): string[] {
@@ -1935,6 +1976,92 @@ function stationById(id: number): Station | undefined {
   return stations.find((s) => s.id === id);
 }
 
+function markOwnerStationVisit(person: Person | undefined, { force = false } = {}): boolean {
+  if (!person || person.aboard) return false;
+  const s = stationById(person.stationId);
+  if (!s || !s.owner || s.owner === "GM" || s.owner !== person.id) return false;
+  if (s.burning) return false;
+  const now = gameNow();
+  if (!s.lastOwnerVisitAt || force || now - s.lastOwnerVisitAt >= STATION_VISIT_REFRESH_MS) {
+    s.lastOwnerVisitAt = now;
+    saveStation(s);
+    return true;
+  }
+  return false;
+}
+
+function destroyStationMail(stationId: number): string[] {
+  const destroyed: string[] = [];
+  for (const l of letters) {
+    const inMailbox =
+      l.toStationId === stationId &&
+      (l.status === "delivered" || l.status === "opened" || l.status === "in_transit");
+    const waitingHere = l.fromStationId === stationId && l.status === "waiting";
+    if (!inMailbox && !waitingHere) continue;
+    l.status = "destroyed";
+    saveLetter(l);
+    destroyed.push(l.id);
+  }
+  return destroyed;
+}
+
+function explodeStation(s: Station, now = gameNow()) {
+  const oldOwner = s.owner;
+  const oldName = s.name;
+  const destroyedLetterIds = destroyStationMail(s.id);
+  s.owner = null;
+  s.status = "unclaimed";
+  s.name = `Station ${s.id}`;
+  delete s.buildEndsAt;
+  s.lastOwnerVisitAt = 0;
+  s.burning = false;
+  saveStation(s);
+  if (oldOwner) {
+    const ownerPlayer = players.get(oldOwner);
+    if (ownerPlayer) {
+      ownerPlayer.stationIds = ownerPlayer.stationIds.filter((id) => id !== s.id);
+      io.to(playerRoom(oldOwner)).emit("player:update", ownerPlayer);
+    }
+  }
+  if (destroyedLetterIds.length > 0) broadcastMail();
+  io.emit("mail:count", { count: letters.filter((l) => l.status === "in_transit").length });
+  io.emit("station:exploded", {
+    stationId: s.id,
+    name: oldName,
+    ownerId: oldOwner,
+    destroyedLetterIds,
+  });
+  io.emit("station:update", s);
+}
+
+function updateStationFires(now = gameNow()) {
+  for (const s of stations) {
+    if (!s.owner || s.owner === "GM") continue;
+    const ownerPerson = people.get(s.owner);
+    const ownerPresent = !!(ownerPerson && !ownerPerson.aboard && ownerPerson.stationId === s.id);
+    if (!s.burning && ownerPresent) {
+      if (!s.lastOwnerVisitAt || now - s.lastOwnerVisitAt >= STATION_VISIT_REFRESH_MS) {
+        s.lastOwnerVisitAt = now;
+        saveStation(s);
+      }
+    }
+    if (!s.lastOwnerVisitAt) {
+      s.lastOwnerVisitAt = now;
+      saveStation(s);
+    }
+    const age = now - s.lastOwnerVisitAt;
+    if (age >= STATION_EXPLODE_AFTER_MS) {
+      explodeStation(s, now);
+      continue;
+    }
+    if (!s.burning && age >= STATION_FIRE_AFTER_MS) {
+      s.burning = true;
+      saveStation(s);
+      io.emit("station:update", s);
+    }
+  }
+}
+
 // Called whenever the train stops at a station:
 // - delivers in-transit letters addressed here
 // - picks up waiting letters created here
@@ -2000,6 +2127,8 @@ function tick() {
       io.emit("station:update", s);
     }
   }
+
+  updateStationFires(now);
 
   if (train.stoppedAtStationId !== null) {
     if (now >= train.stopUntil) {
@@ -2186,6 +2315,7 @@ io.on("connection", (socket) => {
     people.set(player.id, personFromPlayer(player));
   }
   savePlayer(player); // last_seen_at
+  markOwnerStationVisit(people.get(player.id), { force: true });
 
   socket.emit("init", {
     player,
@@ -2231,6 +2361,7 @@ io.on("connection", (socket) => {
     }
     timeOffsetMs += amount * DAY_MS;
     setWorldStmt.run("time_offset_ms", String(timeOffsetMs));
+    updateStationFires();
     expireGalleryEntries();
     expireClubhousePosts();
     io.emit("time:update", {
@@ -2407,6 +2538,8 @@ io.on("connection", (socket) => {
     s.owner = p.id;
     s.status = "building";
     s.buildEndsAt = gameNow() + BUILD_TIME_MS;
+    s.lastOwnerVisitAt = gameNow();
+    s.burning = false;
     p.stationIds.push(s.id);
     s.name = `${p.name}'s Station`;
     saveStation(s);
@@ -3042,6 +3175,30 @@ io.on("connection", (socket) => {
     socket.emit("pocket:recycled", { slot: slotIdx, rp: p.rp });
   });
 
+  socket.on("station:put-out-fire", ({ stationId }: { stationId?: number } = {}) => {
+    const p = socketPlayer(socket);
+    const s = stationById(Number(stationId));
+    if (!s) return socket.emit("error:msg", "Station not found");
+    const person = people.get(p.id);
+    if (!person || person.aboard || person.stationId !== s.id) {
+      return socket.emit("error:msg", "You must be at this station to put out the fire");
+    }
+    if (s.owner !== p.id) {
+      return socket.emit("error:msg", "Only the station owner can put out the fire");
+    }
+    if (!s.burning) return socket.emit("error:msg", "This station is not on fire");
+    const now = gameNow();
+    if (now - s.lastOwnerVisitAt >= STATION_EXPLODE_AFTER_MS) {
+      explodeStation(s, now);
+      return;
+    }
+    s.burning = false;
+    s.lastOwnerVisitAt = now;
+    saveStation(s);
+    io.emit("station:update", s);
+    socket.emit("station:fire-out", { stationId: s.id });
+  });
+
   socket.on("station:collect", ({ stationId }: { stationId: number }) => {
     const p = socketPlayer(socket);
     const sid = Number(stationId);
@@ -3130,6 +3287,7 @@ setInterval(() => {
 
 expireGalleryEntries();
 expireClubhousePosts();
+updateStationFires();
 httpServer.listen(PORT, () => {
   console.log(`Crystal Express: Postcard Pals running on http://localhost:${PORT}`);
 });

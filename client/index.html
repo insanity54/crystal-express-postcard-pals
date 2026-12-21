@@ -52,6 +52,7 @@
             <div class="station-actions">
               <button id="btnClaim" class="btn primary" disabled>Claim station (500 <img src="/assets/square_blue_crystal.png" alt="crystals" class="crystal-icon" />)</button>
               <button id="btnCollect" class="btn" disabled>Check mailbox</button>
+              <button id="btnPutOutFire" class="btn primary" type="button" style="display:none">Put out fire</button>
             </div>
             <div class="section-title">Mailbox</div>
             <div id="inbox" class="inbox">Click "Check mailbox" while at this station to view delivered postcards.</div>
@@ -159,23 +160,21 @@
         <div id="tab-letter" class="tab-body">
           <div id="postcardEditor" class="postcard-editor">
           <div id="postcardShopMsg" class="msg"></div>
-          <div id="postcardOutOfStock" class="postcard-out-of-stock" style="display:none">
-            <div class="section-title">You are out of postcards!</div>
-            <div class="postcard-buy-options">
-              <button class="btn primary postcard-buy-btn" data-postcard-qty="1" type="button">Buy 1 postcard for 3 RP</button>
-              <button class="btn postcard-buy-btn" data-postcard-qty="5" type="button">Buy 5 postcards for 12 RP</button>
-              <button class="btn postcard-buy-btn" data-postcard-qty="15" type="button">Buy 15 postcards for 27 RP</button>
-            </div>
-          </div>
-          <div id="postcardEditorBody">
-          <div class="postcard-editor-top">
-            <div class="section-title">Draw your postcard</div>
+          <div id="postcardBuySection" class="postcard-buy-section">
+            <div class="section-title">Buy a postcard</div>
             <div class="postcard-stock-row">
               <span id="postcardStockInfo" class="muted small">Postcards: 0</span>
               <button class="btn small postcard-buy-btn" data-postcard-qty="1" type="button">Buy 1 postcard for 3 RP</button>
               <button class="btn small postcard-buy-btn" data-postcard-qty="5" type="button">Buy 5 postcards for 12 RP</button>
               <button class="btn small postcard-buy-btn" data-postcard-qty="15" type="button">Buy 15 postcards for 27 RP</button>
             </div>
+          </div>
+          <div id="postcardOutOfStock" class="postcard-out-of-stock" style="display:none">
+            <div class="section-title">You are out of postcards!</div>
+          </div>
+          <div id="postcardEditorBody">
+          <div class="postcard-editor-top">
+            <div class="section-title">Draw your postcard</div>
           </div>
           <div class="paint-toolbar">
             <div class="tool-group">
@@ -200,7 +199,7 @@
             <div class="tool-group">
               <label class="size-label">Size <input id="brushSize" type="range" min="1" max="16" value="3"/></label>
             </div>
-            <div id="shapeContextOptions" class="shape-context-options" style="display:none" role="group" aria-label="Shape drawing style"></div>
+            <div id="shapeContextOptions" class="shape-context-options shape-context-empty" role="group" aria-label="Shape drawing style" aria-hidden="true"></div>
           </div>
 
           <div class="postcard-stage" id="postcardStage">

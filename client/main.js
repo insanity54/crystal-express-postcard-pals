@@ -421,7 +421,8 @@ function renderBuildingInfo() {
     title.textContent = station.name;
     meta.textContent = `Station #${station.id}`;
     let statusText = "Active station";
-    if (station.status === "gm") statusText = "Game Master station";
+    if (station.burning) statusText = "Burning";
+    else if (station.status === "gm") statusText = "Game Master station";
     else if (station.status === "unclaimed") statusText = "Unclaimed plot";
     else if (station.status === "building") statusText = "Under construction";
     else if (station.owner === me?.id) statusText = "Your active station";
@@ -636,12 +637,13 @@ function renderHereStationInfo(s) {
   const info = $("stationInfo");
   const claimBtn = $("btnClaim");
   const collectBtn = $("btnCollect");
+  const putOutBtn = $("btnPutOutFire");
   if (!info || !claimBtn || !collectBtn) return;
   const ownerLabel = s.owner === "GM" ? "Game Master (any player at this station can check this mailbox)" : s.owner === me?.id ? "You" : (s.owner ? "Another player" : "Nobody (unclaimed)");
   const buildNote = s.status === "building" ? `<br><b>Building:</b> ${Math.max(0, Math.ceil((s.buildEndsAt - gameNow())/1000))}s left` : "";
   info.innerHTML = `
     <b>${escapeHtml(s.name)}</b> <span class="muted">(Station #${s.id})</span><br>
-    <b>Status:</b> ${s.status}<br>
+    <b>Status:</b> ${s.burning ? "burning" : s.status}<br>
     <b>Owner:</b> ${ownerLabel}<br>
     <b>Track position:</b> ${(s.t * 100).toFixed(1)}%${buildNote}<br>
     <span class="muted">You are at this station.</span>
@@ -650,6 +652,11 @@ function renderHereStationInfo(s) {
   const mailboxAllowed = !!(me && (s.owner === me.id || s.owner === "GM"));
   collectBtn.disabled = !mailboxAllowed;
   collectBtn.title = mailboxAllowed ? "" : "This station's mailbox is for its owner only";
+  if (putOutBtn) {
+    const showPutOut = !!(s.burning && me && s.owner === me.id);
+    putOutBtn.style.display = showPutOut ? "" : "none";
+    putOutBtn.disabled = !showPutOut;
+  }
   if (inboxStationId !== s.id) {
     setInboxPrompt(`Click "Check mailbox" to view delivered postcards at ${s.name}.`);
   }
@@ -893,6 +900,20 @@ socket.on("station:update", (s) => {
   refreshTravelUI();
   refreshHereUI();
   syncSceneStations();
+});
+
+socket.on("station:exploded", ({ stationId, destroyedLetterIds } = {}) => {
+  const destroyed = new Set(Array.isArray(destroyedLetterIds) ? destroyedLetterIds : []);
+  if (selectedLetterId && destroyed.has(selectedLetterId)) closeLetterViewer();
+  if (inboxStationId === stationId) {
+    inboxStationId = null;
+    inboxLetters = inboxLetters.filter((l) => !destroyed.has(l.id));
+  }
+  if (phaserScene) phaserScene.playStationExplosion(stationId);
+});
+
+socket.on("station:fire-out", () => {
+  setMsg($("mailboxMsg"), "Fire put out.", "ok");
 });
 
 socket.on("train:tick", (t) => {
@@ -1485,6 +1506,14 @@ $("btnCollect").addEventListener("click", () => {
   const person = currentPerson();
   if (!person || person.aboard) return;
   socket.emit("station:collect", { stationId: person.stationId });
+});
+
+$("btnPutOutFire")?.addEventListener("click", () => {
+  const person = currentPerson();
+  if (!person || person.aboard) return;
+  const s = stations.find((st) => st.id === person.stationId);
+  if (!s || !s.burning || !me || s.owner !== me.id) return;
+  socket.emit("station:put-out-fire", { stationId: s.id });
 });
 
 $("btnHerePostage")?.addEventListener("click", () => {
@@ -4549,12 +4578,14 @@ function renderShapeContextOptions() {
   if (!container) return;
   const shape = tool === "rect" ? "rect" : tool === "ellipse" ? "ellipse" : null;
   if (!shape) {
-    container.style.display = "none";
+    container.classList.add("shape-context-empty");
+    container.setAttribute("aria-hidden", "true");
     container.innerHTML = "";
     return;
   }
+  container.classList.remove("shape-context-empty");
+  container.removeAttribute("aria-hidden");
   const currentMode = shape === "rect" ? rectShapeMode : ellipseShapeMode;
-  container.style.display = "flex";
   container.innerHTML = "";
   const label = document.createElement("span");
   label.className = "shape-context-label";
@@ -5161,6 +5192,14 @@ class MainScene extends Phaser.Scene {
       frameWidth: 32,
       frameHeight: 32,
     });
+    this.load.spritesheet("station-fire", "/assets/fire.png", {
+      frameWidth: 16,
+      frameHeight: 32,
+    });
+    this.load.spritesheet("station-explosion", "/assets/explosion-sheet.png", {
+      frameWidth: 32,
+      frameHeight: 32,
+    });
     this.load.image("mailbag", "/assets/mailbag-small.png");
     this.load.image("mailbag-station", "/assets/mailbag-station.png");
     this.load.image("post-office", "/assets/post-office.png");
@@ -5196,6 +5235,22 @@ class MainScene extends Phaser.Scene {
         frames: this.anims.generateFrameNumbers("pond-small", { start: 0, end: 1 }),
         frameRate: 3,
         repeat: -1,
+      });
+    }
+    if (!this.anims.exists("station-burn")) {
+      this.anims.create({
+        key: "station-burn",
+        frames: this.anims.generateFrameNumbers("station-fire", { start: 0, end: 63 }),
+        frameRate: 12,
+        repeat: -1,
+      });
+    }
+    if (!this.anims.exists("station-explode")) {
+      this.anims.create({
+        key: "station-explode",
+        frames: this.anims.generateFrameNumbers("station-explosion", { start: 0, end: 5 }),
+        frameRate: 12,
+        hideOnComplete: true,
       });
     }
     const world = this.cache.json.get("crystal-world");
@@ -5353,6 +5408,19 @@ class MainScene extends Phaser.Scene {
     drawHand(minuteAngle, 2.5);
     drawHand(hourAngle, 1.5);
     texture.refresh();
+  }
+
+  playStationExplosion(stationId) {
+    if (!this.trackPath) return;
+    const s = stations.find((st) => st.id === stationId);
+    if (!s) return;
+    const geom = stationGeometry(this.trackPath, s);
+    const fx = this.add
+      .sprite(geom.bx, geom.by, "station-explosion", 0)
+      .setDepth(1800)
+      .setScale(2);
+    fx.play("station-explode");
+    fx.once("animationcomplete", () => fx.destroy());
   }
 
   // Draw every painted cell from the LDtk "Tracks" tile layer.
@@ -5910,7 +5978,23 @@ class MainScene extends Phaser.Scene {
       label.setDepth(1900);
       this.placeStationLabel(label, geom, placedLabels, buildingRects);
 
-      const children = [building, clock, dot, selRing];
+      const fireSprites = [];
+      if (s.burning) {
+        const flames = [
+          { x: -12, y: 4, scale: 0.85, frame: 0 },
+          { x: 0, y: -3, scale: 1.0, frame: 21 },
+          { x: 12, y: 4, scale: 0.85, frame: 42 },
+        ];
+        for (const f of flames) {
+          const flame = this.add
+            .sprite(f.x, f.y, "station-fire", f.frame)
+            .setOrigin(0.5, 1)
+            .setScale(f.scale);
+          flame.play({ key: "station-burn", startFrame: f.frame });
+          fireSprites.push(flame);
+        }
+      }
+      const children = [building, clock, ...fireSprites, dot, selRing];
       const dustTweens = [];
       if (s.status === "building") {
         // Several dust particles puff outward in different directions while the

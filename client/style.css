@@ -329,8 +329,14 @@ body {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-height: 34px;
+  box-sizing: border-box;
   padding-top: 7px;
   border-top: 1px dashed var(--p-tan);
+}
+.shape-context-options.shape-context-empty {
+  visibility: hidden;
+  pointer-events: none;
 }
 .shape-context-label {
   font-size: 10px;
@@ -852,6 +858,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   flex-wrap: wrap;
   margin: 4px 0 6px;
 }
+.postcard-buy-section { margin-bottom: 8px; }
+.postcard-buy-section .section-title { margin-bottom: 6px; }
 .postcard-editor-top {
   display: flex;
   flex-direction: column;
@@ -874,7 +882,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   background: var(--p-white);
   text-align: center;
 }
-.postcard-out-of-stock .section-title { margin-bottom: 10px; }
+.postcard-out-of-stock .section-title { margin-bottom: 0; }
 .postcard-buy-options {
   display: flex;
   flex-direction: column;
