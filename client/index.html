@@ -490,7 +490,10 @@
 
   <div id="packOpeningModal" class="modal-backdrop pack-opening-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="packOpeningTitle">
     <div class="pack-opening-card">
-      <div id="packOpeningTitle" class="pack-opening-title">Postage Pack</div>
+      <div id="packOpeningTitle" class="pack-opening-title">
+        <span id="packOpeningTitleText">Postage Pack</span>
+        <button id="btnClosePackOpening" class="pack-opening-close" type="button" aria-label="Close">×</button>
+      </div>
       <div id="packOpeningStage" class="pack-opening-stage">
         <img id="packOpeningBurst" class="pack-opening-burst" alt="" draggable="false" style="display:none" />
         <div id="packOpeningStamp" class="pack-opening-stamp"></div>

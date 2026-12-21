@@ -4014,7 +4014,7 @@ function openPackOpeningModal(pack, stamps) {
     token: 0,
     lastFrame: 0,
   };
-  const title = $("packOpeningTitle");
+  const title = $("packOpeningTitleText");
   if (title) title.textContent = pack?.name || "Postage Pack";
   const modal = $("packOpeningModal");
   if (modal) modal.style.display = "flex";
@@ -4073,17 +4073,20 @@ function playPackOpeningReveal() {
     const startTime = performance.now();
     const animateBurst = (now) => {
       if (!packOpeningState || packOpeningState !== state || state.token !== token) return;
-      const progress = Math.max(0, Math.min(1, (now - startTime) / PACK_BURST_DURATION_MS));
+      const elapsed = Math.max(0, now - startTime);
+      const cycle = elapsed % PACK_BURST_DURATION_MS;
       const frame = Math.max(
         0,
-        Math.min(PACK_BURST_FRAME_COUNT - 1, Math.floor(progress * PACK_BURST_FRAME_COUNT))
+        Math.min(
+          PACK_BURST_FRAME_COUNT - 1,
+          Math.floor((cycle / PACK_BURST_DURATION_MS) * PACK_BURST_FRAME_COUNT)
+        )
       );
       if (frame !== state.lastFrame) {
         state.lastFrame = frame;
         burst.src = packBurstFrameSrc(frame);
       }
-      if (progress < 1) state.raf = requestAnimationFrame(animateBurst);
-      else state.raf = 0;
+      state.raf = requestAnimationFrame(animateBurst);
     };
     state.raf = requestAnimationFrame(animateBurst);
   }
@@ -4111,6 +4114,7 @@ $("btnPackNext")?.addEventListener("click", () => {
     closePackOpeningModal();
   }
 });
+$("btnClosePackOpening")?.addEventListener("click", closePackOpeningModal);
 
 function renderPostagePacks() {
   const wrap = $("postagePacks");
