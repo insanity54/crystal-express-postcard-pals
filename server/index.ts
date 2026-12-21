@@ -148,6 +148,9 @@ type GalleryEntry = {
   expiresAt: number;
   status: "displayed" | "expired";
   releasedLetterId: string | null;
+  toStationId: number | null; // postage-side destination snapshot
+  stamps: string[]; // postage-side stamp stack snapshot
+  cancels: CancelLayer[]; // postage-side cancellation layers snapshot
 };
 
 type ClubhousePost = {
@@ -939,7 +942,10 @@ db.exec(`
     submitted_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     status TEXT NOT NULL,
-    released_letter_id TEXT
+    released_letter_id TEXT,
+    to_station_id INTEGER,
+    stamps_json TEXT,
+    cancel_json TEXT
   );
   CREATE TABLE IF NOT EXISTS player_pocket (
     player_id TEXT NOT NULL,
@@ -1023,6 +1029,16 @@ for (const [col, def] of [
     db.exec(`ALTER TABLE stations ADD COLUMN ${col} ${def}`);
   }
 }
+const galleryCols = db.query("PRAGMA table_info(gallery_entries)").all() as { name: string }[];
+for (const [col, def] of [
+  ["to_station_id", "INTEGER"],
+  ["stamps_json", "TEXT"],
+  ["cancel_json", "TEXT"],
+] as const) {
+  if (!galleryCols.some((c) => c.name === col)) {
+    db.exec(`ALTER TABLE gallery_entries ADD COLUMN ${col} ${def}`);
+  }
+}
 
 type PlayerRow = {
   id: string;
@@ -1078,6 +1094,9 @@ type GalleryEntryRow = {
   expires_at: number;
   status: string;
   released_letter_id: string | null;
+  to_station_id?: number | null;
+  stamps_json?: string | null;
+  cancel_json?: string | null;
 };
 type PocketRow = {
   slot: number;
@@ -1146,9 +1165,9 @@ const getCancelledStampsStmt = db.query(
   "SELECT * FROM player_cancelled_stamps WHERE player_id = ? ORDER BY lifted_at ASC, id ASC"
 );
 const upsertGalleryStmt = db.query(
-  `INSERT INTO gallery_entries (id, from_player, from_name, image_data, rating, submitted_at, expires_at, status, released_letter_id)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, rating = excluded.rating, expires_at = excluded.expires_at, status = excluded.status, released_letter_id = excluded.released_letter_id`
+  `INSERT INTO gallery_entries (id, from_player, from_name, image_data, rating, submitted_at, expires_at, status, released_letter_id, to_station_id, stamps_json, cancel_json)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   ON CONFLICT(id) DO UPDATE SET from_name = excluded.from_name, rating = excluded.rating, expires_at = excluded.expires_at, status = excluded.status, released_letter_id = excluded.released_letter_id, to_station_id = excluded.to_station_id, stamps_json = excluded.stamps_json, cancel_json = excluded.cancel_json`
 );
 const getClaimedNameStmt = db.query("SELECT * FROM claimed_names WHERE name_key = ?");
 const insertClaimedNameStmt = db.query(
@@ -1361,17 +1380,26 @@ const letters: Letter[] = ((allLettersStmt.all() as unknown) as LetterRow[]).map
   };
 });
 
-const galleryEntries: GalleryEntry[] = ((allGalleryStmt.all() as unknown) as GalleryEntryRow[]).map((r) => ({
-  id: r.id,
-  from: r.from_player,
-  fromName: r.from_name,
-  imageData: r.image_data,
-  rating: r.rating,
-  submittedAt: r.submitted_at,
-  expiresAt: Math.min(r.expires_at, r.submitted_at + GALLERY_PEDESTAL_MS),
-  status: r.status === "expired" ? "expired" : "displayed",
-  releasedLetterId: r.released_letter_id ?? null,
-}));
+const galleryEntries: GalleryEntry[] = ((allGalleryStmt.all() as unknown) as GalleryEntryRow[]).map((r) => {
+  const stamps = parseStamps(r.stamps_json ?? null, null);
+  return {
+    id: r.id,
+    from: r.from_player,
+    fromName: r.from_name,
+    imageData: r.image_data,
+    rating: r.rating,
+    submittedAt: r.submitted_at,
+    expiresAt: Math.min(r.expires_at, r.submitted_at + GALLERY_PEDESTAL_MS),
+    status: r.status === "expired" ? "expired" : "displayed",
+    releasedLetterId: r.released_letter_id ?? null,
+    toStationId:
+      r.to_station_id == null || !Number.isFinite(Number(r.to_station_id))
+        ? null
+        : Number(r.to_station_id),
+    stamps,
+    cancels: parseCancelLayers(r.cancel_json ?? null, stamps),
+  };
+});
 
 function loadTrainT(): number {
   const row = getWorldStmt.get("train_t") as { value: string } | null;
@@ -1452,7 +1480,10 @@ function saveGalleryEntry(e: GalleryEntry) {
     e.submittedAt,
     e.expiresAt,
     e.status,
-    e.releasedLetterId
+    e.releasedLetterId,
+    e.toStationId ?? null,
+    JSON.stringify(Array.isArray(e.stamps) ? e.stamps : []),
+    JSON.stringify(Array.isArray(e.cancels) ? e.cancels : [])
   );
 }
 
@@ -1533,6 +1564,9 @@ function galleryState() {
     rating: number;
     submittedAt: number;
     expiresAt: number;
+    toStationId: number | null;
+    stamps: string[];
+    cancels: CancelLayer[];
   })[] = new Array(GALLERY_SLOTS).fill(null);
   active.slice(0, GALLERY_SLOTS).forEach((e, i) => {
     slots[i] = {
@@ -1544,6 +1578,9 @@ function galleryState() {
       rating: e.rating,
       submittedAt: e.submittedAt,
       expiresAt: e.expiresAt,
+      toStationId: e.toStationId ?? null,
+      stamps: Array.isArray(e.stamps) ? e.stamps.slice() : [],
+      cancels: Array.isArray(e.cancels) ? e.cancels.map((c) => ({ ...c })) : [],
     };
   });
   return {
@@ -2766,6 +2803,9 @@ io.on("connection", (socket) => {
       expiresAt: now + GALLERY_PEDESTAL_MS,
       status: "displayed",
       releasedLetterId: null,
+      toStationId: letter.toStationId,
+      stamps: letterStampsOf(letter),
+      cancels: letterCancelsOf(letter).map((c) => ({ ...c })),
     };
     galleryEntries.push(entry);
     saveGalleryEntry(entry);

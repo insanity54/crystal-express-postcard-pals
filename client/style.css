@@ -1209,75 +1209,92 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .postcard-3d.flipped .postcard-stamp-slot:focus-visible .stamp-slot-empty {
   color: var(--p-red);
 }
-/* Art Gallery artwork vote context menu */
-.gallery-vote-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 45;
-  pointer-events: none;
-}
-.gallery-vote-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: transparent;
-  pointer-events: auto;
-}
-.gallery-vote-menu {
-  position: absolute;
-  z-index: 1;
-  width: min(196px, calc(100vw - 16px));
+/* Art Gallery full-size postcard modal */
+.gallery-postcard-modal-card { width: min(640px, 100%); }
+.gallery-postcard-modal-body {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px;
-  background: var(--p-white);
-  color: var(--ink);
-  border: 2px solid var(--p-dk-brown);
-  border-radius: 8px;
-  box-shadow: inset 0 0 0 1px var(--p-tan), 0 3px 0 var(--p-dk-brown), 0 6px 14px rgba(17, 29, 53, 0.35);
-  pointer-events: auto;
+  gap: 10px;
 }
-.gallery-vote-menu-head {
+.gallery-postcard-clickable {
+  position: relative;
+  width: min(100%, 560px);
+  margin: 0 auto;
+  aspect-ratio: 296 / 206;
+  perspective: 900px;
+  cursor: pointer;
+  outline: none;
+}
+.gallery-postcard-clickable:focus-visible { outline: 2px solid var(--p-yellow); outline-offset: 3px; }
+.gallery-postcard-flipper {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  transition: transform 0.45s ease;
+  will-change: transform;
+}
+.gallery-postcard-flipper.no-flip-transition { transition: none !important; }
+.gallery-postcard-clickable.flipped .gallery-postcard-flipper { transform: rotateY(180deg); }
+.gallery-postcard-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: var(--p-white);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+.gallery-postcard-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--p-white);
+}
+.gallery-postcard-full-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--p-white);
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.gallery-postcard-postage {
+  background-image: url('/assets/postcard-postage-side.png');
+  transform: rotateY(180deg);
+}
+.gallery-postcard-postage .pocket-card-to,
+.gallery-postcard-postage .pocket-card-from {
+  font-size: clamp(8px, 2.6cqw, 14px);
+}
+.gallery-postcard-details {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.gallery-vote-menu-title {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--ink-soft);
-}
-.gallery-vote-close {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--p-dk-brown);
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: 800;
-  line-height: 1;
-  cursor: pointer;
-}
-.gallery-vote-close:hover { background: var(--p-peach); }
-.gallery-vote-menu-artist {
-  font-size: 12px;
+.gallery-postcard-artist {
+  font-size: 13px;
   font-weight: 800;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
-.gallery-vote-menu-rating {
-  font-size: 11px;
+.gallery-postcard-rating {
+  font-size: 12px;
   font-weight: 800;
   color: var(--p-dk-purple);
+}
+.gallery-postcard-modal-body .gallery-vote-actions { margin-top: 0; }
+.gallery-postcard-modal-body .gallery-boost-row { gap: 6px; }
+.gallery-postcard-modal-body .gallery-boost-btn {
+  padding: 6px 4px;
+  font-size: 11px;
 }
 
 /* Building click info box + context menu anchored next to the building */
@@ -2064,7 +2081,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 
 /* Phone / narrow responsive layout: game on the upper half, controls on the lower half */
 /* Finalized grading imprint (crystal symbol + count in Dope Fortune) */
-.postcard-back, .pocket-card-postage, .mail-card-postage { container-type: inline-size; }
+.postcard-back, .pocket-card-postage, .mail-card-postage, .gallery-postcard-postage { container-type: inline-size; }
 .grade-imprint {
   position: absolute;
   z-index: 7;

@@ -358,9 +358,29 @@
     </div>
   </div>
 
-  <div id="galleryVoteLayer" class="gallery-vote-layer" style="display:none">
-    <div id="galleryVoteBackdrop" class="gallery-vote-backdrop"></div>
-    <div id="galleryVoteMenu" class="gallery-vote-menu" role="menu" aria-label="Vote on postcard"></div>
+  <div id="galleryPostcardModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="galleryPostcardTitle">
+    <div class="modal-card gallery-postcard-modal-card">
+      <div class="modal-header">
+        <div id="galleryPostcardTitle" class="modal-title">Art Gallery</div>
+        <button id="btnCloseGalleryPostcard" class="btn small" type="button">Close</button>
+      </div>
+      <div class="modal-body gallery-postcard-modal-body">
+        <div id="galleryPostcardCard" class="gallery-postcard-clickable" role="button" tabindex="0" aria-pressed="false" aria-label="Art Gallery postcard — click to flip between art and postage sides">
+          <div id="galleryPostcardFlipper" class="gallery-postcard-flipper">
+            <div class="gallery-postcard-face gallery-postcard-art">
+              <img id="galleryPostcardImage" class="gallery-postcard-full-img" alt="Postcard art" draggable="false" />
+            </div>
+            <div id="galleryPostcardPostage" class="gallery-postcard-face gallery-postcard-postage"></div>
+          </div>
+        </div>
+        <div class="gallery-postcard-details">
+          <div id="galleryPostcardArtist" class="gallery-postcard-artist"></div>
+          <div id="galleryPostcardRating" class="gallery-postcard-rating"></div>
+        </div>
+        <div id="galleryPostcardMsg" class="msg" aria-live="polite"></div>
+        <div id="galleryPostcardVoteActions" class="gallery-vote-actions"></div>
+      </div>
+    </div>
   </div>
 
   <div id="regradeConfirmModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="regradeConfirmText">

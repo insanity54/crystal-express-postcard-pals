@@ -56,6 +56,7 @@ let stampModalBusy = false;
 let pocketingPostcard = false;
 let pocketFlippedLetters = new Set();
 let letterViewerFlipped = false;
+let galleryPostcardFlipped = false;
 let idAppearanceDraft = null;
 let packOpeningState = null;
 let packBurstFrameImages = null;
@@ -769,7 +770,7 @@ function refreshHereUI() {
     clubhouseLoaded = false;
     if (clubhousePostingSlot != null) clubhousePostingSlot = null;
   }
-  if (!atGallery && selectedGalleryEntryId) closeGalleryVoteMenu();
+  if (!atGallery && selectedGalleryEntryId) closeGalleryPostcardModal();
   if (selectedStationId != null) refreshBuildingPopup();
 }
 
@@ -777,7 +778,7 @@ function refreshHereUI() {
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (btn.dataset.tab !== "letter") dismissPostcardSentState();
-    if (btn.dataset.tab !== "here" && selectedGalleryEntryId) closeGalleryVoteMenu();
+    if (btn.dataset.tab !== "here" && selectedGalleryEntryId) closeGalleryPostcardModal();
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -1007,7 +1008,11 @@ socket.on("gallery:contributed", ({ entryId, amount, rating, slot }) => {
   const spent = Math.abs(Number(amount) || 0);
   const verb = amount < 0 ? "Downvoted" : "Contributed";
   const rank = Number.isInteger(slot) ? `, now in slot ${slot}` : "";
-  setMsg($("galleryMsg"), `${verb} ${spent} {crystal} — postcard rating is now ${rating} {crystal}${rank}.`, "ok");
+  const text = `${verb} ${spent} {crystal} — postcard rating is now ${rating} {crystal}${rank}.`;
+  setMsg($("galleryMsg"), text, "ok");
+  if (selectedGalleryEntryId === entryId && $("galleryPostcardMsg")) {
+    setMsg($("galleryPostcardMsg"), text, "ok");
+  }
 });
 
 socket.on("gallery:submitted", ({ slot, rating }) => {
@@ -1412,6 +1417,7 @@ socket.on("error:msg", (m) => {
   setMsg($("travelMsg"), m, "error");
   setMsg($("postageMsg"), m, "error");
   if ($("galleryMsg")) setMsg($("galleryMsg"), m, "error");
+  if ($("galleryPostcardMsg")) setMsg($("galleryPostcardMsg"), m, "error");
   if ($("pocketMsg")) setMsg($("pocketMsg"), m, "error");
   if ($("postOfficeSellMsg")) setMsg($("postOfficeSellMsg"), m, "error");
   if ($("idOfficeMsg")) setMsg($("idOfficeMsg"), m, "error");
@@ -1473,15 +1479,17 @@ for (const popupId of ["buildingInfoBox", "buildingContextMenu"]) {
   }
 }
 
-$("galleryVoteBackdrop")?.addEventListener("click", closeGalleryVoteMenu);
-$("tab-here")?.addEventListener("scroll", () => {
-  if (!selectedGalleryEntryId) return;
-  positionGalleryVoteMenu(findGalleryVoteAnchor(selectedGalleryEntryId));
+$("btnCloseGalleryPostcard")?.addEventListener("click", closeGalleryPostcardModal);
+$("galleryPostcardModal")?.addEventListener("click", (e) => {
+  if (e.target === $("galleryPostcardModal")) closeGalleryPostcardModal();
 });
-window.addEventListener("resize", () => {
-  if (!selectedGalleryEntryId) return;
-  const anchor = findGalleryVoteAnchor(selectedGalleryEntryId);
-  if (anchor) positionGalleryVoteMenu(anchor);
+$("galleryPostcardCard")?.addEventListener("click", () => {
+  setGalleryPostcardFlipped(!galleryPostcardFlipped, true);
+});
+$("galleryPostcardCard")?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  setGalleryPostcardFlipped(!galleryPostcardFlipped, true);
 });
 
 $("btnConfirmRegrade")?.addEventListener("click", confirmRegrade);
@@ -1733,8 +1741,8 @@ document.addEventListener("keydown", (e) => {
     closeLetterViewer();
     return;
   }
-  if (selectedGalleryEntryId != null) {
-    closeGalleryVoteMenu();
+  if ($("galleryPostcardModal")?.style.display === "flex") {
+    closeGalleryPostcardModal();
     return;
   }
   if (!isAnyModalOpen() && $("buildingInfoBox")?.style.display !== "none") {
@@ -2653,17 +2661,23 @@ function renderGallerySubmitPanel() {
 }
 
 function contributeToGallery(entryId, amount) {
+  const setVoteMsg = (text, type = "") => {
+    setMsg($("galleryMsg"), text, type);
+    if (selectedGalleryEntryId === entryId && $("galleryPostcardMsg")) {
+      setMsg($("galleryPostcardMsg"), text, type);
+    }
+  };
   if (!isAtGallery()) {
-    setMsg($("galleryMsg"), "You must be at the Art Gallery to contribute crystals.", "error");
+    setVoteMsg("You must be at the Art Gallery to contribute crystals.", "error");
     return;
   }
   const cost = Math.abs(Number(amount) || 0);
   if (!me || (me.crystals || 0) < cost) {
-    setMsg($("galleryMsg"), `Not enough crystals (need ${cost})`, "error");
+    setVoteMsg(`Not enough crystals (need ${cost})`, "error");
     return;
   }
-  const verb = amount < 0 ? "Downvoting" : "Contributing";
-  setMsg($("galleryMsg"), `${verb} ${cost} {crystal}...`, "");
+  const verb = amount < 0 ? "Downvoting" : "Upvoting";
+  setVoteMsg(`${verb} ${cost} {crystal}...`, "");
   socket.emit("gallery:contribute", { entryId, amount });
 }
 
@@ -2674,120 +2688,130 @@ function galleryEntrySlot(entryId) {
   return { entry: slots[slotIndex], slotIndex };
 }
 
-function findGalleryVoteAnchor(entryId) {
-  if (!entryId) return null;
-  const cards = document.querySelectorAll("#gallerySlots .gallery-pedestal.occupied");
-  for (const card of cards) {
-    if (card.dataset.entryId === entryId) return card;
-  }
-  return null;
-}
-
-function closeGalleryVoteMenu() {
+function closeGalleryPostcardModal() {
   selectedGalleryEntryId = null;
-  const layer = $("galleryVoteLayer");
-  if (layer) layer.style.display = "none";
-  const menu = $("galleryVoteMenu");
-  if (menu) menu.innerHTML = "";
+  setGalleryPostcardFlipped(false, false);
+  const modal = $("galleryPostcardModal");
+  if (modal) modal.style.display = "none";
+  const msg = $("galleryPostcardMsg");
+  if (msg) setMsg(msg, "", "");
+  const actions = $("galleryPostcardVoteActions");
+  if (actions) actions.innerHTML = "";
 }
 
-function positionGalleryVoteMenu(anchor) {
-  const menu = $("galleryVoteMenu");
-  if (!menu) return;
-  const margin = 8;
-  const gap = 8;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const mw = Math.min(menu.offsetWidth || 196, vw - margin * 2);
-  const mh = Math.min(menu.offsetHeight || 130, vh - margin * 2);
-  let left = (vw - mw) / 2;
-  let top = (vh - mh) / 2;
-  if (anchor && anchor.isConnected) {
-    const r = anchor.getBoundingClientRect();
-    left = r.right + gap;
-    if (left + mw > vw - margin) left = r.left - gap - mw;
-    top = r.top;
+function setGalleryPostcardFlipped(flipped, animate = true) {
+  galleryPostcardFlipped = !!flipped;
+  const card = $("galleryPostcardCard");
+  if (!card) return;
+  const flipper = $("galleryPostcardFlipper");
+  if (!animate && flipper) {
+    flipper.classList.add("no-flip-transition");
+    void flipper.offsetWidth;
   }
-  left = Math.max(margin, Math.min(vw - margin - mw, left));
-  top = Math.max(margin, Math.min(vh - margin - mh, top));
-  menu.style.left = `${Math.round(left)}px`;
-  menu.style.top = `${Math.round(top)}px`;
+  card.classList.toggle("flipped", galleryPostcardFlipped);
+  card.setAttribute("aria-pressed", galleryPostcardFlipped ? "true" : "false");
+  if (!animate && flipper) {
+    requestAnimationFrame(() => flipper.classList.remove("no-flip-transition"));
+  }
 }
 
-function renderGalleryVoteMenu() {
-  const layer = $("galleryVoteLayer");
-  const menu = $("galleryVoteMenu");
-  if (!layer || !menu) return;
+function renderGalleryPostcardPostage(entry) {
+  const face = $("galleryPostcardPostage");
+  if (!face) return;
+  face.innerHTML = "";
+  const stampSlot = document.createElement("div");
+  stampSlot.className = "pocket-card-stamp-slot";
+  const stamps = Array.isArray(entry.stamps) ? entry.stamps : [];
+  const cancels = normalizeCancelLayers(entry.cancels || entry.cancel);
+  if (stamps.length > 0 || cancels.length > 0) {
+    stampSlot.appendChild(buildStampStackElement(stamps, cancels, null));
+  }
+  const toText = document.createElement("div");
+  toText.className = "pocket-card-to mail-card-to";
+  toText.textContent = entry.toStationId != null ? stationName(entry.toStationId) : "";
+  const fromText = document.createElement("div");
+  fromText.className = "pocket-card-from mail-card-from";
+  fromText.textContent = entry.fromName || "";
+  face.append(stampSlot, toText, fromText);
+}
+
+function renderGalleryPostcardModal() {
+  const modal = $("galleryPostcardModal");
+  if (!modal) return;
   if (!selectedGalleryEntryId || !isAtGallery()) {
-    closeGalleryVoteMenu();
+    closeGalleryPostcardModal();
     return;
   }
   const found = galleryEntrySlot(selectedGalleryEntryId);
   if (!found) {
-    closeGalleryVoteMenu();
+    closeGalleryPostcardModal();
     return;
   }
   const { entry, slotIndex } = found;
-  const crystals = me?.crystals || 0;
-  menu.innerHTML = "";
-  const head = document.createElement("div");
-  head.className = "gallery-vote-menu-head";
-  const title = document.createElement("span");
-  title.className = "gallery-vote-menu-title";
-  title.textContent = "Vote on this postcard";
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "gallery-vote-close";
-  closeBtn.textContent = "×";
-  closeBtn.title = "Close voting menu";
-  closeBtn.setAttribute("aria-label", "Close voting menu");
-  closeBtn.addEventListener("click", closeGalleryVoteMenu);
-  head.append(title, closeBtn);
-
-  const artist = document.createElement("div");
-  artist.className = "gallery-vote-menu-artist";
-  artist.textContent = `By ${entry.fromName}`;
-  const rating = document.createElement("div");
-  rating.className = "gallery-vote-menu-rating";
-  setTextWithIcons(rating, `Slot ${slotIndex} · Rating ${entry.rating} {crystal}`);
-
-  const actions = document.createElement("div");
-  actions.className = "gallery-vote-actions";
-  const upvotes = document.createElement("div");
-  upvotes.className = "gallery-boost-row gallery-upvote-row";
-  for (const amount of [1, 5, 10]) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn small gallery-boost-btn gallery-upvote-btn";
-    setTextWithIcons(btn, `+${amount} {crystal}`);
-    btn.title = `Upvote: spend ${amount} crystals to increase this postcard's rating`;
-    btn.disabled = crystals < amount;
-    btn.addEventListener("click", () => contributeToGallery(entry.id, amount));
-    upvotes.appendChild(btn);
+  const title = $("galleryPostcardTitle");
+  if (title) title.textContent = `Art Gallery · Slot ${slotIndex}`;
+  const img = $("galleryPostcardImage");
+  if (img) {
+    if (img.getAttribute("src") !== entry.imageData) img.src = entry.imageData;
+    img.alt = `Postcard by ${entry.fromName}`;
   }
-  const downvotes = document.createElement("div");
-  downvotes.className = "gallery-boost-row gallery-downvote-row";
-  for (const amount of [1, 5, 10]) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn small gallery-boost-btn gallery-downvote-btn";
-    setTextWithIcons(btn, `-${amount} {crystal}`);
-    btn.title = `Downvote: spend ${amount} crystals to lower this postcard's rating`;
-    btn.disabled = crystals < amount;
-    btn.addEventListener("click", () => contributeToGallery(entry.id, -amount));
-    downvotes.appendChild(btn);
+  renderGalleryPostcardPostage(entry);
+  const artist = $("galleryPostcardArtist");
+  if (artist) artist.textContent = `By ${entry.fromName}`;
+  const rating = $("galleryPostcardRating");
+  if (rating) {
+    setTextWithIcons(
+      rating,
+      `Slot ${slotIndex} · Rating ${entry.rating} {crystal} · ${galleryTimeLeft(entry.expiresAt)}`
+    );
   }
-  actions.append(upvotes, downvotes);
-  menu.append(head, artist, rating, actions);
-  layer.style.display = "block";
-  positionGalleryVoteMenu(findGalleryVoteAnchor(entry.id));
+  const card = $("galleryPostcardCard");
+  if (card) {
+    card.classList.toggle("flipped", galleryPostcardFlipped);
+    card.setAttribute("aria-pressed", galleryPostcardFlipped ? "true" : "false");
+  }
+  const actions = $("galleryPostcardVoteActions");
+  if (actions) {
+    actions.innerHTML = "";
+    const crystals = me?.crystals || 0;
+    const upvotes = document.createElement("div");
+    upvotes.className = "gallery-boost-row gallery-upvote-row";
+    for (const amount of [1, 5, 10]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn small gallery-boost-btn gallery-upvote-btn";
+      setTextWithIcons(btn, `+${amount} {crystal}`);
+      btn.title = `Upvote: spend ${amount} crystals to increase this postcard's rating`;
+      btn.disabled = crystals < amount;
+      btn.addEventListener("click", () => contributeToGallery(entry.id, amount));
+      upvotes.appendChild(btn);
+    }
+    const downvotes = document.createElement("div");
+    downvotes.className = "gallery-boost-row gallery-downvote-row";
+    for (const amount of [1, 5, 10]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn small gallery-boost-btn gallery-downvote-btn";
+      setTextWithIcons(btn, `-${amount} {crystal}`);
+      btn.title = `Downvote: spend ${amount} crystals to lower this postcard's rating`;
+      btn.disabled = crystals < amount;
+      btn.addEventListener("click", () => contributeToGallery(entry.id, -amount));
+      downvotes.appendChild(btn);
+    }
+    actions.append(upvotes, downvotes);
+  }
+  modal.style.display = "flex";
 }
 
-function openGalleryVoteMenu(entryId) {
+function openGalleryPostcardModal(entryId) {
   if (!isAtGallery()) return;
   if (!galleryEntrySlot(entryId)) return;
   selectedGalleryEntryId = entryId;
-  renderGalleryVoteMenu();
+  const msg = $("galleryPostcardMsg");
+  if (msg) setMsg(msg, "", "");
+  setGalleryPostcardFlipped(false, false);
+  renderGalleryPostcardModal();
+  $("btnCloseGalleryPostcard")?.focus();
 }
 
 function renderGallerySlots() {
@@ -2815,14 +2839,14 @@ function renderGallerySlots() {
       card.setAttribute("role", "button");
       card.setAttribute(
         "aria-label",
-        `Postcard by ${entry.fromName}, rating ${entry.rating} crystals. Open voting menu.`
+        `Postcard by ${entry.fromName}, rating ${entry.rating} crystals. Open full-size postcard to flip and vote.`
       );
-      card.title = "Click to vote on this postcard";
-      card.addEventListener("click", () => openGalleryVoteMenu(entry.id));
+      card.title = "Click to view full-size postcard and vote";
+      card.addEventListener("click", () => openGalleryPostcardModal(entry.id));
       card.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          openGalleryVoteMenu(entry.id);
+          openGalleryPostcardModal(entry.id);
         }
       });
       const head = document.createElement("div");
@@ -2851,7 +2875,7 @@ function renderGallerySlots() {
 
       const voteHint = document.createElement("div");
       voteHint.className = "gallery-card-vote-hint";
-      voteHint.textContent = "Click to vote";
+      voteHint.textContent = "Click to view & vote";
 
       card.append(head, img, artist, expiry, voteHint);
     }
@@ -2869,11 +2893,11 @@ function refreshGalleryUI() {
     loc.textContent = "Art Gallery location unavailable.";
     if (info) info.textContent = "";
     if (grid) grid.innerHTML = "";
-    closeGalleryVoteMenu();
+    closeGalleryPostcardModal();
     return;
   }
   if (!isAtGallery()) {
-    closeGalleryVoteMenu();
+    closeGalleryPostcardModal();
     galleryLoaded = false;
     galleryState = null;
     gallerySubmittingSlot = null;
@@ -2893,7 +2917,7 @@ function refreshGalleryUI() {
     if (info) info.textContent = "Loading display pedestals...";
     renderGallerySubmitPanel();
     if (grid) grid.innerHTML = "";
-    closeGalleryVoteMenu();
+    closeGalleryPostcardModal();
     return;
   }
   if (info) {
@@ -2903,7 +2927,7 @@ function refreshGalleryUI() {
   }
   renderGallerySubmitPanel();
   renderGallerySlots();
-  if (selectedGalleryEntryId) renderGalleryVoteMenu();
+  if (selectedGalleryEntryId) renderGalleryPostcardModal();
 }
 
 // ---------- ID Office ----------
@@ -6070,7 +6094,7 @@ class MainScene extends Phaser.Scene {
         .setOrigin(0.5, 0.5); // pivot = pixel (16, 16) of the 32x32 frame
       sprite.setInteractive({ useHandCursor: true });
       sprite.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
         playTrainWhistle();
       });
       container.add(sprite);
@@ -6587,7 +6611,7 @@ class MainScene extends Phaser.Scene {
 
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
         selectMapLocation(s.id);
       });
 
@@ -6633,7 +6657,7 @@ class MainScene extends Phaser.Scene {
       this.placeStationLabel(label, poGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
         selectMapLocation(postOffice.id);
       });
       c.add([building, dot, selRing, selBox]);
@@ -6668,7 +6692,7 @@ class MainScene extends Phaser.Scene {
       this.placeStationLabel(label, galleryGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
         selectMapLocation(galleryLoc.id);
       });
       c.add([building, dot, selRing, selBox]);
@@ -6703,7 +6727,7 @@ class MainScene extends Phaser.Scene {
       this.placeStationLabel(label, idOfficeGeom, placedLabels, buildingRects);
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
         selectMapLocation(idOfficeLoc.id);
       });
       c.add([building, dot, selRing, selBox]);
@@ -6758,7 +6782,7 @@ class MainScene extends Phaser.Scene {
       }
       building.setInteractive({ useHandCursor: true });
       building.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryVoteLayer", pointer)) return;
+        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
         selectMapLocation(clubhouseLoc.id);
       });
       c.add([building, dot, selRing, selBox]);
