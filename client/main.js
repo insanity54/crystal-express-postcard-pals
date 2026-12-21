@@ -5165,7 +5165,7 @@ class MainScene extends Phaser.Scene {
       frameWidth: 48,
       frameHeight: 48,
     });
-    this.load.spritesheet("station-player-sprites", "/assets/station-player.png?v=1", {
+    this.load.spritesheet("station-player-sprites", "/assets/station-player.png?v=2", {
       frameWidth: 48,
       frameHeight: 48,
     });
