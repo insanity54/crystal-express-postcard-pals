@@ -568,7 +568,7 @@ body {
   gap: 4px;
   width: 100%;
   height: 100%;
-  background: var(--p-tan);
+  background: var(--p-peach);
   padding: 8px;
   border-radius: 10px;
   border: 2px solid var(--line);
@@ -2472,7 +2472,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   box-shadow: inset 0 0 0 1px var(--p-tan);
 }
 .mg-grid {
-  background-color: var(--p-tan);
+  background-color: var(--p-peach);
   background-image: none;
   border: 3px solid var(--p-dk-brown);
   box-shadow: inset 0 0 0 2px var(--p-tan), inset 0 0 0 3px var(--p-yellow);
