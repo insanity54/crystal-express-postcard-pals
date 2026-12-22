@@ -6566,9 +6566,9 @@ const TRAIN_DIR_VECTORS = {
   ne: { fx: Math.SQRT1_2, fy: -Math.SQRT1_2 },
 };
 const TRAIN_CARS = [
-  { kind: "loco", textureKind: "engine_orange", gap: 0 },   // front car
-  { kind: "van", textureKind: "coach_green", gap: 27 },      // loco -> coach pivot spacing
-  { kind: "van", textureKind: "coach_yellow", gap: 27 },     // coach -> coach pivot spacing
+  { kind: "loco", textureKind: "loco", gap: 0 },   // front car
+  { kind: "van", textureKind: "van", gap: 28 },    // loco -> van pivot spacing
+  { kind: "van", textureKind: "van", gap: 28 },    // van -> van pivot spacing
 ];
 const TRAIN_TEXTURE_KINDS = [...new Set(TRAIN_CARS.map((car) => car.textureKind))];
 
@@ -6649,7 +6649,7 @@ class MainScene extends Phaser.Scene {
       for (const dir of TRAIN_DIRS) {
         this.load.spritesheet(
           `${textureKind}_${dir}`,
-          `/assets/vehicles/trains/${textureKind}_${dir}_32x4.png?v=5`,
+          `/assets/vehicles/trains/${textureKind}_${dir}_32x4.png?v=6`,
           { frameWidth: 32, frameHeight: 32 }
         );
       }
@@ -7043,9 +7043,10 @@ class MainScene extends Phaser.Scene {
       const key = `${car.textureKind}_${dir}`;
       const spr = car.sprite;
       if (spr.texture.key !== key) spr.setTexture(key, 0);
-      // Static 3/4-view sheets (four identical frames kept for the existing
-      // 32x4 sprite layout): no visible wheels or wheel-frame animation.
-      spr.setFrame(0);
+      // Four-frame wheel rotation tied to distance travelled; held at frame 0
+      // while stopped at a station.
+      const wheelFrame = ((Math.floor(s / 3) % 4) + 4) % 4;
+      spr.setFrame(this.stopped ? 0 : wheelFrame);
       car.container.setPosition(p.x, p.y);
       // Above every rail dot (900 + y) and regular building labels, but below
       // stations that sit directly below a horizontal track (depth 1500);
