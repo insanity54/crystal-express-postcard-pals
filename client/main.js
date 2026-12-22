@@ -6649,7 +6649,7 @@ class MainScene extends Phaser.Scene {
       for (const dir of TRAIN_DIRS) {
         this.load.spritesheet(
           `${textureKind}_${dir}`,
-          `/assets/vehicles/trains/${textureKind}_${dir}_32x4.png?v=4`,
+          `/assets/vehicles/trains/${textureKind}_${dir}_32x4.png?v=5`,
           { frameWidth: 32, frameHeight: 32 }
         );
       }
