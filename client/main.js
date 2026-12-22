@@ -5712,12 +5712,8 @@ function resetPostcard(keepMessage = false) {
   stampModalBusy = false;
   const hint = $("postcardHint");
   if (hint) hint.textContent = "Draw on the art side, then spin to the postage side to affix a stamp.";
-  const el = $("postcard3d");
-  if (el) {
-    el.classList.remove("flipped", "dragging");
-    el.style.setProperty("--pc-rot", "0deg");
-    el.classList.add("front-flat");
-  }
+  setPostcardRotation(0, false);
+  $("postcard3d")?.classList.remove("dragging");
   clearCanvas();
   resetUndoHistory();
   refreshStampSelect();
