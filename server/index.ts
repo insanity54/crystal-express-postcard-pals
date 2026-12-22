@@ -2527,6 +2527,30 @@ function validateRequestedName(
   return { ok: true, name, key: name.toLowerCase() };
 }
 
+function nameAvailabilityError(
+  p: Player,
+  name: string,
+  key: string,
+  now = gameNow()
+): string | null {
+  if (key === p.name.trim().toLowerCase()) {
+    return "That is already your name.";
+  }
+  if (p.lastNameChangeAt && now - p.lastNameChangeAt < NAME_CHANGE_COOLDOWN_MS) {
+    const remaining = NAME_CHANGE_COOLDOWN_MS - (now - p.lastNameChangeAt);
+    return `You can only change your name once every 7 days. Try again in ${formatCooldownRemaining(remaining)}.`;
+  }
+  const claimed = getClaimedNameStmt.get(key) as
+    | { name_key: string; name: string; player_id: string; claimed_at: number }
+    | null;
+  if (claimed) {
+    const seen = getPlayerLastSeenStmt.get(claimed.player_id) as { last_seen_at: number } | null;
+    const lastSeen = seen?.last_seen_at ?? now;
+    return `Imposter! I saw ${claimed.name} ${humanizedAgo(lastSeen, now)}. You're not them!`;
+  }
+  return null;
+}
+
 type WebAuthnFlow = {
   kind: "register" | "login";
   playerId: string;
@@ -3925,13 +3949,24 @@ io.on("connection", (socket) => {
 
   socket.on("idoffice:check-name", ({ name }: { name?: string } = {}, ack?: (result: { ok: boolean; error?: string }) => void) => {
     if (typeof ack !== "function") return;
-    if (!allowRateLimit(`namecheck:${people.get(String(socket.data.playerId))?.id || socket.id}`, 30, 60_000)) {
+    const p = socketPlayer(socket);
+    const person = people.get(p.id);
+    if (!person || person.stationId !== ID_OFFICE_ID || person.aboard) {
+      ack({ ok: false, error: "You must be at the ID Office to change your name" });
+      return;
+    }
+    if (!allowRateLimit(`namecheck:${p.id}`, 30, 60_000)) {
       ack({ ok: false, error: "Too many name checks. Try again in a minute." });
       return;
     }
     const validation = validateRequestedName(name);
     if (!validation.ok) {
       ack({ ok: false, error: validation.error });
+      return;
+    }
+    const error = nameAvailabilityError(p, validation.name, validation.key);
+    if (error) {
+      ack({ ok: false, error });
       return;
     }
     ack({ ok: true });
@@ -3950,28 +3985,9 @@ io.on("connection", (socket) => {
     if (!validation.ok) return socket.emit("error:msg", validation.error);
     const requested = validation.name;
     const key = validation.key;
-    if (key === p.name.trim().toLowerCase()) {
-      return socket.emit("error:msg", "That is already your name.");
-    }
     const now = gameNow();
-    if (p.lastNameChangeAt && now - p.lastNameChangeAt < NAME_CHANGE_COOLDOWN_MS) {
-      const remaining = NAME_CHANGE_COOLDOWN_MS - (now - p.lastNameChangeAt);
-      return socket.emit(
-        "error:msg",
-        `You can only change your name once every 7 days. Try again in ${formatCooldownRemaining(remaining)}.`
-      );
-    }
-    const claimed = getClaimedNameStmt.get(key) as
-      | { name_key: string; name: string; player_id: string; claimed_at: number }
-      | null;
-    if (claimed) {
-      const seen = getPlayerLastSeenStmt.get(claimed.player_id) as { last_seen_at: number } | null;
-      const lastSeen = seen?.last_seen_at ?? now;
-      return socket.emit(
-        "error:msg",
-        `Imposter! I saw ${claimed.name} ${humanizedAgo(lastSeen, now)}. You're not them!`
-      );
-    }
+    const availabilityError = nameAvailabilityError(p, requested, key, now);
+    if (availabilityError) return socket.emit("error:msg", availabilityError);
     insertClaimedNameStmt.run(key, requested, p.id, now);
     p.name = requested;
     p.soldDesigns = 0; // new identity starts a fresh Post Office sale history
