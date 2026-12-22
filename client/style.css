@@ -2258,6 +2258,22 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   box-shadow: inset 0 0 0 1px var(--p-tan);
 }
 .id-appearance-current { font-size: 12px; font-weight: 800; color: var(--p-dk-brown); margin-top: 2px; }
+.passkey-status {
+  display: inline-block;
+  padding: 3px 8px;
+  margin: 2px 0 8px;
+  border: 2px solid var(--line);
+  border-radius: 5px;
+  background: var(--p-white);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 800;
+}
+.passkey-status.ok {
+  border-color: var(--p-dk-green);
+  background: var(--p-green);
+  color: var(--p-dk-brown);
+}
 .id-color-picker {
   display: flex;
   flex-wrap: wrap;

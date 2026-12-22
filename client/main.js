@@ -3484,10 +3484,21 @@ function cycleIdCharacterType(delta) {
 }
 
 function refreshPasskeyUI() {
+  const status = $("passkeyStatus");
   const setup = $("btnPasskeySetup");
   const login = $("btnPasskeyLogin");
+  if (status) {
+    const active = authMode === "passkey";
+    status.className = "passkey-status" + (active ? " ok" : "");
+    status.textContent = active
+      ? passkeyCount > 1
+        ? `Passkey active (${passkeyCount} passkeys)`
+        : "Passkey active"
+      : "Passkey not set up";
+  }
   if (setup) {
-    setup.textContent = authMode === "passkey" ? "Add passkey" : "Set up passkey";
+    setup.textContent = authMode === "passkey" ? "Add another passkey" : "Set up passkey";
+    setup.className = authMode === "passkey" ? "btn" : "btn primary";
     setup.disabled = passkeyBusy;
   }
   if (login) {
@@ -3649,7 +3660,12 @@ async function setupPasskeyAtIdOffice() {
     if (!verifyRes.ok || !verifyData.ok) {
       throw new Error(verifyData.error || "Passkey setup failed");
     }
-    pendingPasskeyNotice = "Passkey set up.";
+    const wasPasskey = authMode === "passkey";
+    authMode = "passkey";
+    passkeyCount = Math.max(1, Number(verifyData.passkeyCount) || (wasPasskey ? passkeyCount : 1));
+    pendingPasskeyNotice = wasPasskey ? "Passkey added." : "Passkey set up. You are now signed in with a passkey.";
+    setMsg($("passkeyMsg"), pendingPasskeyNotice, "ok");
+    refreshPasskeyUI();
     sessionId = null;
     try {
       localStorage.removeItem("crystal-express-session");
