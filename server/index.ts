@@ -1445,6 +1445,20 @@ const updatePlayerSessionIdStmt = db.query("UPDATE players SET session_id = ? WH
   const saved = Number(row?.value);
   timeOffsetMs = Number.isFinite(saved) && saved > 0 ? saved : 0;
 }
+let nameChangesTotal = 0;
+{
+  const row = getWorldStmt.get("name_changes_total") as { value: string } | null;
+  const saved = row == null ? NaN : Number(row.value);
+  if (Number.isFinite(saved) && saved >= 0) {
+    nameChangesTotal = saved;
+  } else {
+    const backfill = db
+      .query("SELECT COUNT(*) AS c FROM players WHERE last_name_change_at > 0")
+      .get() as { c: number } | null;
+    nameChangesTotal = Math.max(0, Number(backfill?.c) || 0);
+    setWorldStmt.run("name_changes_total", String(nameChangesTotal));
+  }
+}
 
 const players = new Map<string, Player>(); // by stable player id (connected/known this run)
 const people = new Map<string, Person>(); // by player id (connected sockets only)
@@ -3526,6 +3540,17 @@ function renderPrometheusMetrics(): string {
   const postcardStatuses = db
     .query("SELECT status, COUNT(*) AS c FROM letters GROUP BY status ORDER BY status")
     .all() as { status: string; c: number }[];
+  const postcardsInTrash = scalarQuery(
+    "SELECT COUNT(*) AS c FROM letters WHERE status = 'trashed'"
+  );
+  const postcardsInMailboxes = scalarQuery(
+    "SELECT COUNT(*) AS c FROM letters WHERE to_station_id != ? AND status IN ('delivered', 'opened')",
+    POST_OFFICE_ID
+  );
+  const postcardsInPoBoxes = scalarQuery(
+    "SELECT COUNT(*) AS c FROM letters WHERE to_station_id = ? AND status IN ('delivered', 'opened')",
+    POST_OFFICE_ID
+  );
 
   const stampsInventory = scalarQuery(
     "SELECT COALESCE(SUM(count), 0) AS total FROM player_stamps"
@@ -3673,6 +3698,30 @@ function renderPrometheusMetrics(): string {
       }))
     ),
     promMetric(
+      "crystal_express_postcards_in_trash",
+      "Postcards currently sitting in the Post Office public trash bin.",
+      "gauge",
+      [{ value: postcardsInTrash }]
+    ),
+    promMetric(
+      "crystal_express_postcards_in_art_gallery",
+      "Postcards currently displayed on Art Gallery pedestals.",
+      "gauge",
+      [{ value: galleryEntriesActive }]
+    ),
+    promMetric(
+      "crystal_express_postcards_in_mailboxes",
+      "Postcards currently waiting in station mailboxes.",
+      "gauge",
+      [{ value: postcardsInMailboxes }]
+    ),
+    promMetric(
+      "crystal_express_postcards_in_po_boxes",
+      "Postcards currently waiting in player PO boxes.",
+      "gauge",
+      [{ value: postcardsInPoBoxes }]
+    ),
+    promMetric(
       "crystal_express_stamps_total",
       "Total stamps currently held by players, including inventory and lifted collectibles.",
       "gauge",
@@ -3731,6 +3780,12 @@ function renderPrometheusMetrics(): string {
       "Total player names claimed in the registry.",
       "gauge",
       [{ value: claimedNames }]
+    ),
+    promMetric(
+      "crystal_express_name_changes_total",
+      "Total successful player name changes.",
+      "counter",
+      [{ value: nameChangesTotal }]
     ),
     promMetric(
       "crystal_express_stations_owned",
@@ -4404,6 +4459,8 @@ io.on("connection", (socket) => {
     const availabilityError = nameAvailabilityError(p, requested, key, now);
     if (availabilityError) return socket.emit("error:msg", availabilityError);
     insertClaimedNameStmt.run(key, requested, p.id, now);
+    nameChangesTotal += 1;
+    setWorldStmt.run("name_changes_total", String(nameChangesTotal));
     p.name = requested;
     p.soldDesigns = 0; // new identity starts a fresh Post Office sale history
     p.lastNameChangeAt = now;

@@ -6566,10 +6566,11 @@ const TRAIN_DIR_VECTORS = {
   ne: { fx: Math.SQRT1_2, fy: -Math.SQRT1_2 },
 };
 const TRAIN_CARS = [
-  { kind: "loco", gap: 0 },   // front car
-  { kind: "van", gap: 25 },   // loco -> van pivot spacing
-  { kind: "van", gap: 24 },   // van -> van pivot spacing
+  { kind: "loco", textureKind: "engine_orange", gap: 0 },   // front car
+  { kind: "van", textureKind: "coach_green", gap: 27 },      // loco -> coach pivot spacing
+  { kind: "van", textureKind: "coach_yellow", gap: 27 },     // coach -> coach pivot spacing
 ];
+const TRAIN_TEXTURE_KINDS = [...new Set(TRAIN_CARS.map((car) => car.textureKind))];
 
 class MainScene extends Phaser.Scene {
   constructor() {
@@ -6644,11 +6645,11 @@ class MainScene extends Phaser.Scene {
     this.load.image("crystal-clubhouse", "/assets/crystal-clubhouse.png");
     this.load.image("ui-label-wood", "/assets/ui/wood.png");
     this.load.image("ui-label-trim", "/assets/ui/label-gold-trim.png");
-    for (const kind of ["loco", "van"]) {
+    for (const textureKind of TRAIN_TEXTURE_KINDS) {
       for (const dir of TRAIN_DIRS) {
         this.load.spritesheet(
-          `${kind}_${dir}`,
-          `/assets/vehicles/ry_veh_${kind}_${dir}_32x4.png?v=3`,
+          `${textureKind}_${dir}`,
+          `/assets/vehicles/trains/${textureKind}_${dir}_32x4.png?v=4`,
           { frameWidth: 32, frameHeight: 32 }
         );
       }
@@ -6973,7 +6974,7 @@ class MainScene extends Phaser.Scene {
     this.trainCars = TRAIN_CARS.map((car) => {
       const container = this.add.container(0, 0).setDepth(100).setVisible(false);
       const sprite = this.add
-        .image(0, 0, `${car.kind}_e`, 0)
+        .image(0, 0, `${car.textureKind}_e`, 0)
         .setOrigin(0.5, 0.5); // pivot = pixel (16, 16) of the 32x32 frame
       sprite.setInteractive({ useHandCursor: true });
       sprite.on("pointerdown", (pointer) => {
@@ -7039,7 +7040,7 @@ class MainScene extends Phaser.Scene {
       const p = this.trackPath.pointAt(s);
       const dir = pickTrainDirection(p.dx, p.dy);
       car.dir = dir;
-      const key = `${car.kind}_${dir}`;
+      const key = `${car.textureKind}_${dir}`;
       const spr = car.sprite;
       if (spr.texture.key !== key) spr.setTexture(key, 0);
       // Static 3/4-view sheets (four identical frames kept for the existing
@@ -7067,7 +7068,7 @@ class MainScene extends Phaser.Scene {
       van.riders.forEach((rider, i) => {
         const off = offsets[i % offsets.length];
         const x = fx * off;
-        const y = fy * off - 3;
+        const y = fy * off - 4;
         rider.sprite.setPosition(x, y);
         const wx = van.container.x + x;
         const wy = van.container.y + y;
@@ -7094,7 +7095,7 @@ class MainScene extends Phaser.Scene {
         bag.setVisible(show);
         if (!show) return;
         const off = offsets[bi];
-        bag.setPosition(fx * off, fy * off - 3);
+        bag.setPosition(fx * off, fy * off - 4);
       });
     });
   }
