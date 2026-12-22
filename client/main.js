@@ -7046,10 +7046,9 @@ class MainScene extends Phaser.Scene {
       const key = `${car.kind}_${dir}`;
       const spr = car.sprite;
       if (spr.texture.key !== key) spr.setTexture(key, 0);
-      // Four-frame wheel hub rotation tied to distance travelled.
-      const wheelFrame = ((Math.floor(s / 3) % 4) + 4) % 4;
-      const frame = this.stopped ? 0 : wheelFrame;
-      spr.setFrame(frame);
+      // Static 3/4-view sheets (four identical frames kept for the existing
+      // 32x4 sprite layout): no visible wheels or wheel-frame animation.
+      spr.setFrame(0);
       car.container.setPosition(p.x, p.y);
       // Above every rail dot (900 + y) and regular building labels, but below
       // stations that sit directly below a horizontal track (depth 1500);
@@ -7072,7 +7071,7 @@ class MainScene extends Phaser.Scene {
       van.riders.forEach((rider, i) => {
         const off = offsets[i % offsets.length];
         const x = fx * off;
-        const y = fy * off;
+        const y = fy * off - 3;
         rider.sprite.setPosition(x, y);
         const wx = van.container.x + x;
         const wy = van.container.y + y;
@@ -7099,7 +7098,7 @@ class MainScene extends Phaser.Scene {
         bag.setVisible(show);
         if (!show) return;
         const off = offsets[bi];
-        bag.setPosition(fx * off, fy * off);
+        bag.setPosition(fx * off, fy * off - 3);
       });
     });
   }
