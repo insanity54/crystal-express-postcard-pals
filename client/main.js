@@ -6558,6 +6558,17 @@ window.addEventListener("mouseup", (e) => {
 // ---------- Phaser scene (LDtk track + top-down train + stations) ----------
 let phaserScene = null;
 
+const TRAIN_DIRS = ["e", "se", "s", "sw", "w", "nw", "n", "ne"];
+const TRAIN_DIR_VECTORS = {
+  e: { fx: 1, fy: 0 },
+  se: { fx: Math.SQRT1_2, fy: Math.SQRT1_2 },
+  s: { fx: 0, fy: 1 },
+  sw: { fx: -Math.SQRT1_2, fy: Math.SQRT1_2 },
+  w: { fx: -1, fy: 0 },
+  nw: { fx: -Math.SQRT1_2, fy: -Math.SQRT1_2 },
+  n: { fx: 0, fy: -1 },
+  ne: { fx: Math.SQRT1_2, fy: -Math.SQRT1_2 },
+};
 const TRAIN_CARS = [
   { kind: "loco", gap: 0 },   // front car
   { kind: "van", gap: 25 },   // loco -> van pivot spacing
@@ -6638,11 +6649,10 @@ class MainScene extends Phaser.Scene {
     this.load.image("ui-label-wood", "/assets/ui/wood.png");
     this.load.image("ui-label-trim", "/assets/ui/label-gold-trim.png");
     for (const kind of ["loco", "van"]) {
-      for (const dir of ["e", "w", "n", "s"]) {
-        const version = kind === "loco" ? "?v=2" : "";
+      for (const dir of TRAIN_DIRS) {
         this.load.spritesheet(
           `${kind}_${dir}`,
-          `/assets/vehicles/ry_veh_${kind}_${dir}_32x4.png${version}`,
+          `/assets/vehicles/ry_veh_${kind}_${dir}_32x4.png?v=3`,
           { frameWidth: 32, frameHeight: 32 }
         );
       }
@@ -7036,9 +7046,9 @@ class MainScene extends Phaser.Scene {
       const key = `${car.kind}_${dir}`;
       const spr = car.sprite;
       if (spr.texture.key !== key) spr.setTexture(key, 0);
-      // Reverse frame playback order (3 -> 2 -> 1 -> 0) as the car moves forward.
-      const wheelFrame = ((Math.floor(s) % 4) + 4) % 4;
-      const frame = this.stopped ? 0 : 3 - wheelFrame;
+      // Four-frame wheel hub rotation tied to distance travelled.
+      const wheelFrame = ((Math.floor(s / 3) % 4) + 4) % 4;
+      const frame = this.stopped ? 0 : wheelFrame;
       spr.setFrame(frame);
       car.container.setPosition(p.x, p.y);
       // Above every rail dot (900 + y) and regular building labels, but below
@@ -7058,11 +7068,11 @@ class MainScene extends Phaser.Scene {
     const offsets = [0, -5, 5, -9, 9];
     const placed = this.currentLabelObstacles();
     for (const van of vans) {
-      const horizontal = van.dir === "e" || van.dir === "w";
+      const { fx, fy } = TRAIN_DIR_VECTORS[van.dir] || TRAIN_DIR_VECTORS.e;
       van.riders.forEach((rider, i) => {
         const off = offsets[i % offsets.length];
-        const x = -0.5 + (horizontal ? off : 0);
-        const y = -4.5 + (horizontal ? 0 : off);
+        const x = fx * off;
+        const y = fy * off;
         rider.sprite.setPosition(x, y);
         const wx = van.container.x + x;
         const wy = van.container.y + y;
@@ -7083,14 +7093,13 @@ class MainScene extends Phaser.Scene {
     vans.forEach((van, vi) => {
       const n = Math.min(3, vi === 0 ? Math.ceil(total / 2) : Math.floor(total / 2));
       const offsets = n === 1 ? [0] : n === 2 ? [-5, 5] : [-5.5, 0, 5.5];
-      const horizontal = van.dir === "e" || van.dir === "w";
+      const { fx, fy } = TRAIN_DIR_VECTORS[van.dir] || TRAIN_DIR_VECTORS.e;
       van.bags.forEach((bag, bi) => {
         const show = bi < n;
         bag.setVisible(show);
         if (!show) return;
         const off = offsets[bi];
-        // Green roof centre on every 32x32 van frame is at local (-0.5, -4.5).
-        bag.setPosition(-0.5 + (horizontal ? off : 0), -4.5 + (horizontal ? 0 : off));
+        bag.setPosition(fx * off, fy * off);
       });
     });
   }
@@ -7941,8 +7950,9 @@ class MainScene extends Phaser.Scene {
 }
 
 function pickTrainDirection(dx, dy) {
-  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? "e" : "w";
-  return dy >= 0 ? "s" : "n";
+  const angle = Math.atan2(dy, dx);
+  const index = Math.round(angle / (Math.PI / 4));
+  return TRAIN_DIRS[((index % TRAIN_DIRS.length) + TRAIN_DIRS.length) % TRAIN_DIRS.length];
 }
 
 function stationUsesPlayerAppearance(s) {
