@@ -276,6 +276,7 @@ type Player = {
   stampOrder: string[]; // persisted Postage-tab stamp ordering
   cancelledOrder: string[]; // persisted cancelled-stamp collectible ordering
   cassetteAutoplay: boolean; // cassette player auto-play setting
+  playtimeMs: number; // accumulated connected playtime in milliseconds
 };
 
 type TrainState = {
@@ -1002,6 +1003,7 @@ db.exec(`
     stamp_order_json TEXT NOT NULL DEFAULT '[]',
     cancelled_order_json TEXT NOT NULL DEFAULT '[]',
     cassette_autoplay INTEGER NOT NULL DEFAULT 0,
+    playtime_ms INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL
   );
@@ -1168,6 +1170,7 @@ for (const [col, def] of [
   ["stamp_order_json", "TEXT NOT NULL DEFAULT '[]'"],
   ["cancelled_order_json", "TEXT NOT NULL DEFAULT '[]'"],
   ["cassette_autoplay", "INTEGER NOT NULL DEFAULT 0"],
+  ["playtime_ms", "INTEGER NOT NULL DEFAULT 0"],
 ] as const) {
   if (!playerCols.some((c) => c.name === col)) {
     db.exec(`ALTER TABLE players ADD COLUMN ${col} ${def}`);
@@ -1216,6 +1219,7 @@ type PlayerRow = {
   stamp_order_json: string;
   cancelled_order_json: string;
   cassette_autoplay: number;
+  playtime_ms: number;
 };
 type StationRow = {
   id: number;
@@ -1330,6 +1334,9 @@ const updatePlayerStmt = db.query(
   `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, col = ?, row = ?, station_id = ?, riding_to = ?, aboard = ?, sold_designs = ?, last_name_change_at = ?, stamp_order_json = ?, cancelled_order_json = ?, cassette_autoplay = ?, last_seen_at = ?
    WHERE id = ?`
 );
+const addPlayerPlaytimeStmt = db.query(
+  "UPDATE players SET playtime_ms = playtime_ms + ? WHERE id = ?"
+);
 const upsertStationStmt = db.query(
   `INSERT INTO stations (id, name, owner, status, build_ends_at, last_owner_visit_at, burning) VALUES (?, ?, ?, ?, ?, ?, ?)
    ON CONFLICT(id) DO UPDATE SET name = excluded.name, owner = excluded.owner, status = excluded.status, build_ends_at = excluded.build_ends_at, last_owner_visit_at = excluded.last_owner_visit_at, burning = excluded.burning`
@@ -1442,7 +1449,31 @@ const updatePlayerSessionIdStmt = db.query("UPDATE players SET session_id = ? WH
 const players = new Map<string, Player>(); // by stable player id (connected/known this run)
 const people = new Map<string, Person>(); // by player id (connected sockets only)
 const socketsByPlayer = new Map<string, Set<string>>();
+const activePlaySince = new Map<string, number>(); // player id -> start of unflushed online span
 const playerRoom = (id: string) => `player:${id}`;
+
+function flushPlaySession(playerId: string, now = Date.now()): void {
+  const startedAt = activePlaySince.get(playerId);
+  if (startedAt === undefined) return;
+  activePlaySince.delete(playerId);
+  const elapsed = Math.max(0, Math.floor(now - startedAt));
+  if (elapsed <= 0) return;
+  addPlayerPlaytimeStmt.run(elapsed, playerId);
+  const p = players.get(playerId);
+  if (p) p.playtimeMs = Math.max(0, Number(p.playtimeMs) || 0) + elapsed;
+}
+
+function flushActivePlaytime(now = Date.now()): void {
+  if (activePlaySince.size === 0) return;
+  for (const [playerId, startedAt] of activePlaySince) {
+    const elapsed = Math.max(0, Math.floor(now - startedAt));
+    if (elapsed < 60_000) continue;
+    addPlayerPlaytimeStmt.run(elapsed, playerId);
+    const p = players.get(playerId);
+    if (p) p.playtimeMs = Math.max(0, Number(p.playtimeMs) || 0) + elapsed;
+    activePlaySince.set(playerId, now);
+  }
+}
 
 function parseCancelTransform(raw: string | null | undefined): CancelTransform | null {
   if (!raw) return null;
@@ -2279,6 +2310,7 @@ function playerFromRow(row: PlayerRow): Player {
     stampOrder: parseIdList(row.stamp_order_json),
     cancelledOrder: parseIdList(row.cancelled_order_json),
     cassetteAutoplay: !!row.cassette_autoplay,
+    playtimeMs: Math.max(0, Number(row.playtime_ms) || 0),
   };
 }
 
@@ -2317,6 +2349,7 @@ function createPlayer(sessionId: string | null): Player {
     stampOrder: [],
     cancelledOrder: [],
     cassetteAutoplay: false,
+    playtimeMs: 0,
   };
   const now = gameNow();
   insertPlayerStmt.run(
@@ -3425,6 +3458,377 @@ async function handlePasskeyLoginVerify(
   );
 }
 
+function promEscapeLabel(value: string): string {
+  return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+}
+
+function promNumber(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  const rounded = Math.round(value * 1_000_000) / 1_000_000;
+  return String(rounded);
+}
+
+type PromSample = { labels?: Record<string, string>; value: number };
+
+function promMetric(
+  name: string,
+  help: string,
+  type: "gauge" | "counter",
+  samples: PromSample[]
+): string {
+  const lines = [`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`];
+  for (const sample of samples) {
+    const labels = sample.labels
+      ? `{${Object.entries(sample.labels)
+          .map(([key, value]) => `${key}="${promEscapeLabel(value)}"`)
+          .join(",")}}`
+      : "";
+    lines.push(`${name}${labels} ${promNumber(sample.value)}`);
+  }
+  return lines.join("\n");
+}
+
+function scalarQuery(sql: string, ...params: any[]): number {
+  const row = db.query(sql).get(...params) as Record<string, unknown> | null;
+  if (!row) return 0;
+  const value = Object.values(row)[0];
+  return Number(value) || 0;
+}
+
+function renderPrometheusMetrics(): string {
+  const nowMs = Date.now();
+  const nowGame = gameNow();
+  const totalPlayers = scalarQuery("SELECT COUNT(*) AS c FROM players");
+  const active24h = scalarQuery(
+    "SELECT COUNT(*) AS c FROM players WHERE last_seen_at >= ?",
+    nowGame - DAY_MS
+  );
+  const active7d = scalarQuery(
+    "SELECT COUNT(*) AS c FROM players WHERE last_seen_at >= ?",
+    nowGame - 7 * DAY_MS
+  );
+  const passkeyAccounts = scalarQuery(
+    "SELECT COUNT(DISTINCT player_id) AS c FROM passkey_credentials"
+  );
+  const passkeyCredentials = scalarQuery("SELECT COUNT(*) AS c FROM passkey_credentials");
+
+  let activePlayMs = 0;
+  for (const startedAt of activePlaySince.values()) {
+    activePlayMs += Math.max(0, nowMs - startedAt);
+  }
+  const persistedPlayMs = scalarQuery(
+    "SELECT COALESCE(SUM(playtime_ms), 0) AS total FROM players"
+  );
+  const totalPlaytimeMs = persistedPlayMs + activePlayMs;
+  const averagePlaytimeSeconds = totalPlayers > 0 ? totalPlaytimeMs / 1000 / totalPlayers : 0;
+
+  const totalPostcards = scalarQuery("SELECT COUNT(*) AS c FROM letters");
+  const postcardStatuses = db
+    .query("SELECT status, COUNT(*) AS c FROM letters GROUP BY status ORDER BY status")
+    .all() as { status: string; c: number }[];
+
+  const stampsInventory = scalarQuery(
+    "SELECT COALESCE(SUM(count), 0) AS total FROM player_stamps"
+  );
+  const stampsCollectibles = scalarQuery(
+    "SELECT COUNT(*) AS c FROM player_cancelled_stamps"
+  );
+  const stampsTotal = stampsInventory + stampsCollectibles;
+  const stampsCatalog = POSTAGE.stamps.length;
+  const playerPostageDesigns = scalarQuery(
+    "SELECT COUNT(*) AS c FROM postage_designs"
+  );
+
+  const galleryEntriesTotal = scalarQuery("SELECT COUNT(*) AS c FROM gallery_entries");
+  const galleryEntriesActive = scalarQuery(
+    "SELECT COUNT(*) AS c FROM gallery_entries WHERE status = 'displayed' AND expires_at > ?",
+    nowGame
+  );
+  const clubhousePostsTotal = scalarQuery("SELECT COUNT(*) AS c FROM clubhouse_posts");
+  const clubhousePostsActive = scalarQuery(
+    "SELECT COUNT(*) AS c FROM clubhouse_posts WHERE status = 'active' AND expires_at > ?",
+    nowGame
+  );
+  const claimedNames = scalarQuery("SELECT COUNT(*) AS c FROM claimed_names");
+  const ownedStations = scalarQuery(
+    "SELECT COUNT(*) AS c FROM stations WHERE owner IS NOT NULL AND owner != 'GM'"
+  );
+
+  const balances = db
+    .query(
+      `SELECT COALESCE(SUM(crystals), 0) AS crystals,
+              COALESCE(SUM(rp), 0) AS rp,
+              COALESCE(SUM(tickets), 0) AS tickets,
+              COALESCE(SUM(postcards), 0) AS postcards
+       FROM players`
+    )
+    .get() as {
+    crystals: number;
+    rp: number;
+    tickets: number;
+    postcards: number;
+  };
+
+  const paid = db
+    .query(
+      `SELECT COUNT(*) AS count,
+              COUNT(DISTINCT player_id) AS payers,
+              COALESCE(SUM(crystals), 0) AS crystals
+       FROM btcpay_invoices
+       WHERE credited_at IS NOT NULL`
+    )
+    .get() as { count: number; payers: number; crystals: number };
+  const pendingPayments = scalarQuery(
+    "SELECT COUNT(*) AS c FROM btcpay_invoices WHERE credited_at IS NULL AND status IN ('New', 'Processing')"
+  );
+  const uncreditedInvoices = scalarQuery(
+    "SELECT COUNT(*) AS c FROM btcpay_invoices WHERE credited_at IS NULL AND status IN ('Expired', 'Invalid')"
+  );
+  const incomeRows = db
+    .query(
+      `SELECT currency, COALESCE(SUM(CAST(amount AS REAL)), 0) AS income
+       FROM btcpay_invoices
+       WHERE credited_at IS NOT NULL
+       GROUP BY currency
+       ORDER BY currency`
+    )
+    .all() as { currency: string; income: number }[];
+  const paymentPackRows = db
+    .query(
+      `SELECT pack_id, COUNT(*) AS count
+       FROM btcpay_invoices
+       WHERE credited_at IS NOT NULL
+       GROUP BY pack_id
+       ORDER BY pack_id`
+    )
+    .all() as { pack_id: string; count: number }[];
+
+  const paidCount = Number(paid?.count) || 0;
+  const payingPlayers = Number(paid?.payers) || 0;
+  const crystalsSold = Number(paid?.crystals) || 0;
+  const conversionRate = totalPlayers > 0 ? payingPlayers / totalPlayers : 0;
+
+  const blocks = [
+    promMetric(
+      "crystal_express_players_online",
+      "Number of distinct players currently connected.",
+      "gauge",
+      [{ value: people.size }]
+    ),
+    promMetric(
+      "crystal_express_players_total",
+      "Total player accounts created.",
+      "gauge",
+      [{ value: totalPlayers }]
+    ),
+    promMetric(
+      "crystal_express_players_active_24h",
+      "Player accounts seen in the last 24 game hours.",
+      "gauge",
+      [{ value: active24h }]
+    ),
+    promMetric(
+      "crystal_express_players_active_7d",
+      "Player accounts seen in the last 7 game days.",
+      "gauge",
+      [{ value: active7d }]
+    ),
+    promMetric(
+      "crystal_express_passkey_accounts",
+      "Player accounts with at least one passkey credential.",
+      "gauge",
+      [{ value: passkeyAccounts }]
+    ),
+    promMetric(
+      "crystal_express_passkey_credentials",
+      "Total registered passkey credentials.",
+      "gauge",
+      [{ value: passkeyCredentials }]
+    ),
+    promMetric(
+      "crystal_express_playtime_seconds_total",
+      "Total connected playtime across all players, including active sessions.",
+      "gauge",
+      [{ value: totalPlaytimeMs / 1000 }]
+    ),
+    promMetric(
+      "crystal_express_average_playtime_seconds",
+      "Average connected playtime per player account in seconds.",
+      "gauge",
+      [{ value: averagePlaytimeSeconds }]
+    ),
+    promMetric(
+      "crystal_express_postcards_total",
+      "Total postcard records created across all statuses.",
+      "gauge",
+      [{ value: totalPostcards }]
+    ),
+    promMetric(
+      "crystal_express_postcards_by_status",
+      "Postcard records grouped by lifecycle status.",
+      "gauge",
+      postcardStatuses.map((row) => ({
+        labels: { status: row.status },
+        value: Number(row.c) || 0,
+      }))
+    ),
+    promMetric(
+      "crystal_express_stamps_total",
+      "Total stamps currently held by players, including inventory and lifted collectibles.",
+      "gauge",
+      [{ value: stampsTotal }]
+    ),
+    promMetric(
+      "crystal_express_stamps_inventory",
+      "Total stamps in player inventories.",
+      "gauge",
+      [{ value: stampsInventory }]
+    ),
+    promMetric(
+      "crystal_express_stamps_collectibles",
+      "Total lifted cancelled stamps kept as collectibles.",
+      "gauge",
+      [{ value: stampsCollectibles }]
+    ),
+    promMetric(
+      "crystal_express_stamps_catalog",
+      "Total stamp definitions in the live postage catalog.",
+      "gauge",
+      [{ value: stampsCatalog }]
+    ),
+    promMetric(
+      "crystal_express_player_postage_designs_total",
+      "Total player-designed postage stamps sold into circulation.",
+      "counter",
+      [{ value: playerPostageDesigns }]
+    ),
+    promMetric(
+      "crystal_express_gallery_entries_total",
+      "Total Art Gallery postcard submissions.",
+      "gauge",
+      [{ value: galleryEntriesTotal }]
+    ),
+    promMetric(
+      "crystal_express_gallery_entries_active",
+      "Art Gallery postcards currently on display.",
+      "gauge",
+      [{ value: galleryEntriesActive }]
+    ),
+    promMetric(
+      "crystal_express_clubhouse_posts_total",
+      "Total Crystal Clubhouse bulletin board posts.",
+      "gauge",
+      [{ value: clubhousePostsTotal }]
+    ),
+    promMetric(
+      "crystal_express_clubhouse_posts_active",
+      "Bulletin board posts currently active.",
+      "gauge",
+      [{ value: clubhousePostsActive }]
+    ),
+    promMetric(
+      "crystal_express_claimed_names_total",
+      "Total player names claimed in the registry.",
+      "gauge",
+      [{ value: claimedNames }]
+    ),
+    promMetric(
+      "crystal_express_stations_owned",
+      "Stations owned by players.",
+      "gauge",
+      [{ value: ownedStations }]
+    ),
+    promMetric(
+      "crystal_express_crystals_balance_total",
+      "Total crystals held in player balances.",
+      "gauge",
+      [{ value: Number(balances?.crystals) || 0 }]
+    ),
+    promMetric(
+      "crystal_express_rp_balance_total",
+      "Total recycled paper held in player balances.",
+      "gauge",
+      [{ value: Number(balances?.rp) || 0 }]
+    ),
+    promMetric(
+      "crystal_express_tickets_balance_total",
+      "Total train tickets held in player balances.",
+      "gauge",
+      [{ value: Number(balances?.tickets) || 0 }]
+    ),
+    promMetric(
+      "crystal_express_blank_postcards_total",
+      "Total blank postcards held in player inventories.",
+      "gauge",
+      [{ value: Number(balances?.postcards) || 0 }]
+    ),
+    promMetric(
+      "crystal_express_crystal_payments_total",
+      "Count of credited crystal pack payments.",
+      "counter",
+      [{ value: paidCount }]
+    ),
+    promMetric(
+      "crystal_express_crystal_payments_pending",
+      "Count of crystal invoices awaiting payment or confirmation.",
+      "gauge",
+      [{ value: pendingPayments }]
+    ),
+    promMetric(
+      "crystal_express_crystal_payments_uncredited",
+      "Count of expired or invalid crystal invoices without a credit.",
+      "gauge",
+      [{ value: uncreditedInvoices }]
+    ),
+    promMetric(
+      "crystal_express_crystal_payers",
+      "Count of distinct player accounts with at least one credited payment.",
+      "gauge",
+      [{ value: payingPlayers }]
+    ),
+    promMetric(
+      "crystal_express_payment_conversion_rate",
+      "Credited paying accounts divided by total player accounts.",
+      "gauge",
+      [{ value: conversionRate }]
+    ),
+    promMetric(
+      "crystal_express_crystals_sold_total",
+      "Total crystals granted through credited payments.",
+      "counter",
+      [{ value: crystalsSold }]
+    ),
+    promMetric(
+      "crystal_express_crystal_payments_by_pack_total",
+      "Credited crystal payments grouped by pack id.",
+      "counter",
+      paymentPackRows.map((row) => ({
+        labels: { pack: row.pack_id },
+        value: Number(row.count) || 0,
+      }))
+    ),
+    promMetric(
+      "crystal_express_income_total",
+      "Total credited payment income grouped by currency.",
+      "counter",
+      incomeRows.map((row) => ({
+        labels: { currency: row.currency },
+        value: Number(row.income) || 0,
+      }))
+    ),
+    promMetric(
+      "crystal_express_average_income_per_payer",
+      "Credited income divided by distinct paying accounts, grouped by currency.",
+      "gauge",
+      incomeRows.map((row) => ({
+        labels: { currency: row.currency },
+        value: payingPlayers > 0 ? (Number(row.income) || 0) / payingPlayers : 0,
+      }))
+    ),
+  ];
+  return `${blocks.join("\n")}\n`;
+}
+
 // --- Static file server ---
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -3451,6 +3855,16 @@ const httpServer = createServer(async (req, res) => {
         return sendJson(res, 403, { error: "Origin not allowed" });
       }
     }
+    if (url.pathname === "/metrics" && req.method === "GET") {
+      if (!IS_DEV) return sendJson(res, 404, { error: "Not found" });
+      res.writeHead(200, {
+        "content-type": "text/plain; version=0.0.4; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end(renderPrometheusMetrics());
+      return;
+    }
+
     if (url.pathname === "/api/packs" && req.method === "GET") {
       return sendJson(res, 200, {
         packs: Object.values(CRYSTAL_PACKS).map((p) => ({
@@ -3759,6 +4173,7 @@ io.on("connection", (socket) => {
     socketsByPlayer.set(player.id, socketSet);
   }
   socketSet.add(socket.id);
+  if (socketSet.size === 1) activePlaySince.set(player.id, Date.now());
   socket.join(playerRoom(player.id));
 
   if (!people.has(player.id)) {
@@ -4794,6 +5209,7 @@ io.on("connection", (socket) => {
       set.delete(socket.id);
       if (set.size > 0) return;
       socketsByPlayer.delete(pid);
+      flushPlaySession(pid);
     }
     const person = people.get(pid);
     if (person) persistPerson(person);
@@ -4816,6 +5232,7 @@ function canUseMailbox(stationId: number, playerId: string): boolean {
 
 // Persist the train position periodically (precious world state).
 setInterval(saveTrainT, 1000);
+setInterval(() => flushActivePlaytime(), 60_000);
 
 // Finalize gallery postcards whose 7-day grading run has ended, and mail
 // bulletin-board postcards whose 3-day display period has ended.
