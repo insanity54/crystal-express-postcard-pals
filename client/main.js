@@ -822,6 +822,8 @@ function refreshHereUI() {
     hereLocationKey = locKey;
     inboxStationId = null;
     resetPostOfficeMailUI();
+    const hereBody = $("tab-here");
+    if (hereBody) hereBody.scrollTop = 0;
     if (selectedLetterId) closeLetterViewer();
   }
   hidePanels();
@@ -1749,6 +1751,17 @@ $("btnCheckTrash")?.addEventListener("click", () => {
   postOfficeMailLoaded.trash = true;
   setMsg($("trashMsg"), "", "");
   socket.emit("trash:collect");
+});
+
+$("btnPocketTrash")?.addEventListener("click", () => {
+  if (!isAtPostOffice()) {
+    setMsg($("pocketTrashMsg"), "You must be at the Post Office to use the public trash bin", "error");
+    return;
+  }
+  setMsg($("pocketTrashMsg"), "", "");
+  document.querySelector('.tab[data-tab="here"]')?.click();
+  $("btnCheckTrash")?.click();
+  $("trashInbox")?.scrollIntoView({ block: "center" });
 });
 
 $("btnPutOutFire")?.addEventListener("click", () => {
