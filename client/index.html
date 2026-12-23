@@ -55,6 +55,12 @@
             <div class="section-title">Mailbox</div>
             <div id="inbox" class="inbox">Click "Check mailbox" while at this station to view delivered postcards.</div>
             <div id="mailboxMsg" class="msg"></div>
+            <div class="section-title">Public Trash Bin</div>
+            <div class="station-actions">
+              <button id="btnStationTrash" class="btn" type="button">Check Trash Bin</button>
+            </div>
+            <div id="stationTrashInbox" class="inbox"><div class="muted">Trash bin not checked.</div></div>
+            <div id="stationTrashMsg" class="msg"></div>
           </div>
 
           <div id="herePostOfficePanel" style="display:none">
@@ -307,11 +313,6 @@
               </div>
             </div>
           </div>
-          <div class="section-title">Public Trash Bin</div>
-          <div class="station-actions">
-            <button id="btnPocketTrash" class="btn" type="button">Check Trash Bin</button>
-          </div>
-          <div id="pocketTrashMsg" class="msg"></div>
           <div id="pocketGrid" class="pocket-grid"></div>
           <div id="pocketMsg" class="msg"></div>
         </div>

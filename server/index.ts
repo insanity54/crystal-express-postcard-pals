@@ -1900,10 +1900,15 @@ function notifyPoBox(ownerId: string) {
   io.to(playerRoom(ownerId)).emit("pobox:inbox", { letters: inboxForPoBox(ownerId) });
 }
 
+function canUsePublicTrashBin(person: Person | undefined): boolean {
+  if (!person || person.aboard) return false;
+  return person.stationId === POST_OFFICE_ID || !!stationById(person.stationId);
+}
+
 function notifyTrash(letterId: string | null = null) {
   const lettersList = trashLetters();
   for (const person of people.values()) {
-    if (person.aboard || person.stationId !== POST_OFFICE_ID) continue;
+    if (!canUsePublicTrashBin(person)) continue;
     io.to(playerRoom(person.id)).emit("trash:inbox", { letterId, letters: lettersList });
   }
 }
@@ -1945,8 +1950,8 @@ function mailActionAccessError(
 ): string | null {
   if (!person) return "Player not found";
   if (l.status === "trashed") {
-    if (person.aboard || person.stationId !== POST_OFFICE_ID) {
-      return "You must be at the Post Office to use the public trash bin";
+    if (!canUsePublicTrashBin(person)) {
+      return "You must be at a station or the Post Office to use the public trash bin";
     }
     return null;
   }
@@ -5241,8 +5246,8 @@ io.on("connection", (socket) => {
     const p = socketPlayer(socket);
     const person = people.get(p.id);
     if (!person) return socket.emit("error:msg", "Player not found");
-    if (person.aboard || person.stationId !== POST_OFFICE_ID) {
-      return socket.emit("error:msg", "You must be at the Post Office to use the public trash bin");
+    if (!canUsePublicTrashBin(person)) {
+      return socket.emit("error:msg", "You must be at a station or the Post Office to use the public trash bin");
     }
     expireMailboxes();
     socket.emit("trash:inbox", { letters: trashLetters() });

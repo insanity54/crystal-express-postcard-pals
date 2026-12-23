@@ -380,6 +380,20 @@ function isAtPostOffice() {
   return !!(p && postOffice && p.stationId === postOffice.id && !p.aboard);
 }
 
+function isAtStation() {
+  const p = currentPerson();
+  return !!(p && !p.aboard && stations.some((s) => s.id === p.stationId));
+}
+
+function canUseTrashBin() {
+  return isAtStation() || isAtPostOffice();
+}
+
+function setTrashBinMessage(text, type = "") {
+  if ($("trashMsg")) setMsg($("trashMsg"), text, type);
+  if ($("stationTrashMsg")) setMsg($("stationTrashMsg"), text, type);
+}
+
 function isAtGallery() {
   const p = currentPerson();
   return !!(p && galleryLoc && p.stationId === galleryLoc.id && !p.aboard);
@@ -1509,7 +1523,7 @@ socket.on("letter:recycled", ({ letterId, rp }) => {
   setMsg($("letterMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if ($("poBoxMsg") && isAtPostOffice()) setMsg($("poBoxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
-  if ($("trashMsg") && isAtPostOffice()) setMsg($("trashMsg"), `Postcard recycled. RP: ${rp}`, "ok");
+  if (canUseTrashBin()) setTrashBinMessage(`Postcard recycled. RP: ${rp}`, "ok");
   if (
     activeRecycleAnimation?.kind === "letter" &&
     activeRecycleAnimation.letterId === letterId
@@ -1533,7 +1547,7 @@ socket.on("pobox:inbox", ({ letters } = {}) => {
 });
 
 socket.on("trash:inbox", ({ letters } = {}) => {
-  if (!isAtPostOffice() || !postOfficeMailLoaded.trash) return;
+  if (!canUseTrashBin() || !postOfficeMailLoaded.trash) return;
   renderTrashInbox(letters);
 });
 
@@ -1556,7 +1570,7 @@ socket.on("letter:pocketed", ({ letterId, slot }) => {
   setMsg($("letterMsg"), text, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), text, "ok");
   if ($("poBoxMsg") && isAtPostOffice()) setMsg($("poBoxMsg"), text, "ok");
-  if ($("trashMsg") && isAtPostOffice()) setMsg($("trashMsg"), text, "ok");
+  if (canUseTrashBin()) setTrashBinMessage(text, "ok");
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   if (selectedLetterId === letterId) advanceMailboxViewer(letterId);
   refreshMailboxesAtLocation();
@@ -1600,7 +1614,7 @@ socket.on("error:msg", (m) => {
   if ($("idOfficeMsg")) setMsg($("idOfficeMsg"), m, "error");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), m, "error");
   if ($("poBoxMsg")) setMsg($("poBoxMsg"), m, "error");
-  if ($("trashMsg")) setMsg($("trashMsg"), m, "error");
+  setTrashBinMessage(m, "error");
   if ($("clubhouseMsg")) setMsg($("clubhouseMsg"), m, "error");
   if ($("devMsg")) setMsg($("devMsg"), m, "error");
   updateSendState();
@@ -1746,23 +1760,15 @@ $("btnCheckPoBox")?.addEventListener("click", () => {
   socket.emit("pobox:collect");
 });
 
-$("btnCheckTrash")?.addEventListener("click", () => {
-  if (!isAtPostOffice()) return;
+function requestTrashBin() {
+  if (!canUseTrashBin()) return;
   postOfficeMailLoaded.trash = true;
-  setMsg($("trashMsg"), "", "");
+  setTrashBinMessage("", "");
   socket.emit("trash:collect");
-});
+}
 
-$("btnPocketTrash")?.addEventListener("click", () => {
-  if (!isAtPostOffice()) {
-    setMsg($("pocketTrashMsg"), "You must be at the Post Office to use the public trash bin", "error");
-    return;
-  }
-  setMsg($("pocketTrashMsg"), "", "");
-  document.querySelector('.tab[data-tab="here"]')?.click();
-  $("btnCheckTrash")?.click();
-  $("trashInbox")?.scrollIntoView({ block: "center" });
-});
+$("btnCheckTrash")?.addEventListener("click", requestTrashBin);
+$("btnStationTrash")?.addEventListener("click", requestTrashBin);
 
 $("btnPutOutFire")?.addEventListener("click", () => {
   const person = currentPerson();
@@ -2633,12 +2639,9 @@ function renderPoBoxInbox(letters) {
 function renderTrashInbox(letters) {
   postOfficeMailLoaded.trash = true;
   const list = setMailboxList("trash", letters);
-  renderMailListInto(
-    $("trashInbox"),
-    "trash",
-    list,
-    `<div class="muted">The public trash bin is empty.</div>`
-  );
+  const empty = `<div class="muted">The public trash bin is empty.</div>`;
+  renderMailListInto($("trashInbox"), "trash", list, empty);
+  renderMailListInto($("stationTrashInbox"), "trash", list, empty);
 }
 
 function resetPostOfficeMailUI() {
@@ -2649,16 +2652,18 @@ function resetPostOfficeMailUI() {
   if (poBox) poBox.innerHTML = `<div class="muted">PO Box not checked.</div>`;
   const trash = $("trashInbox");
   if (trash) trash.innerHTML = `<div class="muted">Trash bin not checked.</div>`;
+  const stationTrash = $("stationTrashInbox");
+  if (stationTrash) stationTrash.innerHTML = `<div class="muted">Trash bin not checked.</div>`;
   if ($("poBoxMsg")) setMsg($("poBoxMsg"), "", "");
-  if ($("trashMsg")) setMsg($("trashMsg"), "", "");
+  setTrashBinMessage("", "");
 }
 
 function refreshMailboxesAtLocation() {
   const person = currentPerson();
   if (!person || person.aboard) return;
+  if (postOfficeMailLoaded.trash && canUseTrashBin()) socket.emit("trash:collect");
   if (isAtPostOffice()) {
     if (postOfficeMailLoaded.pobox) socket.emit("pobox:collect");
-    if (postOfficeMailLoaded.trash) socket.emit("trash:collect");
   } else if (stations.some((s) => s.id === person.stationId)) {
     if (inboxStationId === person.stationId) {
       socket.emit("station:collect", { stationId: person.stationId });
@@ -7144,8 +7149,8 @@ const TRAIN_DIR_VECTORS = {
 };
 const TRAIN_CARS = [
   { kind: "loco", textureKind: "loco", gap: 0 },   // front car
-  { kind: "van", textureKind: "van", gap: 28 },    // loco -> van pivot spacing
-  { kind: "van", textureKind: "van", gap: 28 },    // van -> van pivot spacing
+  { kind: "van", textureKind: "van", gap: 28, horizontalGap: 27 }, // loco -> van pivot spacing
+  { kind: "van", textureKind: "van", gap: 28, horizontalGap: 26 }, // van -> van pivot spacing
 ];
 const TRAIN_TEXTURE_KINDS = [...new Set(TRAIN_CARS.map((car) => car.textureKind))];
 
@@ -7611,11 +7616,19 @@ class MainScene extends Phaser.Scene {
     if (!this.trackPath || this.trainCars.length === 0) return;
     const L = this.trackPath.length;
     let s = this.displayT * L;
+    let frontDir = "e";
     for (let i = 0; i < this.trainCars.length; i++) {
       const car = this.trainCars[i];
-      if (i > 0) s = this.trackPath.backtrack(s, car.gap);
+      if (i > 0) {
+        const gap =
+          (frontDir === "e" || frontDir === "w") && Number.isFinite(car.horizontalGap)
+            ? car.horizontalGap
+            : car.gap;
+        s = this.trackPath.backtrack(s, gap);
+      }
       const p = this.trackPath.pointAt(s);
       const dir = pickTrainDirection(p.dx, p.dy);
+      frontDir = dir;
       car.dir = dir;
       const key = `${car.textureKind}_${dir}`;
       const spr = car.sprite;
