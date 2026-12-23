@@ -123,10 +123,25 @@ body {
   margin-left: 3px;
   vertical-align: -3px;
 }
+.tab .ticket-icon {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
 .btn .ticket-icon {
   width: 14px;
   height: 14px;
   margin: 0;
+}
+.postcard-buy-icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+  margin: 0;
+  vertical-align: middle;
 }
 .crystal-icon {
   display: inline-block;
@@ -925,7 +940,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .postcard-editor-top .section-title { margin-bottom: 0; }
 .postcard-stock-row {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   align-items: center;
   flex-wrap: wrap;
 }
@@ -2902,6 +2917,12 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border-image-slice: 16 40 16 40 fill;
   border-image-width: 8px 15px;
   font-size: 11px;
+}
+.postcard-stock-row .btn.postcard-buy-btn {
+  padding: 0 2px;
+  gap: 2px;
+  border-width: 8px 8px;
+  border-image-width: 8px 8px;
 }
 .btn .rp-icon,
 .btn .crystal-icon {
