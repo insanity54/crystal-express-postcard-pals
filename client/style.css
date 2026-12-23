@@ -303,7 +303,8 @@ body {
   pointer-events: none;
 }
 .tool.undo-tool.redo img { transform: scaleX(-1); }
-.tool.spray-tool { padding: 3px; }
+.tool.spray-tool,
+.tool.eraser-tool { padding: 3px; }
 .tool .tool-img {
   display: block;
   width: 100%;
