@@ -304,7 +304,8 @@ body {
 }
 .tool.undo-tool.redo img { transform: scaleX(-1); }
 .tool.spray-tool,
-.tool.eraser-tool { padding: 3px; }
+.tool.eraser-tool,
+.tool.bucket-tool { padding: 3px; }
 .tool .tool-img {
   display: block;
   width: 100%;
