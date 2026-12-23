@@ -303,9 +303,6 @@ body {
   pointer-events: none;
 }
 .tool.undo-tool.redo img { transform: scaleX(-1); }
-.tool.spray-tool,
-.tool.eraser-tool,
-.tool.bucket-tool { padding: 3px; }
 .tool .tool-img {
   display: block;
   width: 100%;
@@ -2826,6 +2823,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   box-shadow: inset 0 0 0 1px var(--p-yellow), 0 2px 0 rgba(41, 24, 20, 0.28);
 }
 .tool {
+  width: 36px; height: 36px;
+  padding: 0;
   border: 2px solid var(--p-dk-brown);
   border-radius: 6px;
   background-color: var(--p-peach);
