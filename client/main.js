@@ -5977,8 +5977,9 @@ function setPostcardEditorFullscreen(enabled) {
     editor.style.removeProperty("--fullscreen-stage-h");
   }
   if (button) {
-    button.textContent = next ? "Exit Fullscreen" : "Fullscreen";
+    button.textContent = next ? "⤡" : "⛶";
     button.title = next ? "Exit fullscreen zoom" : "Fullscreen zoom";
+    button.setAttribute("aria-label", next ? "Exit fullscreen zoom" : "Fullscreen zoom");
     button.setAttribute("aria-pressed", next ? "true" : "false");
   }
 }

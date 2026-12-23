@@ -918,15 +918,11 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .postcard-buy-section .section-title { margin-bottom: 6px; }
 .postcard-editor-top {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 4px;
   margin-bottom: 8px;
 }
 .postcard-editor-top .section-title { margin-bottom: 0; }
-.postcard-fullscreen-btn { flex: none; }
 .postcard-stock-row {
   display: flex;
   gap: 6px;
@@ -2148,7 +2144,12 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .postcard-editor.editor-fullscreen #postcardShopMsg,
 .postcard-editor.editor-fullscreen #postcardBuySection,
-.postcard-editor.editor-fullscreen #postcardOutOfStock {
+.postcard-editor.editor-fullscreen #postcardOutOfStock,
+.postcard-editor.editor-fullscreen .postcard-editor-top,
+.postcard-editor.editor-fullscreen .postcard-controls,
+.postcard-editor.editor-fullscreen .postcard-hint,
+.postcard-editor.editor-fullscreen .send-row,
+.postcard-editor.editor-fullscreen #letterMsg {
   display: none !important;
 }
 .postcard-editor.editor-fullscreen #postcardEditorBody {
@@ -2157,24 +2158,15 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
-  padding: 10px 12px;
+  padding: 0;
   overflow: auto;
-  background-color: var(--p-white);
-  background-image: linear-gradient(rgba(255, 241, 232, 0.86), rgba(255, 241, 232, 0.86)), url('/assets/ui/parchment.png');
-  background-size: auto, 256px 256px;
-  border: 2px solid var(--p-dk-brown);
-  border-radius: 10px;
-  box-shadow: inset 0 0 0 1px var(--p-tan), 0 3px 0 rgba(41, 24, 20, 0.25);
-}
-.postcard-editor.editor-fullscreen .postcard-editor-top,
-.postcard-editor.editor-fullscreen .paint-toolbar,
-.postcard-editor.editor-fullscreen .postcard-controls,
-.postcard-editor.editor-fullscreen .postcard-hint,
-.postcard-editor.editor-fullscreen .send-row,
-.postcard-editor.editor-fullscreen #letterMsg {
-  flex: 0 0 auto;
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 .postcard-editor.editor-fullscreen .paint-toolbar {
+  flex: 0 0 auto;
   justify-content: center;
   margin-bottom: 4px;
 }
@@ -2183,7 +2175,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   width: 100%;
   max-width: none;
   min-height: 120px;
-  margin: 4px 0;
+  margin: 4px 0 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2196,13 +2188,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   max-height: 100%;
   aspect-ratio: 296 / 206;
 }
-.postcard-editor.editor-fullscreen .postcard-controls { margin: 2px 0 4px; }
-.postcard-editor.editor-fullscreen .postcard-hint {
-  margin-left: auto;
-  margin-right: auto;
-  text-align: center;
-}
-.postcard-editor.editor-fullscreen .send-row { justify-content: center; }
 #tab-letter.postcard-sent .postcard-editor {
   opacity: 0;
   transform: translateY(-18px) scale(0.95);
