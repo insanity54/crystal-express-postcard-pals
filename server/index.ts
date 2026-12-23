@@ -3936,7 +3936,6 @@ const httpServer = createServer(async (req, res) => {
       }
     }
     if (url.pathname === "/metrics" && req.method === "GET") {
-      if (!IS_DEV) return sendJson(res, 404, { error: "Not found" });
       res.writeHead(200, {
         "content-type": "text/plain; version=0.0.4; charset=utf-8",
         "cache-control": "no-store",
