@@ -391,6 +391,14 @@ body {
   background: var(--shape-bg);
 }
 .shape-option-preview.circle { border-radius: 50%; }
+.shape-option-preview.polygon-svg {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  width: 18px;
+  height: 14px;
+  overflow: visible;
+}
 .shape-option-preview.mode-stroke { background: transparent; }
 .shape-option-preview.mode-fill { border-color: transparent; background: var(--shape-fg); }
 .shape-option-preview.mode-both { border-color: var(--shape-fg); background: var(--shape-bg); }
@@ -910,11 +918,15 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .postcard-buy-section .section-title { margin-bottom: 6px; }
 .postcard-editor-top {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 8px;
 }
 .postcard-editor-top .section-title { margin-bottom: 0; }
+.postcard-fullscreen-btn { flex: none; }
 .postcard-stock-row {
   display: flex;
   gap: 6px;
@@ -2117,6 +2129,80 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   transform-origin: 50% 28%;
   transition: opacity 0.28s ease, transform 0.34s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 0s;
 }
+.postcard-editor.editor-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  background-color: var(--p-peach);
+  background-image: linear-gradient(rgba(255, 204, 170, 0.92), rgba(255, 204, 170, 0.92)), url('/assets/ui/parchment.png');
+  background-size: auto, 256px 256px;
+  image-rendering: pixelated;
+}
+.postcard-editor.editor-fullscreen #postcardShopMsg,
+.postcard-editor.editor-fullscreen #postcardBuySection,
+.postcard-editor.editor-fullscreen #postcardOutOfStock {
+  display: none !important;
+}
+.postcard-editor.editor-fullscreen #postcardEditorBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 10px 12px;
+  overflow: auto;
+  background-color: var(--p-white);
+  background-image: linear-gradient(rgba(255, 241, 232, 0.86), rgba(255, 241, 232, 0.86)), url('/assets/ui/parchment.png');
+  background-size: auto, 256px 256px;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 3px 0 rgba(41, 24, 20, 0.25);
+}
+.postcard-editor.editor-fullscreen .postcard-editor-top,
+.postcard-editor.editor-fullscreen .paint-toolbar,
+.postcard-editor.editor-fullscreen .postcard-controls,
+.postcard-editor.editor-fullscreen .postcard-hint,
+.postcard-editor.editor-fullscreen .send-row,
+.postcard-editor.editor-fullscreen #letterMsg {
+  flex: 0 0 auto;
+}
+.postcard-editor.editor-fullscreen .paint-toolbar {
+  justify-content: center;
+  margin-bottom: 4px;
+}
+.postcard-editor.editor-fullscreen .postcard-stage {
+  flex: 1 1 0;
+  width: 100%;
+  max-width: none;
+  min-height: 120px;
+  margin: 4px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.postcard-editor.editor-fullscreen .postcard-3d {
+  flex: 0 0 auto;
+  width: var(--fullscreen-stage-w, min(100%, 592px));
+  height: var(--fullscreen-stage-h, auto);
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 296 / 206;
+}
+.postcard-editor.editor-fullscreen .postcard-controls { margin: 2px 0 4px; }
+.postcard-editor.editor-fullscreen .postcard-hint {
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+.postcard-editor.editor-fullscreen .send-row { justify-content: center; }
 #tab-letter.postcard-sent .postcard-editor {
   opacity: 0;
   transform: translateY(-18px) scale(0.95);

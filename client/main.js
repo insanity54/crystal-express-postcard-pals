@@ -112,6 +112,8 @@ const mailboxLists = {
 };
 let postage = { rarities: [], stamps: [], packs: [] };
 let postcardRotation = 0;
+let postcardEditorFullscreen = false;
+let postcardFullscreenResizeObserver = null;
 let affixedStampId = null;
 let postcardStampStack = [];
 let postcardCancels = [];
@@ -857,7 +859,10 @@ function refreshHereUI() {
 // ---------- Tabs ----------
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
-    if (btn.dataset.tab !== "letter") dismissPostcardSentState();
+    if (btn.dataset.tab !== "letter") {
+      dismissPostcardSentState();
+      exitPostcardEditorFullscreen();
+    }
     if (btn.dataset.tab !== "here" && selectedGalleryEntryId) closeGalleryPostcardModal();
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
@@ -5704,6 +5709,8 @@ function setPostcardRotation(deg, animate = true) {
 
 function resetPostcard(keepMessage = false) {
   cancelActiveTextEdit();
+  resetDrawingToolState();
+  if (postcardEditorFullscreen) setPostcardEditorFullscreen(false);
   affixedStampId = null;
   postcardStampStack = [];
   postcardCancels = [];
@@ -5786,6 +5793,7 @@ function dismissPostcardSentState({ resetEditor = true } = {}) {
 }
 
 function showPostcardSentAnimation(message) {
+  if (postcardEditorFullscreen) setPostcardEditorFullscreen(false);
   const tabBody = $("tab-letter");
   const overlay = $("postcardSentOverlay");
   const postcardTab = document.querySelector('.tab[data-tab="letter"]');
@@ -5839,6 +5847,9 @@ function restorePostcardEditor() {
 }
 
 async function composePostcardImage() {
+  if (activeTextEdit) commitActiveTextEdit();
+  if (polygonDraft) finishPolygonDraft();
+  if (spraySession) finishSprayStroke(true);
   if (!POSTCARD_FRAME.complete || !POSTCARD_FRAME.naturalWidth) {
     await new Promise((resolve) => {
       if (POSTCARD_FRAME.complete) return resolve();
@@ -5914,14 +5925,87 @@ async function composePostcardImage() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (stampLiftAnim) return;
-    if (stampModalOpen) closeStampModal();
+    if (stampModalOpen) {
+      closeStampModal();
+      return;
+    }
+    if (activeTextEdit) return;
+    if (cancelPolygonDraft()) return;
+    exitPostcardEditorFullscreen();
   });
   setPostcardRotation(0, false);
 })();
 
+// Fullscreen zoom for the postcard editor.
+function fitPostcardEditorFullscreen() {
+  if (!postcardEditorFullscreen) return;
+  const editor = $("postcardEditor");
+  const stage = $("postcardStage");
+  if (!editor || !stage) return;
+  const rect = stage.getBoundingClientRect();
+  const availW = Math.max(1, rect.width - 8);
+  const availH = Math.max(1, rect.height - 8);
+  const scale = Math.min(availW / 296, availH / 206);
+  let width = Math.floor(296 * scale);
+  let height = Math.round((width * 206) / 296);
+  if (height > availH) {
+    height = Math.floor(availH);
+    width = Math.round((height * 296) / 206);
+  }
+  width = Math.max(148, width);
+  height = Math.max(103, height);
+  editor.style.setProperty("--fullscreen-stage-w", `${width}px`);
+  editor.style.setProperty("--fullscreen-stage-h", `${height}px`);
+}
+
+function setPostcardEditorFullscreen(enabled) {
+  const editor = $("postcardEditor");
+  const button = $("btnPostcardFullscreen");
+  const next = !!enabled;
+  if (!editor || postcardEditorFullscreen === next) return;
+  if (next) {
+    if (activeTextEdit) commitActiveTextEdit();
+    if (spraySession) finishSprayStroke(true);
+  }
+  postcardEditorFullscreen = next;
+  editor.classList.toggle("editor-fullscreen", next);
+  if (next) {
+    fitPostcardEditorFullscreen();
+    requestAnimationFrame(fitPostcardEditorFullscreen);
+  } else {
+    editor.style.removeProperty("--fullscreen-stage-w");
+    editor.style.removeProperty("--fullscreen-stage-h");
+  }
+  if (button) {
+    button.textContent = next ? "Exit Fullscreen" : "Fullscreen";
+    button.title = next ? "Exit fullscreen zoom" : "Fullscreen zoom";
+    button.setAttribute("aria-pressed", next ? "true" : "false");
+  }
+}
+
+function exitPostcardEditorFullscreen() {
+  if (!postcardEditorFullscreen) return false;
+  setPostcardEditorFullscreen(false);
+  return true;
+}
+
+$("btnPostcardFullscreen")?.addEventListener("click", () => {
+  setPostcardEditorFullscreen(!postcardEditorFullscreen);
+});
+if (typeof ResizeObserver !== "undefined") {
+  const stage = $("postcardStage");
+  if (stage) {
+    postcardFullscreenResizeObserver = new ResizeObserver(() => fitPostcardEditorFullscreen());
+    postcardFullscreenResizeObserver.observe(stage);
+  }
+}
+window.addEventListener("resize", () => {
+  if (postcardEditorFullscreen) fitPostcardEditorFullscreen();
+});
+
 // ---------- Drawing (MSPaint-like basic) ----------
 const canvas = $("drawCanvas");
-const ctx = canvas.getContext("2d");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
 let tool = "pencil";
 let drawing = false;
 let startX = 0, startY = 0;
@@ -5935,11 +6019,18 @@ let bgColor = "#fff1e8";
 let brushSize = 3;
 let rectShapeMode = "stroke";
 let ellipseShapeMode = "stroke";
+let polygonShapeMode = "stroke";
 let drawPrimaryColor = fgColor;
 let drawSecondaryColor = bgColor;
 let drawShapeMode = "stroke";
 let textDrag = null;
 let activeTextEdit = null;
+let polygonDraft = null;
+let polygonLastPointer = null;
+let spraySession = null;
+let activeFreehandImage = null;
+let lastFreehandPoint = null;
+ctx.imageSmoothingEnabled = false;
 
 // PICO-8 Secret Palette (policy: only these colors allowed)
 const palette = [
@@ -5959,6 +6050,11 @@ const SHAPE_CONTEXT_OPTIONS = {
     { mode: "stroke", label: "stroke only", title: "Circle with foreground stroke only" },
     { mode: "both", label: "stroke & fill", title: "Circle filled with background and stroked with foreground" },
     { mode: "fill", label: "fill only", title: "Circle filled with the drawing color" },
+  ],
+  polygon: [
+    { mode: "stroke", label: "stroke only", title: "Polygon with foreground stroke only" },
+    { mode: "both", label: "stroke & fill", title: "Polygon filled with background and stroked with foreground" },
+    { mode: "fill", label: "fill only", title: "Polygon filled with the drawing color" },
   ],
 };
 
@@ -5995,7 +6091,8 @@ function renderShapeContextOptions() {
     container.appendChild(eraseBtn);
     return;
   }
-  const shape = tool === "rect" ? "rect" : tool === "ellipse" ? "ellipse" : null;
+  const shape =
+    tool === "rect" ? "rect" : tool === "ellipse" ? "ellipse" : tool === "polygon" ? "polygon" : null;
   if (!shape) {
     container.classList.add("shape-context-empty");
     container.setAttribute("aria-hidden", "true");
@@ -6004,11 +6101,12 @@ function renderShapeContextOptions() {
   }
   container.classList.remove("shape-context-empty");
   container.removeAttribute("aria-hidden");
-  const currentMode = shape === "rect" ? rectShapeMode : ellipseShapeMode;
+  const currentMode =
+    shape === "rect" ? rectShapeMode : shape === "ellipse" ? ellipseShapeMode : polygonShapeMode;
   container.innerHTML = "";
   const label = document.createElement("span");
   label.className = "shape-context-label";
-  label.textContent = shape === "rect" ? "Box" : "Circle";
+  label.textContent = shape === "rect" ? "Box" : shape === "ellipse" ? "Circle" : "Polygon";
   container.appendChild(label);
   for (const opt of SHAPE_CONTEXT_OPTIONS[shape]) {
     const btn = document.createElement("button");
@@ -6018,15 +6116,39 @@ function renderShapeContextOptions() {
     btn.title = opt.title;
     btn.style.setProperty("--shape-fg", fgColor);
     btn.style.setProperty("--shape-bg", bgColor);
-    const preview = document.createElement("span");
-    preview.className = `shape-option-preview${shape === "ellipse" ? " circle" : ""} mode-${opt.mode}`;
-    preview.setAttribute("aria-hidden", "true");
+    let preview;
+    if (shape === "polygon") {
+      preview = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      preview.setAttribute("viewBox", "0 0 20 15");
+      preview.setAttribute("class", "shape-option-preview polygon-svg");
+      preview.setAttribute("aria-hidden", "true");
+      const poly = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+      poly.setAttribute("points", "10,1 18,4.5 16,13.5 4,13.5 2,4.5");
+      poly.setAttribute("stroke-width", "2");
+      poly.setAttribute("stroke-linejoin", "miter");
+      if (opt.mode === "fill") {
+        poly.setAttribute("fill", fgColor);
+        poly.setAttribute("stroke", "none");
+      } else if (opt.mode === "both") {
+        poly.setAttribute("fill", bgColor);
+        poly.setAttribute("stroke", fgColor);
+      } else {
+        poly.setAttribute("fill", "none");
+        poly.setAttribute("stroke", fgColor);
+      }
+      preview.appendChild(poly);
+    } else {
+      preview = document.createElement("span");
+      preview.className = `shape-option-preview${shape === "ellipse" ? " circle" : ""} mode-${opt.mode}`;
+      preview.setAttribute("aria-hidden", "true");
+    }
     const text = document.createElement("span");
     text.textContent = opt.label;
     btn.append(preview, text);
     btn.addEventListener("click", () => {
       if (shape === "rect") rectShapeMode = opt.mode;
-      else ellipseShapeMode = opt.mode;
+      else if (shape === "ellipse") ellipseShapeMode = opt.mode;
+      else polygonShapeMode = opt.mode;
       renderShapeContextOptions();
     });
     container.appendChild(btn);
@@ -6093,6 +6215,7 @@ canvas.addEventListener("contextmenu", (e) => {
 
 function clearCanvas() {
   ctx.save();
+  ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = "#fff1e8"; // PICO-8 white
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.restore();
@@ -6139,6 +6262,10 @@ function commitUndoAction(before) {
 }
 
 function toggleUndo() {
+  if (polygonDraft) {
+    cancelPolygonDraft();
+    return;
+  }
   if (!undoBefore || !undoAfter) return;
   if (!undoShowingBefore) {
     ctx.putImageData(undoBefore, 0, 0);
@@ -6155,6 +6282,8 @@ document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (isPostcardGradeLocked()) return;
     if (activeTextEdit) commitActiveTextEdit();
+    if (polygonDraft) finishPolygonDraft();
+    if (spraySession) finishSprayStroke(true);
     document.querySelectorAll(".tool[data-tool]").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     tool = btn.dataset.tool;
@@ -6219,55 +6348,230 @@ function getPixel(data, w, x, y) {
   return [data[i], data[i+1], data[i+2], data[i+3]];
 }
 function colorsMatch(a,b) { return a[0]===b[0] && a[1]===b[1] && a[2]===b[2] && a[3]===b[3]; }
-function hexToRgba(hex) {
+function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16);
-  return [(n>>16)&255, (n>>8)&255, n&255, 255];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function hexToRgba(hex) {
+  const [r, g, b] = hexToRgb(hex);
+  return [r, g, b, 255];
 }
 
-function drawRectShape(x1, y1, x2, y2, mode, primary, secondary) {
-  const x = Math.min(x1, x2);
-  const y = Math.min(y1, y2);
-  const w = Math.abs(x2 - x1);
-  const h = Math.abs(y2 - y1);
-  ctx.save();
-  ctx.lineWidth = brushSize;
-  if (mode === "fill") {
-    ctx.fillStyle = primary;
-    ctx.fillRect(x, y, w, h);
-  } else if (mode === "both") {
-    ctx.fillStyle = secondary;
-    ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = primary;
-    ctx.strokeRect(x, y, w, h);
-  } else {
-    ctx.strokeStyle = primary;
-    ctx.strokeRect(x, y, w, h);
-  }
-  ctx.restore();
+// All raster drawing is done pixel-by-pixel with integer coordinates so no
+// anti-aliased fringe is left around strokes, shapes, polygons or text.
+function setPixelRgb(data, w, h, x, y, rgb) {
+  const px = Math.round(x);
+  const py = Math.round(y);
+  if (px < 0 || py < 0 || px >= w || py >= h) return;
+  const i = (py * w + px) * 4;
+  data[i] = rgb[0];
+  data[i + 1] = rgb[1];
+  data[i + 2] = rgb[2];
+  data[i + 3] = 255;
 }
 
-function drawEllipseShape(x1, y1, x2, y2, mode, primary, secondary) {
-  const cx = (x1 + x2) / 2;
-  const cy = (y1 + y2) / 2;
-  const rx = Math.abs(x2 - x1) / 2;
-  const ry = Math.abs(y2 - y1) / 2;
-  ctx.save();
-  ctx.lineWidth = brushSize;
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, Math.PI * 2);
-  if (mode === "fill") {
-    ctx.fillStyle = primary;
-    ctx.fill();
-  } else if (mode === "both") {
-    ctx.fillStyle = secondary;
-    ctx.fill();
-    ctx.strokeStyle = primary;
-    ctx.stroke();
+const brushOffsetCache = new Map();
+function getBrushOffsets(size) {
+  const n = Math.max(1, Math.min(64, Math.round(Number(size) || 1)));
+  if (brushOffsetCache.has(n)) return brushOffsetCache.get(n);
+  const offsets = [];
+  if (n === 1) {
+    offsets.push([0, 0]);
   } else {
-    ctx.strokeStyle = primary;
-    ctx.stroke();
+    const lo = -Math.floor(n / 2);
+    const hi = lo + n - 1;
+    const center = n % 2 === 0 ? -0.5 : 0;
+    const radius = (n - 0.5) / 2;
+    const r2 = radius * radius + 1e-9;
+    for (let dy = lo; dy <= hi; dy++) {
+      for (let dx = lo; dx <= hi; dx++) {
+        const cx = dx - center;
+        const cy = dy - center;
+        if (cx * cx + cy * cy <= r2) offsets.push([dx, dy]);
+      }
+    }
   }
-  ctx.restore();
+  brushOffsetCache.set(n, offsets);
+  return offsets;
+}
+
+function stampBrushAt(data, w, h, x, y, offsets, rgb) {
+  for (const [dx, dy] of offsets) setPixelRgb(data, w, h, x + dx, y + dy, rgb);
+}
+
+function drawPixelLine(data, w, h, x1, y1, x2, y2, offsets, rgb) {
+  let x = x1;
+  let y = y1;
+  const dx = Math.abs(x2 - x1);
+  const sx = x1 < x2 ? 1 : -1;
+  const dy = -Math.abs(y2 - y1);
+  const sy = y1 < y2 ? 1 : -1;
+  let err = dx + dy;
+  while (true) {
+    stampBrushAt(data, w, h, x, y, offsets, rgb);
+    if (x === x2 && y === y2) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y += sy;
+    }
+  }
+}
+
+function fillPixelRect(data, w, h, x0, y0, x1, y1, rgb) {
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) setPixelRgb(data, w, h, x, y, rgb);
+  }
+}
+
+function strokePixelRect(data, w, h, x0, y0, x1, y1, offsets, rgb) {
+  drawPixelLine(data, w, h, x0, y0, x1, y0, offsets, rgb);
+  drawPixelLine(data, w, h, x0, y1, x1, y1, offsets, rgb);
+  drawPixelLine(data, w, h, x0, y0, x0, y1, offsets, rgb);
+  drawPixelLine(data, w, h, x1, y0, x1, y1, offsets, rgb);
+}
+
+function drawPixelRectShape(data, w, h, x1, y1, x2, y2, mode, primaryRgb, secondaryRgb, size) {
+  const x0 = Math.min(x1, x2);
+  const xE = Math.max(x1, x2);
+  const y0 = Math.min(y1, y2);
+  const yE = Math.max(y1, y2);
+  const offsets = getBrushOffsets(size);
+  if (mode === "fill") {
+    fillPixelRect(data, w, h, x0, y0, xE, yE, primaryRgb);
+  } else if (mode === "both") {
+    fillPixelRect(data, w, h, x0, y0, xE, yE, secondaryRgb);
+    strokePixelRect(data, w, h, x0, y0, xE, yE, offsets, primaryRgb);
+  } else {
+    strokePixelRect(data, w, h, x0, y0, xE, yE, offsets, primaryRgb);
+  }
+}
+
+function drawPixelEllipseShape(data, w, h, x1, y1, x2, y2, mode, primaryRgb, secondaryRgb, size) {
+  const xMin = Math.min(x1, x2);
+  const xMax = Math.max(x1, x2);
+  const yMin = Math.min(y1, y2);
+  const yMax = Math.max(y1, y2);
+  const cx = (xMin + xMax) / 2;
+  const cy = (yMin + yMax) / 2;
+  const rx = (xMax - xMin) / 2;
+  const ry = (yMax - yMin) / 2;
+  const inside = (x, y) => {
+    if (x < xMin || x > xMax || y < yMin || y > yMax) return false;
+    if (rx === 0 && ry === 0) return x === xMin && y === yMin;
+    if (rx === 0) return x === xMin;
+    if (ry === 0) return y === yMin;
+    const dx = (x - cx) / rx;
+    const dy = (y - cy) / ry;
+    return dx * dx + dy * dy <= 1 + 1e-9;
+  };
+  if (mode === "fill") {
+    for (let y = yMin; y <= yMax; y++) {
+      for (let x = xMin; x <= xMax; x++) {
+        if (inside(x, y)) setPixelRgb(data, w, h, x, y, primaryRgb);
+      }
+    }
+    return;
+  }
+  if (mode === "both") {
+    for (let y = yMin; y <= yMax; y++) {
+      for (let x = xMin; x <= xMax; x++) {
+        if (inside(x, y)) setPixelRgb(data, w, h, x, y, secondaryRgb);
+      }
+    }
+  }
+  const offsets = getBrushOffsets(size);
+  for (let y = yMin; y <= yMax; y++) {
+    for (let x = xMin; x <= xMax; x++) {
+      if (!inside(x, y)) continue;
+      const edge = !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
+      if (edge) stampBrushAt(data, w, h, x, y, offsets, primaryRgb);
+    }
+  }
+}
+
+function fillPolygonPixels(data, w, h, points, rgb) {
+  if (!points.length) return;
+  if (points.length === 1) {
+    setPixelRgb(data, w, h, points[0].x, points[0].y, rgb);
+    return;
+  }
+  if (points.length === 2) {
+    drawPixelLine(data, w, h, points[0].x, points[0].y, points[1].x, points[1].y, getBrushOffsets(1), rgb);
+    return;
+  }
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  for (let y = minY; y <= maxY; y++) {
+    const yc = y + 0.5;
+    const xs = [];
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      if ((a.y <= yc && b.y > yc) || (b.y <= yc && a.y > yc)) {
+        const t = (yc - a.y) / (b.y - a.y);
+        xs.push(a.x + t * (b.x - a.x));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const startX = Math.ceil(xs[k] - 0.5);
+      const endX = Math.floor(xs[k + 1] - 0.5);
+      for (let x = startX; x <= endX; x++) setPixelRgb(data, w, h, x, y, rgb);
+    }
+  }
+  // Include the 1px boundary so fill-only and fill+stroke reach exact vertices.
+  const onePx = getBrushOffsets(1);
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    drawPixelLine(data, w, h, a.x, a.y, b.x, b.y, onePx, rgb);
+  }
+}
+
+function strokePolygonPixels(data, w, h, points, offsets, rgb) {
+  if (!points.length) return;
+  if (points.length === 1) {
+    stampBrushAt(data, w, h, points[0].x, points[0].y, offsets, rgb);
+    return;
+  }
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    drawPixelLine(data, w, h, a.x, a.y, b.x, b.y, offsets, rgb);
+  }
+}
+
+function drawPixelPolygonShape(data, w, h, points, mode, primaryRgb, secondaryRgb, size) {
+  if (!points.length) return;
+  if (mode === "fill") {
+    fillPolygonPixels(data, w, h, points, primaryRgb);
+  } else if (mode === "both") {
+    fillPolygonPixels(data, w, h, points, secondaryRgb);
+    strokePolygonPixels(data, w, h, points, getBrushOffsets(size), primaryRgb);
+  } else {
+    strokePolygonPixels(data, w, h, points, getBrushOffsets(size), primaryRgb);
+  }
+}
+
+function drawPixelsFromImage(source, drawFn) {
+  const img = ctx.createImageData(source.width, source.height);
+  img.data.set(source.data);
+  drawFn(img.data, img.width, img.height);
+  ctx.putImageData(img, 0, 0);
+}
+
+function renderShapeFromSnapshot(drawFn) {
+  if (!snapshot) return;
+  drawPixelsFromImage(snapshot, drawFn);
 }
 
 function updateTextBoxDraft() {
@@ -6353,19 +6657,37 @@ function drawTextBoxText(text, edit) {
   const padY = 4;
   const maxWidth = Math.max(1, edit.width - padX * 2);
   const lineHeight = Math.max(1, Math.round(edit.fontSize * 1.18));
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(edit.x, edit.y, edit.width, edit.height);
-  ctx.clip();
-  ctx.fillStyle = edit.color;
-  ctx.font = `${edit.fontSize}px Astonpoliz, sans-serif`;
-  ctx.textBaseline = "top";
-  ctx.textAlign = "left";
+  const off = document.createElement("canvas");
+  off.width = canvas.width;
+  off.height = canvas.height;
+  const octx = off.getContext("2d");
+  if (!octx) return;
+  octx.imageSmoothingEnabled = false;
+  octx.save();
+  octx.beginPath();
+  octx.rect(edit.x, edit.y, edit.width, edit.height);
+  octx.clip();
+  octx.fillStyle = edit.color;
+  octx.font = `${edit.fontSize}px Astonpoliz, sans-serif`;
+  octx.textBaseline = "top";
+  octx.textAlign = "left";
   const lines = wrapCanvasText(text, maxWidth);
   lines.forEach((line, idx) => {
-    ctx.fillText(line, edit.x + padX, edit.y + padY + idx * lineHeight);
+    octx.fillText(line, edit.x + padX, edit.y + padY + idx * lineHeight);
   });
-  ctx.restore();
+  octx.restore();
+  const src = octx.getImageData(0, 0, off.width, off.height).data;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const rgb = hexToRgb(edit.color);
+  for (let i = 0; i < src.length; i += 4) {
+    if (src[i + 3] >= 128) {
+      img.data[i] = rgb[0];
+      img.data[i + 1] = rgb[1];
+      img.data[i + 2] = rgb[2];
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 function finishTextBoxDrag(drag) {
@@ -6437,6 +6759,7 @@ textInputEl?.addEventListener("keydown", (e) => {
   if (!activeTextEdit) return;
   if (e.key === "Escape") {
     e.preventDefault();
+    e.stopPropagation();
     cancelActiveTextEdit();
     return;
   }
@@ -6455,26 +6778,180 @@ textInputEl?.addEventListener("scroll", () => {
   textInputEl.scrollTop = 0;
 });
 
+function clampPixelPoint(p) {
+  return {
+    x: Math.max(0, Math.min(canvas.width - 1, Math.floor(p.x))),
+    y: Math.max(0, Math.min(canvas.height - 1, Math.floor(p.y))),
+  };
+}
+
+function pixelPointFromEvent(e) {
+  return clampPixelPoint(posFromEvent(e));
+}
+
+function resetDrawingToolState() {
+  if (spraySession) finishSprayStroke(false);
+  drawing = false;
+  pendingUndoBefore = null;
+  activeFreehandImage = null;
+  lastFreehandPoint = null;
+  polygonDraft = null;
+  polygonLastPointer = null;
+  textDrag = null;
+  snapshot = null;
+}
+
+function sprayBurstAt(session, cx, cy, density = 1) {
+  const radius = session.radius;
+  const count = Math.max(1, Math.round(radius * 0.55 * density));
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = radius * Math.sqrt(Math.random());
+    const x = Math.round(cx + Math.cos(angle) * dist);
+    const y = Math.round(cy + Math.sin(angle) * dist);
+    setPixelRgb(session.img.data, canvas.width, canvas.height, x, y, session.rgb);
+  }
+}
+
+function sprayTick() {
+  const session = spraySession;
+  if (!session) return;
+  const dx = session.x - session.lastX;
+  const dy = session.y - session.lastY;
+  const dist = Math.hypot(dx, dy);
+  if (dist >= 1) {
+    const spacing = Math.max(1.5, session.radius * 0.5);
+    const steps = Math.min(16, Math.max(1, Math.round(dist / spacing)));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      sprayBurstAt(session, session.lastX + dx * t, session.lastY + dy * t, 0.8);
+    }
+    session.lastX = session.x;
+    session.lastY = session.y;
+  }
+  sprayBurstAt(session, session.x, session.y, 1);
+  ctx.putImageData(session.img, 0, 0);
+}
+
+function startSprayStroke(p, colorHex, size) {
+  if (spraySession) finishSprayStroke(true);
+  drawing = true;
+  pendingUndoBefore = captureCanvas();
+  const session = {
+    img: captureCanvas(),
+    x: p.x,
+    y: p.y,
+    lastX: p.x,
+    lastY: p.y,
+    rgb: hexToRgb(colorHex),
+    radius: Math.max(1.5, Number(size) * 1.5),
+    timer: null,
+  };
+  spraySession = session;
+  sprayBurstAt(session, p.x, p.y, 1);
+  ctx.putImageData(session.img, 0, 0);
+  session.timer = setInterval(sprayTick, 35);
+}
+
+function finishSprayStroke(commit = true) {
+  const session = spraySession;
+  if (!session) return;
+  if (session.timer) clearInterval(session.timer);
+  spraySession = null;
+  drawing = false;
+  if (commit) {
+    sprayBurstAt(session, session.x, session.y, 1);
+    ctx.putImageData(session.img, 0, 0);
+  }
+  const before = pendingUndoBefore;
+  pendingUndoBefore = null;
+  if (commit && before) commitUndoAction(before);
+}
+
+function renderPolygonPreview() {
+  const draft = polygonDraft;
+  if (!draft) return;
+  const rgb = hexToRgb(draft.primary);
+  const offsets = getBrushOffsets(draft.brushSize);
+  drawPixelsFromImage(draft.before, (data, w, h) => {
+    const pts = draft.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      drawPixelLine(data, w, h, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, offsets, rgb);
+    }
+    const last = pts[pts.length - 1];
+    const cursor = polygonLastPointer || last;
+    if (last && cursor) drawPixelLine(data, w, h, last.x, last.y, cursor.x, cursor.y, offsets, rgb);
+  });
+}
+
+function addPolygonPoint(p) {
+  const draft = polygonDraft;
+  if (!draft) return;
+  const pts = draft.points;
+  const last = pts[pts.length - 1];
+  if (!last || last.x !== p.x || last.y !== p.y) pts.push({ x: p.x, y: p.y });
+  polygonLastPointer = { x: p.x, y: p.y };
+  renderPolygonPreview();
+}
+
+function finishPolygonDraft() {
+  const draft = polygonDraft;
+  if (!draft) return;
+  polygonDraft = null;
+  polygonLastPointer = null;
+  const points = [];
+  for (const pt of draft.points) {
+    const prev = points[points.length - 1];
+    if (!prev || prev.x !== pt.x || prev.y !== pt.y) points.push({ x: pt.x, y: pt.y });
+  }
+  if (points.length > 1 && points[0].x === points[points.length - 1].x && points[0].y === points[points.length - 1].y) {
+    points.pop();
+  }
+  const primary = hexToRgb(draft.primary);
+  const secondary = hexToRgb(draft.secondary);
+  drawPixelsFromImage(draft.before, (data, w, h) => {
+    drawPixelPolygonShape(data, w, h, points, draft.mode, primary, secondary, draft.brushSize);
+  });
+  commitUndoAction(draft.before);
+}
+
+function cancelPolygonDraft(restore = true) {
+  const draft = polygonDraft;
+  if (!draft) return false;
+  polygonDraft = null;
+  polygonLastPointer = null;
+  if (restore && draft.before) ctx.putImageData(draft.before, 0, 0);
+  return true;
+}
+
 canvas.addEventListener("mousedown", (e) => {
   if (isPostcardGradeLocked()) return;
   if (e.button !== 0 && e.button !== 2) return;
   if (e.button === 2 && isMobileEditor()) return;
   const colors = eventDrawColors(e);
-  const p = posFromEvent(e);
+  const raw = posFromEvent(e);
+  const p = clampPixelPoint(raw);
   if (tool === "text") {
     e.preventDefault();
     if (activeTextEdit) commitActiveTextEdit();
     cancelTextBoxDraft();
     textDrag = {
-      startX: p.x,
-      startY: p.y,
-      curX: p.x,
-      curY: p.y,
+      startX: raw.x,
+      startY: raw.y,
+      curX: raw.x,
+      curY: raw.y,
       color: colors.primary,
       before: captureCanvas(),
     };
     drawing = true;
     updateTextBoxDraft();
+    return;
+  }
+  if (tool === "polygon" && polygonDraft) {
+    e.preventDefault();
+    if (e.button !== 0) return;
+    addPolygonPoint(p);
+    if (e.detail >= 2) finishPolygonDraft();
     return;
   }
   if (tool === "fill") {
@@ -6485,55 +6962,114 @@ canvas.addEventListener("mousedown", (e) => {
     return;
   }
   e.preventDefault();
+  if (tool === "spray") {
+    startSprayStroke(p, colors.primary, brushSize);
+    return;
+  }
   drawing = true;
   startX = p.x;
   startY = p.y;
   drawPrimaryColor = colors.primary;
   drawSecondaryColor = colors.secondary;
   drawShapeMode =
-    tool === "rect" ? rectShapeMode : tool === "ellipse" ? ellipseShapeMode : "stroke";
+    tool === "rect"
+      ? rectShapeMode
+      : tool === "ellipse"
+        ? ellipseShapeMode
+        : tool === "polygon"
+          ? polygonShapeMode
+          : "stroke";
   pendingUndoBefore = captureCanvas();
   ctx.strokeStyle = tool === "eraser" ? "#fff1e8" : drawPrimaryColor;
   ctx.fillStyle = drawSecondaryColor;
   ctx.lineWidth = brushSize;
   if (tool === "pencil" || tool === "eraser") {
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
+    activeFreehandImage = captureCanvas();
+    lastFreehandPoint = { x: p.x, y: p.y };
+    const rgb = hexToRgb(tool === "eraser" ? "#fff1e8" : drawPrimaryColor);
+    stampBrushAt(activeFreehandImage.data, canvas.width, canvas.height, p.x, p.y, getBrushOffsets(brushSize), rgb);
+    ctx.putImageData(activeFreehandImage, 0, 0);
   } else {
     takeSnapshot();
   }
 });
 
+canvas.addEventListener("dblclick", (e) => {
+  if (tool !== "polygon" || !polygonDraft) return;
+  e.preventDefault();
+  addPolygonPoint(pixelPointFromEvent(e));
+  finishPolygonDraft();
+});
+
 canvas.addEventListener("mousemove", (e) => {
+  const raw = posFromEvent(e);
+  const p = clampPixelPoint(raw);
+  if (tool === "polygon" && polygonDraft) {
+    polygonLastPointer = { x: p.x, y: p.y };
+    renderPolygonPreview();
+    return;
+  }
   if (!drawing) return;
-  const p = posFromEvent(e);
   if (tool === "text" && textDrag) {
-    textDrag.curX = p.x;
-    textDrag.curY = p.y;
+    textDrag.curX = raw.x;
+    textDrag.curY = raw.y;
     updateTextBoxDraft();
     return;
   }
-  if (tool === "pencil" || tool === "eraser") {
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-  } else if (tool === "line") {
-    restoreSnapshot();
-    ctx.strokeStyle = drawPrimaryColor;
-    ctx.lineWidth = brushSize;
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+  if (tool === "spray" && spraySession) {
+    spraySession.x = p.x;
+    spraySession.y = p.y;
+    return;
+  }
+  if ((tool === "pencil" || tool === "eraser") && activeFreehandImage) {
+    const from = lastFreehandPoint || p;
+    const rgb = hexToRgb(tool === "eraser" ? "#fff1e8" : drawPrimaryColor);
+    drawPixelLine(
+      activeFreehandImage.data,
+      canvas.width,
+      canvas.height,
+      from.x,
+      from.y,
+      p.x,
+      p.y,
+      getBrushOffsets(brushSize),
+      rgb
+    );
+    lastFreehandPoint = { x: p.x, y: p.y };
+    ctx.putImageData(activeFreehandImage, 0, 0);
+    return;
+  }
+  if (tool === "line") {
+    const offsets = getBrushOffsets(brushSize);
+    const rgb = hexToRgb(drawPrimaryColor);
+    renderShapeFromSnapshot((data, w, h) => {
+      drawPixelLine(data, w, h, startX, startY, p.x, p.y, offsets, rgb);
+    });
   } else if (tool === "rect") {
-    restoreSnapshot();
-    drawRectShape(startX, startY, p.x, p.y, drawShapeMode, drawPrimaryColor, drawSecondaryColor);
+    const primary = hexToRgb(drawPrimaryColor);
+    const secondary = hexToRgb(drawSecondaryColor);
+    renderShapeFromSnapshot((data, w, h) => {
+      drawPixelRectShape(data, w, h, startX, startY, p.x, p.y, drawShapeMode, primary, secondary, brushSize);
+    });
   } else if (tool === "ellipse") {
-    restoreSnapshot();
-    drawEllipseShape(startX, startY, p.x, p.y, drawShapeMode, drawPrimaryColor, drawSecondaryColor);
+    const primary = hexToRgb(drawPrimaryColor);
+    const secondary = hexToRgb(drawSecondaryColor);
+    renderShapeFromSnapshot((data, w, h) => {
+      drawPixelEllipseShape(data, w, h, startX, startY, p.x, p.y, drawShapeMode, primary, secondary, brushSize);
+    });
+  } else if (tool === "polygon") {
+    const offsets = getBrushOffsets(brushSize);
+    const rgb = hexToRgb(drawPrimaryColor);
+    renderShapeFromSnapshot((data, w, h) => {
+      drawPixelLine(data, w, h, startX, startY, p.x, p.y, offsets, rgb);
+    });
   }
 });
 
 window.addEventListener("resize", scheduleBuildingPopupPosition);
+window.addEventListener("blur", () => {
+  if (spraySession) finishSprayStroke(true);
+});
 window.addEventListener("mouseup", (e) => {
   if (!drawing) return;
   if (tool === "text" && textDrag) {
@@ -6544,8 +7080,35 @@ window.addEventListener("mouseup", (e) => {
     finishTextBoxDrag(drag);
     return;
   }
+  if (tool === "spray" && spraySession) {
+    finishSprayStroke(true);
+    return;
+  }
+  const p = pixelPointFromEvent(e);
+  if (tool === "polygon" && !polygonDraft) {
+    const before = pendingUndoBefore;
+    drawing = false;
+    pendingUndoBefore = null;
+    polygonDraft = {
+      points: [
+        { x: startX, y: startY },
+        { x: p.x, y: p.y },
+      ],
+      before,
+      mode: drawShapeMode,
+      primary: drawPrimaryColor,
+      secondary: drawSecondaryColor,
+      brushSize,
+    };
+    polygonLastPointer = { x: p.x, y: p.y };
+    renderPolygonPreview();
+    return;
+  }
+  if (tool === "pencil" || tool === "eraser") {
+    activeFreehandImage = null;
+    lastFreehandPoint = null;
+  }
   drawing = false;
-  if (tool === "pencil" || tool === "eraser") ctx.closePath();
   const before = pendingUndoBefore;
   pendingUndoBefore = null;
   commitUndoAction(before);
