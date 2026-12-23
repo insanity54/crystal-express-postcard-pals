@@ -303,6 +303,15 @@ body {
   pointer-events: none;
 }
 .tool.undo-tool.redo img { transform: scaleX(-1); }
+.tool.spray-tool { padding: 3px; }
+.tool .tool-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
 .fg-bg-selector {
   position: relative;
   width: 52px;
