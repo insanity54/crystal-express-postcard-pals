@@ -2170,6 +2170,9 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   justify-content: center;
   margin-bottom: 4px;
 }
+.postcard-editor.editor-fullscreen .shape-context-options {
+  justify-content: center;
+}
 .postcard-editor.editor-fullscreen .postcard-stage {
   flex: 1 1 0;
   width: 100%;
