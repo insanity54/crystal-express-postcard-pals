@@ -76,7 +76,7 @@ const CLUBHOUSE_ID = -4;
 const GALLERY_SLOTS = 99;
 const GALLERY_SUBMIT_COST = 5;
 const GALLERY_PEDESTAL_MS = 7 * 24 * 60 * 60 * 1000; // 7 day grading period
-const MAILBOX_HOLD_MS = 24 * 60 * 60 * 1000; // delivered mail moves to public trash after 24 hours
+const MAILBOX_HOLD_MS = 3.5 * DAY_MS; // delivered mail moves to public trash after 3.5 days
 const CLUBHOUSE_POST_MS = 3 * 24 * 60 * 60 * 1000; // bulletin board post lasts 3 days
 const CLUBHOUSE_POST_RP_COST = 1000;
 const CLUBHOUSE_POST_TICKET_COST = 1;
@@ -1913,8 +1913,8 @@ function notifyTrash(letterId: string | null = null) {
   }
 }
 
-// Delivered mail stays in its station mailbox / PO Box for 24 hours, then
-// moves to the unlimited public trash bin at the Post Office.
+// Delivered mail stays in its station mailbox / PO Box for 3.5 days, then
+// moves to the unlimited public trash bin.
 function expireMailboxes(now = gameNow()): boolean {
   let changed = false;
   const expiredLetterIds: string[] = [];
