@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Server, type Socket } from "socket.io";
-import { readFileSync, existsSync, statSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync, statSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { S3Client } from "bun";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Database } from "bun:sqlite";
 import {
@@ -98,6 +100,29 @@ const BTCPAY_API_KEY = (process.env.BTCPAY_API_KEY || "").trim();
 const BTCPAY_WEBHOOK_SECRET = (process.env.BTCPAY_WEBHOOK_SECRET || "").trim();
 const BTCPAY_POLL_MS = Math.max(5_000, Number(process.env.BTCPAY_POLL_MS || 60_000) || 60_000);
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.APP_URL || "").replace(/\/+$/, "");
+
+// --- Automatic SQLite database backups to Backblaze B2 (S3 API) ---
+const B2_BACKUP_BUCKET = (process.env.B2_BUCKET || "cepp2026").trim();
+const B2_BACKUP_REGION = (process.env.B2_REGION || "us-west-000").trim();
+const B2_BACKUP_ENDPOINT = (
+  process.env.B2_ENDPOINT || `https://s3.${B2_BACKUP_REGION}.backblazeb2.com`
+).trim();
+const B2_BACKUP_KEY_ID = (process.env.B2_KEY_ID || "000d37f13a933b80000000074").trim();
+const B2_BACKUP_APPLICATION_KEY = (
+  process.env.B2_APPLICATION_KEY || "K00084fQIDf62LjerZCdx9fXZQ39pVQ"
+).trim();
+const rawBackupPrefix = (process.env.B2_BACKUP_PREFIX || (IS_DEV ? "dev" : "prod"))
+  .replace(/^\/+|\/+$/g, "");
+const B2_BACKUP_PREFIX = rawBackupPrefix || (IS_DEV ? "dev" : "prod");
+const DB_BACKUP_INTERVAL_MS = Math.max(
+  60_000,
+  Number(process.env.DB_BACKUP_INTERVAL_MS || 6 * 60 * 60 * 1000) || 6 * 60 * 60 * 1000
+);
+const DB_BACKUP_RETRY_MS = Math.max(
+  10_000,
+  Number(process.env.DB_BACKUP_RETRY_MS || 15 * 60 * 1000) || 15 * 60 * 1000
+);
+const DB_BACKUP_STARTUP_DELAY_MS = 5_000;
 
 // --- Auth, passkeys, and security ---
 const PASSKEY_COOKIE_NAME = "ce_passkey_session";
@@ -5287,9 +5312,114 @@ function canUseMailbox(stationId: number, playerId: string): boolean {
   return !!s && (s.owner === playerId || s.owner === "GM");
 }
 
+// --- Automatic database backups ---------------------------------------------
+let lastDbBackupAt = 0;
+{
+  const row = getWorldStmt.get("last_db_backup_at") as { value: string } | null;
+  const saved = Number(row?.value);
+  if (Number.isFinite(saved) && saved > 0) {
+    lastDbBackupAt = Math.min(saved, Date.now());
+  }
+}
+let dbBackupClient: S3Client | null = null;
+let dbBackupTimer: ReturnType<typeof setTimeout> | null = null;
+let dbBackupRunning = false;
+
+function getDbBackupClient(): S3Client | null {
+  if (!B2_BACKUP_KEY_ID || !B2_BACKUP_APPLICATION_KEY) return null;
+  if (!dbBackupClient) {
+    dbBackupClient = new S3Client({
+      accessKeyId: B2_BACKUP_KEY_ID,
+      secretAccessKey: B2_BACKUP_APPLICATION_KEY,
+      bucket: B2_BACKUP_BUCKET,
+      region: B2_BACKUP_REGION,
+      endpoint: B2_BACKUP_ENDPOINT,
+    });
+  }
+  return dbBackupClient;
+}
+
+function nextDbBackupKey(): string {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return `${B2_BACKUP_PREFIX}/crystal-express-${stamp}.sqlite`;
+}
+
+async function backupDatabaseToB2(reason = "scheduled"): Promise<boolean> {
+  const client = getDbBackupClient();
+  if (!client) {
+    console.error("[db-backup] Backblaze B2 credentials are not configured");
+    return false;
+  }
+  const backupDir = mkdtempSync(join(tmpdir(), "cepp-db-backup-"));
+  const backupPath = join(backupDir, "crystal-express.sqlite");
+  try {
+    db.query("VACUUM INTO ?").run(backupPath);
+    const size = statSync(backupPath).size;
+    if (!size) throw new Error("Backup file is empty");
+    const key = nextDbBackupKey();
+    const payload = readFileSync(backupPath);
+    const uploaded = await client.write(key, payload, {
+      type: "application/vnd.sqlite3",
+    });
+    if (uploaded !== payload.length) {
+      throw new Error(`Uploaded ${uploaded} bytes, expected ${payload.length}`);
+    }
+    console.log(`[db-backup] uploaded ${key} (${payload.length} bytes) to B2 bucket ${B2_BACKUP_BUCKET}`);
+    return true;
+  } catch (err) {
+    console.error(
+      `[db-backup] ${reason} backup failed:`,
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  } finally {
+    rmSync(backupDir, { recursive: true, force: true });
+  }
+}
+
+async function runScheduledDbBackup(): Promise<void> {
+  if (dbBackupRunning) return;
+  dbBackupRunning = true;
+  let ok = false;
+  try {
+    ok = await backupDatabaseToB2("scheduled");
+  } finally {
+    dbBackupRunning = false;
+  }
+  if (ok) {
+    lastDbBackupAt = Date.now();
+    try {
+      setWorldStmt.run("last_db_backup_at", String(lastDbBackupAt));
+    } catch (err) {
+      console.error(
+        "[db-backup] failed to persist last_db_backup_at:",
+        err instanceof Error ? err.message : err
+      );
+    }
+    scheduleDbBackup();
+  } else {
+    scheduleDbBackup(DB_BACKUP_RETRY_MS);
+  }
+}
+
+function scheduleDbBackup(delayOverrideMs?: number): void {
+  if (dbBackupTimer) clearTimeout(dbBackupTimer);
+  let delay = delayOverrideMs;
+  if (delay == null) {
+    delay = lastDbBackupAt
+      ? Math.max(1_000, lastDbBackupAt + DB_BACKUP_INTERVAL_MS - Date.now())
+      : DB_BACKUP_STARTUP_DELAY_MS;
+  }
+  dbBackupTimer = setTimeout(() => {
+    dbBackupTimer = null;
+    void runScheduledDbBackup();
+  }, delay);
+}
+
 // Persist the train position periodically (precious world state).
 setInterval(saveTrainT, 1000);
 setInterval(() => flushActivePlaytime(), 60_000);
+scheduleDbBackup();
 
 // Finalize gallery postcards whose 7-day grading run has ended, and mail
 // bulletin-board postcards whose 3-day display period has ended.
