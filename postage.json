@@ -3,28 +3,53 @@
     {
       "id": "common",
       "name": "Common",
-      "weight": 80,
+      "weight": 70,
       "color": "#29adff",
       "stars": [
         "blue"
       ]
     },
     {
-      "id": "prime",
-      "name": "Prime",
-      "weight": 12,
-      "color": "#ffa300",
+      "id": "uncommon",
+      "name": "Uncommon",
+      "weight": 15,
+      "color": "#00e436",
       "stars": [
         "blue",
         "blue"
       ]
     },
     {
-      "id": "rare-prime",
-      "name": "Rare Prime",
-      "weight": 8,
+      "id": "rare",
+      "name": "Rare",
+      "weight": 10,
+      "color": "#ffa300",
+      "stars": [
+        "blue",
+        "blue",
+        "blue"
+      ]
+    },
+    {
+      "id": "epic",
+      "name": "Epic",
+      "weight": 3,
+      "color": "#ff004d",
+      "stars": [
+        "blue",
+        "blue",
+        "blue",
+        "blue"
+      ]
+    },
+    {
+      "id": "legendary",
+      "name": "Legendary",
+      "weight": 2,
       "color": "#ffec27",
       "stars": [
+        "blue",
+        "blue",
         "blue",
         "blue",
         "blue"
@@ -41,13 +66,13 @@
     {
       "id": "002",
       "name": "Gweirdo 002",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/002.png"
     },
     {
       "id": "003",
       "name": "Gweirdo 003",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/003.png"
     },
     {
@@ -59,7 +84,7 @@
     {
       "id": "005",
       "name": "Gweirdo 005",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/005.png"
     },
     {
@@ -71,7 +96,7 @@
     {
       "id": "007",
       "name": "Gweirdo 007",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/007.png"
     },
     {
@@ -89,13 +114,13 @@
     {
       "id": "010",
       "name": "Gweirdo 010",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/010.png"
     },
     {
       "id": "011",
       "name": "Gweirdo 011",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/011.png"
     },
     {
@@ -107,7 +132,7 @@
     {
       "id": "013",
       "name": "Gweirdo 013",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/013.png"
     },
     {
@@ -119,7 +144,7 @@
     {
       "id": "015",
       "name": "Gweirdo 015",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/015.png"
     },
     {
@@ -131,7 +156,7 @@
     {
       "id": "017",
       "name": "Gweirdo 017",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/017.png"
     },
     {
@@ -143,13 +168,13 @@
     {
       "id": "019",
       "name": "Gweirdo 019",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/019.png"
     },
     {
       "id": "020",
       "name": "Gweirdo 020",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/020.png"
     },
     {
@@ -167,7 +192,7 @@
     {
       "id": "023",
       "name": "Gweirdo 023",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/023.png"
     },
     {
@@ -179,7 +204,7 @@
     {
       "id": "025",
       "name": "Gweirdo 025",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/025.png"
     },
     {
@@ -203,19 +228,19 @@
     {
       "id": "029",
       "name": "Gweirdo 029",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/029.png"
     },
     {
       "id": "030",
       "name": "Gweirdo 030",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/030.png"
     },
     {
       "id": "031",
       "name": "Gweirdo 031",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/031.png"
     },
     {
@@ -239,7 +264,7 @@
     {
       "id": "035",
       "name": "Gweirdo 035",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/035.png"
     },
     {
@@ -251,7 +276,7 @@
     {
       "id": "037",
       "name": "Gweirdo 037",
-      "rarity": "prime",
+      "rarity": "rare",
       "art": "/assets/gweirdos/037.png"
     },
     {
@@ -269,13 +294,13 @@
     {
       "id": "040",
       "name": "Gweirdo 040",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/040.png"
     },
     {
       "id": "041",
       "name": "Gweirdo 041",
-      "rarity": "rare-prime",
+      "rarity": "epic",
       "art": "/assets/gweirdos/041.png"
     },
     {
@@ -287,7 +312,7 @@
     {
       "id": "043",
       "name": "Gweirdo 043",
-      "rarity": "rare-prime",
+      "rarity": "epic",
       "art": "/assets/gweirdos/043.png"
     },
     {
@@ -299,7 +324,7 @@
     {
       "id": "045",
       "name": "Gweirdo 045",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/045.png"
     },
     {
@@ -311,7 +336,7 @@
     {
       "id": "047",
       "name": "Gweirdo 047",
-      "rarity": "rare-prime",
+      "rarity": "epic",
       "art": "/assets/gweirdos/047.png"
     },
     {
@@ -329,7 +354,7 @@
     {
       "id": "050",
       "name": "Gweirdo 050",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/050.png"
     },
     {
@@ -347,7 +372,7 @@
     {
       "id": "053",
       "name": "Gweirdo 053",
-      "rarity": "rare-prime",
+      "rarity": "epic",
       "art": "/assets/gweirdos/053.png"
     },
     {
@@ -359,7 +384,7 @@
     {
       "id": "055",
       "name": "Gweirdo 055",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/055.png"
     },
     {
@@ -383,19 +408,19 @@
     {
       "id": "059",
       "name": "Gweirdo 059",
-      "rarity": "rare-prime",
+      "rarity": "epic",
       "art": "/assets/gweirdos/059.png"
     },
     {
       "id": "060",
       "name": "Gweirdo 060",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/060.png"
     },
     {
       "id": "061",
       "name": "Gweirdo 061",
-      "rarity": "rare-prime",
+      "rarity": "legendary",
       "art": "/assets/gweirdos/061.png"
     },
     {
@@ -419,7 +444,7 @@
     {
       "id": "065",
       "name": "Gweirdo 065",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/065.png"
     },
     {
@@ -431,7 +456,7 @@
     {
       "id": "067",
       "name": "Gweirdo 067",
-      "rarity": "rare-prime",
+      "rarity": "legendary",
       "art": "/assets/gweirdos/067.png"
     },
     {
@@ -449,13 +474,13 @@
     {
       "id": "070",
       "name": "Gweirdo 070",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/070.png"
     },
     {
       "id": "071",
       "name": "Gweirdo 071",
-      "rarity": "rare-prime",
+      "rarity": "legendary",
       "art": "/assets/gweirdos/071.png"
     },
     {
@@ -467,7 +492,7 @@
     {
       "id": "073",
       "name": "Gweirdo 073",
-      "rarity": "rare-prime",
+      "rarity": "legendary",
       "art": "/assets/gweirdos/073.png"
     },
     {
@@ -479,7 +504,7 @@
     {
       "id": "075",
       "name": "Gweirdo 075",
-      "rarity": "common",
+      "rarity": "uncommon",
       "art": "/assets/gweirdos/075.png"
     }
   ],

@@ -18,6 +18,11 @@ function loadOrCreateSessionId() {
 }
 let sessionId = loadOrCreateSessionId();
 const socket = sessionId ? io({ auth: { sessionId } }) : io();
+let socketErrorTargetId = null;
+function socketEmitWithErrorTarget(targetId, event, ...args) {
+  socketErrorTargetId = targetId || null;
+  socket.emit(event, ...args);
+}
 
 let me = null;
 let authMode = "guest";
@@ -82,6 +87,16 @@ let postOffice = null; // { id: -1, name, t, nx, ny }
 let galleryLoc = null; // { id: -2, name, t, nx, ny }
 let idOfficeLoc = null; // { id: -3, name, t, nx, ny }
 let clubhouseLoc = null; // { id: -4, name, t, nx, ny }
+let printingShopLoc = null; // { id: -5, name, t, nx, ny }
+let printingShopConfig = {
+  paperSheetRpCost: 5,
+  paperStackMax: 64,
+  postcardPaperSheetsRequired: 4,
+  customPaperPriceRp: 25,
+  printBatchPostcards: 8,
+  printBatchRpCost: 25,
+};
+let paperShops = {};
 let galleryConfig = { slots: 99, submitCostCrystals: 5, pedestalMs: 7 * 24 * 60 * 60 * 1000 };
 let idOfficeConfig = { nameChangeCooldownMs: 7 * 24 * 60 * 60 * 1000, maxDesigns: 999 };
 let clubhouseConfig = { postDurationMs: 3 * 24 * 60 * 60 * 1000, rpCost: 1000, ticketCost: 1 };
@@ -93,12 +108,27 @@ let selectedGalleryEntryId = null;
 let clubhouseState = null;
 let clubhouseLoaded = false;
 let clubhousePostingSlot = null;
+let selectedClubhousePostId = null;
 let invoiceHistory = [];
 let invoiceHistoryLoaded = false;
 let invoiceHistoryLoading = false;
 let invoiceHistoryError = "";
 let gameClockOffsetMs = 0;
 let devEnabled = false;
+let cassettes = [];
+let collectorBooks = [];
+let activeCollectorBookId = null;
+let collectorBookDrag = null;
+let catalogState = { issueDate: "", items: [], bizAttached: false };
+let catalogModalOpen = false;
+let catalogPendingOpen = false;
+let playerCatalogs = [];
+let pendingOrderFormIssueDate = "";
+let pendingDetachCatalogBizIssueDate = "";
+let pendingCmcOrderFormSend = false;
+let resetToNonBizPaperAfterSend = false;
+let avoidAutomaticBizPaper = false;
+let pickedCatalogIssueDate = "";
 let postageReorderDrag = null;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
@@ -115,9 +145,18 @@ let postcardRotation = 0;
 let postcardEditorFullscreen = false;
 let postcardFullscreenResizeObserver = null;
 let affixedStampId = null;
+let mailorderStampSlots = [null, null, null, null, null];
+let mailorderFormItemIds = [];
+let cmcCatalogItems = [];
+let editorCanvasBaseline = null;
+let editorBaselineDestination = "";
+let pendingOpenOrderFormAfterPocket = false;
+let pendingOpenOrderFormAfterRecycle = false;
 let postcardStampStack = [];
 let postcardCancels = [];
+let stampModalBizSlot = null;
 let reusedPocketCard = null;
+let paperStyleEditorActive = false;
 let activeRecycleAnimation = null;
 let pendingLetterRecycleId = null;
 let pendingPocketRecycle = null;
@@ -126,22 +165,369 @@ let pocketingPostcard = false;
 let pocketFlippedLetters = new Set();
 let letterViewerFlipped = false;
 let galleryPostcardFlipped = false;
+let clubhousePostcardFlipped = false;
 let idAppearanceDraft = null;
+let idVoiceDraft = null;
 let packOpeningState = null;
 let packBurstFrameImages = null;
 const MAX_POSTCARD_STAMPS = 64;
 const MAX_POSTCARD_CANCELS = 64;
+const PAPER_SHEET_RP_COST_FALLBACK = 5;
+const STAMP_LIFT_RP_COST = 1;
 const POSTCARD_DAMAGED_MSG = "This postcard is damaged and unfit to send through the mail.";
-const POSTCARD_FRAME = new Image();
-POSTCARD_FRAME.src = "/assets/postcard-art-side.png";
+const CUSTOM_STYLE_BLEED = 8;
+const CUSTOM_STYLE_WIDTH = 296;
+const CUSTOM_STYLE_HEIGHT = 206;
+const CUSTOM_ART_CANVAS_WIDTH = CUSTOM_STYLE_WIDTH + CUSTOM_STYLE_BLEED * 2;
+const CUSTOM_ART_CANVAS_HEIGHT = CUSTOM_STYLE_HEIGHT + CUSTOM_STYLE_BLEED * 2;
+const BUILTIN_POSTCARD_PAPERS = {
+  alpha: {
+    label: "Alpha",
+    art: "/assets/postcard-alpha-art-side.png",
+    postage: "/assets/postcard-alpha-postage-side.png",
+    custom: false,
+  },
+  dummy: {
+    label: "Dummy",
+    art: "/assets/postcard-dummy-art-side.png",
+    postage: "/assets/postcard-dummy-postage-side.png",
+    custom: false,
+  },
+  biz: {
+    label: "Biz",
+    art: "/assets/postcard-biz-art-side.png",
+    postage: "/assets/postcard-biz-postage-side.png",
+    custom: false,
+  },
+};
+let paperStyleCatalog = new Map(Object.entries(BUILTIN_POSTCARD_PAPERS));
+const postcardPaperImageCache = new Map();
+let composerPaper = "alpha";
+let composerBlankSlot = null;
+let editorCanvasPaperId = "alpha";
+let canvasBaseLoadToken = 0;
+let paperStyleRevision = 0;
+let cropMarksVisible = false;
+let canvas = null;
+let ctx = null;
+let artCanvas = null;
+let postageStyleCanvas = null;
+let editorPostageBaseline = null;
+function normalizePostcardPaper(value) {
+  const id = String(value || "");
+  if (paperStyleCatalog.has(id)) return id;
+  if (id.startsWith("custom:")) return id;
+  return "alpha";
+}
+function postcardPaperMeta(paper) {
+  const id = normalizePostcardPaper(paper);
+  return paperStyleCatalog.get(id) || paperStyleCatalog.get("alpha") || BUILTIN_POSTCARD_PAPERS.alpha;
+}
+function postcardPaperLabel(paper) {
+  return postcardPaperMeta(paper).label || "Paper";
+}
+function isCustomPaper(paper) {
+  return normalizePostcardPaper(paper).startsWith("custom:");
+}
+function setPaperStylesFromServer(list) {
+  const next = new Map(Object.entries(BUILTIN_POSTCARD_PAPERS));
+  for (const row of Array.isArray(list) ? list : []) {
+    if (!row || typeof row !== "object" || !row.id) continue;
+    const id = String(row.id);
+    if (next.has(id) && !row.custom) continue;
+    next.set(id, {
+      label: String(row.name || row.label || id),
+      art: String(row.art || "/assets/postcard-alpha-art-side.png"),
+      postage: String(row.postage || "/assets/postcard-alpha-postage-side.png"),
+      custom: !!row.custom,
+      ownerId: row.ownerId || null,
+      priceRp: Math.max(0, Number(row.priceRp) || 25),
+      finalized: row.finalized !== undefined ? !!row.finalized : true,
+      finalizedAt: row.finalizedAt ?? null,
+      listed: !!row.listed,
+    });
+  }
+  paperStyleCatalog = next;
+  paperStyleRevision += 1;
+  postcardPaperImageCache.clear();
+  if (!paperStyleCatalog.has(normalizePostcardPaper(composerPaper))) composerPaper = "alpha";
+  refreshPostcardPaperUI();
+  refreshPostcardGradeLock();
+}
+function getPostcardPaperFaceImage(paper, side = "art") {
+  const meta = postcardPaperMeta(paper);
+  const src = side === "postage" ? meta.postage : meta.art;
+  const key = normalizePostcardPaper(paper) + "|" + side + "|" + src;
+  let img = postcardPaperImageCache.get(key);
+  if (!img) {
+    img = new Image();
+    img.src = src;
+    postcardPaperImageCache.set(key, img);
+  }
+  return img;
+}
+function getPostcardPaperImage(paper) {
+  return getPostcardPaperFaceImage(paper, "art");
+}
+function applyPostcardPaperFaceBackground(el, paper, side = "postage") {
+  if (!el) return;
+  const meta = postcardPaperMeta(paper);
+  const src = side === "art" ? meta.art : meta.postage;
+  el.style.backgroundImage = `url("${src}")`;
+}
+function applyPostcardPaperBackgrounds(element, paper, artSelector, postageSelector) {
+  if (!element) return;
+  element.dataset.paper = normalizePostcardPaper(paper);
+  applyPostcardPaperFaceBackground(element.querySelector(artSelector), paper, "art");
+  applyPostcardPaperFaceBackground(element.querySelector(postageSelector), paper, "postage");
+}
+function loadImageElement(img) {
+  if (img.complete && img.naturalWidth) return Promise.resolve(img);
+  return new Promise((resolve) => {
+    const done = () => resolve(img);
+    img.addEventListener("load", done, { once: true });
+    img.addEventListener("error", done, { once: true });
+    setTimeout(done, 1500);
+  });
+}
+function loadPostcardPaperImage(paper) {
+  return loadImageElement(getPostcardPaperFaceImage(paper, "art"));
+}
+function loadPostcardPaperPostageImage(paper) {
+  return loadImageElement(getPostcardPaperFaceImage(paper, "postage"));
+}
+function fillCanvasDirect(target, color = "#fff1e8") {
+  if (!target) return;
+  const c = target.getContext("2d");
+  if (!c) return;
+  c.save();
+  c.imageSmoothingEnabled = false;
+  c.fillStyle = color;
+  c.fillRect(0, 0, target.width, target.height);
+  c.restore();
+}
+function syncTextOverlayHost(target) {
+  if (!target || !target.parentElement) return;
+  const host = target.parentElement;
+  const draft = $("textBoxDraft");
+  const input = $("textInput");
+  if (draft && draft.parentElement !== host) host.appendChild(draft);
+  if (input && input.parentElement !== host) host.appendChild(input);
+}
+function setActiveDrawingCanvas(target) {
+  if (!target) return;
+  canvas = target;
+  ctx = target.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.imageSmoothingEnabled = false;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  syncTextOverlayHost(target);
+}
+
+function normalizePostageSlots(value) {
+  const slots = [null, null, null, null, null];
+  if (!Array.isArray(value)) return slots;
+  for (let i = 0; i < 5; i++) {
+    const id = value[i];
+    if (typeof id === "string" && id) slots[i] = id;
+  }
+  return slots;
+}
+
+function makeBizPostageSlotElement(index, stampId, { interactive = false, emptyPlus = false, onSlotClick = null } = {}) {
+  const el = document.createElement(interactive ? "button" : "div");
+  if (interactive) el.type = "button";
+  el.className = "biz-postage-slot";
+  el.dataset.bizSlot = String(index);
+  const meta = stampId ? stampMeta(stampId) : null;
+  if (meta) {
+    el.appendChild(makeStampElement(meta));
+    el.title =
+      index === 4
+        ? `No postage necessary: ${meta.name}`
+        : `Mailorder postage slot ${index + 1}: ${meta.name}`;
+    el.setAttribute("aria-label", el.title);
+  } else {
+    if (emptyPlus) {
+      const plus = document.createElement("span");
+      plus.className = index === 4 ? "biz-slot-plus-tiny" : "stamp-slot-empty";
+      plus.setAttribute("aria-hidden", "true");
+      plus.textContent = "+";
+      el.appendChild(plus);
+    }
+    el.title =
+      index === 4
+        ? "No postage necessary - optionally affix a stamp"
+        : `Affix postage in mailorder slot ${index + 1}`;
+    el.setAttribute("aria-label", el.title);
+  }
+  if (interactive && typeof onSlotClick === "function") {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onSlotClick(index);
+    });
+  }
+  return el;
+}
+
+function makeBizPostageSlotsElement(stampIds) {
+  const wrap = document.createElement("div");
+  wrap.className = "biz-postage-slots";
+  const slots = normalizePostageSlots(stampIds);
+  for (let i = 0; i < 5; i++) {
+    wrap.appendChild(makeBizPostageSlotElement(i, slots[i], { interactive: false }));
+  }
+  return wrap;
+}
+
+const MAILORDER_FORM_LAYOUT = {
+  width: 264,
+  height: 176,
+  tableLeft: 4,
+  tableRight: 260,
+  headerTop: 16,
+  tableTop: 30,
+  rowArea: 142,
+  colNameX: 3,
+  colNameRight: 123,
+  colDescX: 123,
+  colDescRight: 224,
+  colOrderX: 224,
+  colOrderRight: 260,
+};
+
+function mailorderRowHeight(itemCount) {
+  const n = Math.max(1, Math.floor(Number(itemCount) || 0));
+  return Math.max(10, Math.min(28, Math.floor(MAILORDER_FORM_LAYOUT.rowArea / n)));
+}
+
+function drawHardEdgeCanvasText(context, text, x, baseline, maxWidth, size = 8, bold = true, rgb = [41, 24, 20]) {
+  const value = String(text ?? "");
+  const temp = document.createElement("canvas");
+  const tctx = temp.getContext("2d");
+  if (!tctx) return;
+  let px = size;
+  for (; px >= 5; px -= 0.5) {
+    tctx.font = `${bold ? "bold " : ""}${px}px monospace`;
+    if (tctx.measureText(value).width <= maxWidth) break;
+  }
+  tctx.font = `${bold ? "bold " : ""}${px}px monospace`;
+  const width = Math.max(1, Math.ceil(tctx.measureText(value).width) + 2);
+  const height = Math.ceil(px * 1.5) + 2;
+  temp.width = width;
+  temp.height = height;
+  tctx.font = `${bold ? "bold " : ""}${px}px monospace`;
+  tctx.textBaseline = "alphabetic";
+  tctx.fillStyle = "#000000";
+  const baselineIn = Math.ceil(px);
+  tctx.fillText(value, 0, baselineIn);
+  const image = tctx.getImageData(0, 0, width, height);
+  const data = image.data;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] >= 128) {
+      data[i] = rgb[0];
+      data[i + 1] = rgb[1];
+      data[i + 2] = rgb[2];
+      data[i + 3] = 255;
+    } else {
+      data[i + 3] = 0;
+    }
+  }
+  tctx.putImageData(image, 0, 0);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(temp, Math.round(x), Math.round(baseline - baselineIn));
+}
+
+function drawMailorderFormTemplate(items, targetCtx = ctx, targetCanvas = canvas) {
+  const c = targetCtx;
+  if (!c) return;
+  const width = targetCanvas?.width || canvas.width;
+  const height = targetCanvas?.height || canvas.height;
+  const list = Array.isArray(items) ? items : [];
+  const rowH = mailorderRowHeight(list.length);
+  const tableBottom = MAILORDER_FORM_LAYOUT.tableTop + rowH * list.length;
+  c.save();
+  c.imageSmoothingEnabled = false;
+  c.textBaseline = "alphabetic";
+  c.fillStyle = "#ffccaa";
+  c.fillRect(0, 0, width, height);
+  drawHardEdgeCanvasText(c, "CHIPPY'S MAILORDER CATALOG", 3, 12, 258, 12, true);
+
+  c.fillStyle = "#291814";
+  c.fillRect(
+    MAILORDER_FORM_LAYOUT.tableLeft,
+    MAILORDER_FORM_LAYOUT.headerTop,
+    MAILORDER_FORM_LAYOUT.tableRight - MAILORDER_FORM_LAYOUT.tableLeft,
+    1
+  );
+  for (let i = 0; i <= list.length; i++) {
+    c.fillRect(
+      MAILORDER_FORM_LAYOUT.tableLeft,
+      MAILORDER_FORM_LAYOUT.tableTop + i * rowH,
+      MAILORDER_FORM_LAYOUT.tableRight - MAILORDER_FORM_LAYOUT.tableLeft,
+      1
+    );
+  }
+  for (const x of [
+    MAILORDER_FORM_LAYOUT.colNameX,
+    MAILORDER_FORM_LAYOUT.colDescX,
+    MAILORDER_FORM_LAYOUT.colOrderX,
+    MAILORDER_FORM_LAYOUT.tableRight,
+  ]) {
+    c.fillRect(x, MAILORDER_FORM_LAYOUT.headerTop, 1, tableBottom - MAILORDER_FORM_LAYOUT.headerTop);
+  }
+
+  const headerBaseline = 27;
+  drawHardEdgeCanvasText(c, "Name", 5, headerBaseline, 115, 9, true);
+  drawHardEdgeCanvasText(c, "Desc", 125, headerBaseline, 96, 9, true);
+  drawHardEdgeCanvasText(c, "Order", 226, headerBaseline, 32, 9, true);
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i] || {};
+    const rowY = MAILORDER_FORM_LAYOUT.tableTop + i * rowH;
+    const baseline = rowY + Math.floor(rowH / 2) + 4;
+    const name = String(item.formName || item.name || "Item");
+    const desc = String(item.desc || "");
+    drawHardEdgeCanvasText(c, name, 5, baseline, 114, 10, true);
+    drawHardEdgeCanvasText(c, desc, 125, baseline, 96, 9, false);
+  }
+  c.restore();
+}
+function makeMailorderErrorImprintElement(error, className = "") {
+  const wrap = document.createElement("div");
+  wrap.className = "mailorder-error-imprint" + (className ? ` ${className}` : "");
+  if (error?.kind === "return_to_sender") {
+    wrap.classList.add("rts-error-imprint");
+    const msg = document.createElement("div");
+    msg.className = "mailorder-error-msg rts-error-msg";
+    msg.textContent = "Return to Sender";
+    const sub = document.createElement("div");
+    sub.className = "mailorder-error-ratio rts-error-sub";
+    sub.textContent = "POST OFFICE RTS";
+    wrap.append(msg, sub);
+    wrap.setAttribute("role", "img");
+    wrap.setAttribute("aria-label", "Return to Sender post office RTS stamp");
+    return wrap;
+  }
+  const sent = Math.max(0, Math.floor(Number(error?.sent) || 0));
+  const required = Math.max(0, Math.floor(Number(error?.required) || 0));
+  const msg = document.createElement("div");
+  msg.className = "mailorder-error-msg";
+  msg.textContent = "Underpaid for merchandice. Please affix additional postage.";
+  const ratio = document.createElement("div");
+  ratio.className = "mailorder-error-ratio";
+  ratio.textContent = `${sent}/${required}`;
+  wrap.append(msg, ratio);
+  wrap.setAttribute("role", "img");
+  wrap.setAttribute(
+    "aria-label",
+    `Underpaid for merchandice. Please affix additional postage. ${sent}/${required}`
+  );
+  return wrap;
+}
 const CANCELLED_LINES_SRC = "/assets/cancelled-lines-3.png";
-const CANCELLED_LINES_IMG = new Image();
-CANCELLED_LINES_IMG.src = CANCELLED_LINES_SRC;
-const STAMP2_IMG = new Image();
-STAMP2_IMG.src = "/assets/stamp2.png";
-const STAMP_MASK_IMG = new Image();
-STAMP_MASK_IMG.src = "/assets/stamp.png";
-const CANCELLED_MARK_WIDTH_RATIO = 1.8;
 const MAILBOX_ANIM_FRAMES = [1, 2, 3, 4, 5, 6].map(
   (n) => `/assets/mailbox-close-anim/mailbox-close-anim0${n}.png`
 );
@@ -152,6 +538,13 @@ const mailboxAnimPreload = MAILBOX_ANIM_FRAMES.map((src) => {
 });
 let mailboxAnimTimer = null;
 let mailboxAnimDelayTimer = null;
+let mailboxCloseSfxTimer = null;
+let mailboxCloseAudioCtx = null;
+let mailboxCloseAudioBuffer = null;
+let mailboxCloseAudioBytesPromise = null;
+let mailboxCloseAudioDecoding = null;
+const MAILBOX_CLOSE_SFX_SRC = "/assets/sfx/mailbox-closing.mp3";
+const MAILBOX_CLOSE_SFX_GAIN = 2;
 let postcardSentResetTimer = null;
 let postcardSentRestoreTimer = null;
 let postcardSentRestoring = false;
@@ -167,6 +560,7 @@ let pendingSaleResolver = null;
 let designSaleOfferPending = false;
 let designSaleResultAnimToken = 0;
 let designSaleResultAnims = [];
+let designSaleStampBurstRaf = 0;
 const HANDSHAKE_HAND_SRCS = {
   fistLeft: "/assets/hands/back21.png",
   fistRight: "/assets/hands/palm12.png",
@@ -183,7 +577,7 @@ const handshakeImagePreload = Object.values(HANDSHAKE_HAND_SRCS).map((src) => {
 let designCrop = null;
 let designCropDrag = null;
 let hereLocationKey = null;
-let trainState = { t: 0, stoppedAtStationId: null, carrying: 0 };
+let trainStates = [];
 
 // ---------- UI helpers ----------
 const $ = (id) => document.getElementById(id);
@@ -193,6 +587,40 @@ function gameNow() {
 function setServerNow(serverNow) {
   const n = Number(serverNow);
   if (Number.isFinite(n) && n > 0) gameClockOffsetMs = n - Date.now();
+}
+function utcDayKey(ts = gameNow()) {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+const DAY_MS = 24 * 60 * 60 * 1000;
+function stationCondition(s) {
+  if (!s || !s.owner || s.owner === "GM") return "Healthy";
+  if (s.burning) return "Critical";
+  const explodeAfter = Math.max(1, Number(config.STATION_EXPLODE_AFTER_MS) || 7 * DAY_MS);
+  const criticalAfter = Math.max(0, explodeAfter - DAY_MS);
+  const visitedAt = Number(s.lastOwnerVisitAt) || 0;
+  const age = visitedAt > 0 ? Math.max(0, gameNow() - visitedAt) : 0;
+  if (age >= criticalAfter) return "Critical";
+  if (age >= explodeAfter / 2) return "Neglected";
+  return "Healthy";
+}
+function stationHealthPercent(s, now = gameNow()) {
+  if (!s || !s.owner || s.owner === "GM" || s.status === "unclaimed") return 100;
+  const explodeAfter = Math.max(1, Number(config.STATION_EXPLODE_AFTER_MS) || 7 * DAY_MS);
+  const visitedAt = Number(s.lastOwnerVisitAt) || 0;
+  if (visitedAt <= 0) return 100;
+  const age = Math.max(0, now - visitedAt);
+  return Math.max(0, Math.min(100, Math.round((1 - age / explodeAfter) * 100)));
+}
+function stationHealthTone(percent) {
+  if (percent < 33) return "critical";
+  if (percent < 66) return "neglected";
+  return "healthy";
+}
+function stationHealthBarMarkup(s) {
+  if (!s || !s.owner || s.owner === "GM" || s.status === "unclaimed") return "";
+  const percent = stationHealthPercent(s);
+  const tone = stationHealthTone(percent);
+  return `<div class="station-health-line"><b>Health:</b> <span class="station-health-pct">${percent}%</span><span class="station-health-bar" role="progressbar" aria-label="Station health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="station-health-fill ${tone}" style="width:${percent}%"></span></span></div>`;
 }
 function isAnyModalOpen() {
   return [...document.querySelectorAll(".modal-backdrop")].some(
@@ -204,27 +632,33 @@ const CRYSTAL_ICON_HTML = '<img src="/assets/square_blue_crystal.png" alt="cryst
 const TICKET_ICON_HTML = '<img src="/assets/ticket.png" alt="" class="ticket-icon" />';
 
 // ---------- Train whistle (one playback at a time) ----------
-const TRAIN_WHISTLE_SOUNDS = [
-  "/assets/sfx/train-whistle1.mp3",
-  "/assets/sfx/train-whistle2.mp3",
-];
-let trainWhistlePlaying = false;
-let currentTrainWhistle = null;
+const TRAIN_WHISTLE_SOUNDS = {
+  red: ["/assets/sfx/train-whistle1.mp3", "/assets/sfx/train-whistle2.mp3"],
+  blue: ["/assets/sfx/train-whistle3.mp3", "/assets/sfx/train-whistle4.mp3"],
+};
+const trainWhistles = {
+  red: { playing: false, current: null },
+  blue: { playing: false, current: null },
+};
 
-function finishTrainWhistle(audio) {
-  if (currentTrainWhistle !== audio) return;
-  trainWhistlePlaying = false;
-  currentTrainWhistle = null;
+function finishTrainWhistle(audio, trainColor) {
+  const state = trainWhistles[trainColor];
+  if (!state || state.current !== audio) return;
+  state.playing = false;
+  state.current = null;
 }
 
-function playTrainWhistle() {
-  if (trainWhistlePlaying) return; // ignore presses until the current whistle finishes
-  const src = TRAIN_WHISTLE_SOUNDS[Math.floor(Math.random() * TRAIN_WHISTLE_SOUNDS.length)];
+function playTrainWhistle(trainColor = "red") {
+  const color = TRAIN_WHISTLE_SOUNDS[trainColor] ? trainColor : "red";
+  const state = trainWhistles[color];
+  if (state.playing) return; // ignore repeat clicks until this locomotive's whistle finishes
+  const sounds = TRAIN_WHISTLE_SOUNDS[color];
+  const src = sounds[Math.floor(Math.random() * sounds.length)];
   const audio = new Audio(src);
   audio.volume = 0.85;
-  trainWhistlePlaying = true;
-  currentTrainWhistle = audio;
-  const ended = () => finishTrainWhistle(audio);
+  state.playing = true;
+  state.current = audio;
+  const ended = () => finishTrainWhistle(audio, color);
   audio.addEventListener("ended", ended, { once: true });
   audio.addEventListener("error", ended, { once: true });
   const played = audio.play();
@@ -274,25 +708,86 @@ function refreshPlayer() {
   refreshHereUI();
   refreshPostcardEditorAccess();
   refreshCassetteUI();
+  if (catalogModalOpen) renderCourrierCatalogModal();
   updateSendState();
-}
-
-function postcardBundleCost(qty) {
-  return qty === 5 ? 12 : qty === 15 ? 27 : 3;
 }
 
 function updatePocketPostcardButton() {
   const btn = $("btnPocketPostcard");
-  if (btn) btn.disabled = pocketingPostcard || !me;
+  if (!btn) return;
+  const paperStyle = isPaperStyleEditorMode();
+  btn.textContent = paperStyle ? "Pocket paper" : "Pocket Postcard";
+  btn.title = paperStyle ? "Pocket this paper style" : "Pocket this postcard";
+  btn.disabled = pocketingPostcard || !me;
 }
 
 function isPostcardGradeLocked() {
   return reusedPocketCard?.gradeRating != null;
 }
 
+function activePostcardPaper() {
+  return reusedPocketCard
+    ? normalizePostcardPaper(reusedPocketCard.paper)
+    : normalizePostcardPaper(composerPaper);
+}
+
+function isPaperStyleEditorMode() {
+  return paperStyleEditorActive && isCustomPaper(activePostcardPaper());
+}
+
+function isPostcardBizPaper() {
+  return activePostcardPaper() === "biz";
+}
+
+function currentMailorderFormIds() {
+  if (reusedPocketCard) {
+    return Array.isArray(reusedPocketCard.mailorderForm)
+      ? reusedPocketCard.mailorderForm.slice()
+      : [];
+  }
+  return Array.isArray(mailorderFormItemIds) ? mailorderFormItemIds.slice() : [];
+}
+
+function isMailorderFormEditor() {
+  return activePostcardPaper() === "biz";
+}
+
+function currentCmcItems() {
+  if (Array.isArray(cmcCatalogItems) && cmcCatalogItems.length > 0) return cmcCatalogItems.slice();
+  if (Array.isArray(catalogState.items) && catalogState.items.length > 0) return catalogState.items.slice();
+  return [];
+}
+
+function currentCmcItemIds() {
+  return currentCmcItems()
+    .map((item) => String(item?.id || ""))
+    .filter(Boolean);
+}
+
+function isPostcardArtLocked() {
+  return isPostcardGradeLocked();
+}
+
 function refreshPostcardGradeLock() {
-  const locked = isPostcardGradeLocked();
+  const locked = isPostcardArtLocked();
+  const paper = activePostcardPaper();
   $("postcardEditor")?.classList.toggle("grade-locked", locked);
+  $("postcardEditor")?.classList.toggle("paper-biz", paper === "biz");
+  $("postcardEditor")?.classList.toggle("mailorder-form", isMailorderFormEditor());
+  const card3d = $("postcard3d");
+  if (card3d) {
+    card3d.dataset.paper = paper;
+    applyPostcardPaperFaceBackground(card3d.querySelector(".postcard-front"), paper, "art");
+    applyPostcardPaperFaceBackground(card3d.querySelector(".postcard-back"), paper, "postage");
+  }
+  const customPaper = isCustomPaper(paper);
+  const styleEditor = isPaperStyleEditorMode();
+  $("postcardEditor")?.classList.toggle("custom-style-editor", styleEditor);
+  const destSel = $("stationSelect");
+  if (destSel) destSel.disabled = styleEditor;
+  const cropBtn = $("btnCropMarks");
+  if (cropBtn) cropBtn.style.display = styleEditor ? "" : "none";
+  if (!styleEditor && cropMarksVisible) setCropMarksVisible(false);
   document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
     btn.disabled = locked;
   });
@@ -313,26 +808,285 @@ function refreshPostcardGradeLock() {
   renderShapeContextOptions();
 }
 
+function blankPostcardSlotsForStyle(paper) {
+  const id = normalizePostcardPaper(paper);
+  const slots = [];
+  const list = Array.isArray(pocketSlots) ? pocketSlots : [];
+  for (let slot = 0; slot < list.length; slot++) {
+    const item = list[slot];
+    if (item && item.kind === "blank_postcard" && String(item.styleId || "") === id) slots.push(slot);
+  }
+  return slots;
+}
+
+function availableBlankPaperStyleIds() {
+  const ids = [];
+  const list = Array.isArray(pocketSlots) ? pocketSlots : [];
+  for (const item of list) {
+    if (!item || item.kind !== "blank_postcard") continue;
+    const style = String(item.styleId || "");
+    if (style && !ids.includes(style)) ids.push(style);
+  }
+  const order = (id) => (id === "alpha" ? 0 : id === "dummy" ? 1 : id === "biz" ? 2 : 3);
+  ids.sort((a, b) => order(a) - order(b));
+  return ids;
+}
+
+function blankPostcardCountForStyle(paper) {
+  const id = normalizePostcardPaper(paper);
+  const list = Array.isArray(pocketSlots) ? pocketSlots : [];
+  let total = 0;
+  for (const item of list) {
+    if (!item || item.kind !== "blank_postcard" || String(item.styleId || "") !== id) continue;
+    total += Math.max(1, Number(item.count) || 1);
+  }
+  return total;
+}
+
+function postcardPaperStock(paper) {
+  return blankPostcardCountForStyle(paper);
+}
+
+function ensureComposerPaperStock() {
+  if (reusedPocketCard) return false;
+  const allStyles = availableBlankPaperStyleIds();
+  const styles = avoidAutomaticBizPaper ? allStyles.filter((id) => id !== "biz") : allStyles;
+  const before = composerPaper;
+  if (!styles.includes(composerPaper)) {
+    composerPaper = styles[0] || "alpha";
+  }
+  const slots = blankPostcardSlotsForStyle(composerPaper);
+  if (slots.length > 0 && !slots.includes(composerBlankSlot)) composerBlankSlot = slots[0];
+  if (slots.length === 0) composerBlankSlot = null;
+  return before !== composerPaper;
+}
+
+function refreshPostcardPaperUI() {
+  ensureComposerPaperStock();
+  const editingExisting = !!reusedPocketCard;
+  const active = activePostcardPaper();
+  const hint = $("postcardHint");
+  if (hint && !editingExisting) {
+    hint.textContent =
+      active === "biz"
+        ? "Fill in the order form, draw freely, or spin to the postage side to affix postage and send."
+        : isCustomPaper(active)
+          ? isPaperStyleEditorMode()
+            ? "Draw your paperstyle on the art side and borders, then spin to draw the postage side."
+            : "Draw on the art side, then spin to the postage side."
+          : "Draw on the art side, then spin to the postage side to affix a stamp.";
+  }
+}
+
+function resetCanvasBaseCache() {
+  canvasBaseImage = null;
+  canvasBaseImageKey = "";
+  canvasBaseLoadToken++;
+}
+
+function paintCustomCardstockFace(target, paper, token) {
+  const img = getPostcardPaperFaceImage(paper, "art");
+  const draw = () => {
+    if (token !== canvasBaseLoadToken || activePostcardPaper() !== paper || isPaperStyleEditorMode()) return;
+    const c = target?.getContext("2d");
+    if (!c) return;
+    c.save();
+    c.imageSmoothingEnabled = false;
+    c.fillStyle = "#fff1e8";
+    c.fillRect(0, 0, target.width, target.height);
+    if (img.naturalWidth > 0) {
+      c.drawImage(img, 16, 16, 264, 176, 0, 0, target.width, target.height);
+    }
+    c.restore();
+    resetCanvasBaseCache();
+    captureEditorBaseline();
+  };
+  if (img.complete && img.naturalWidth > 0) draw();
+  else {
+    img.addEventListener("load", draw, { once: true });
+    img.addEventListener("error", draw, { once: true });
+  }
+}
+
+function paintCustomPaperFace(target, paper, side, token) {
+  const img = getPostcardPaperFaceImage(paper, side);
+  const draw = () => {
+    if (token !== canvasBaseLoadToken || activePostcardPaper() !== paper) return;
+    const c = target.getContext("2d");
+    if (!c) return;
+    c.save();
+    c.imageSmoothingEnabled = false;
+    c.fillStyle = "#fff1e8";
+    c.fillRect(0, 0, target.width, target.height);
+    if (img.naturalWidth > 0) {
+      if (
+        target.width === CUSTOM_ART_CANVAS_WIDTH &&
+        target.height === CUSTOM_ART_CANVAS_HEIGHT
+      ) {
+        c.drawImage(
+          img,
+          CUSTOM_STYLE_BLEED,
+          CUSTOM_STYLE_BLEED,
+          CUSTOM_STYLE_WIDTH,
+          CUSTOM_STYLE_HEIGHT
+        );
+      } else {
+        c.drawImage(img, 0, 0, target.width, target.height);
+      }
+    }
+    c.restore();
+    captureEditorBaseline();
+  };
+  if (img.complete && img.naturalWidth > 0) draw();
+  else {
+    img.addEventListener("load", draw, { once: true });
+    img.addEventListener("error", draw, { once: true });
+  }
+}
+
+function prepareEditorCanvasForPaper(paper) {
+  const id = normalizePostcardPaper(paper);
+  editorCanvasPaperId = id;
+  if (!artCanvas) return;
+  resetCanvasBaseCache();
+  if (isCustomPaper(id)) {
+    if (!isPaperStyleEditorMode()) {
+      if (artCanvas.width !== 264 || artCanvas.height !== 176) {
+        artCanvas.width = 264;
+        artCanvas.height = 176;
+      }
+      setActiveDrawingCanvas(artCanvas);
+      fillCanvasDirect(artCanvas, "#fff1e8");
+      editorCanvasPaperId = id;
+      resetCanvasBaseCache();
+      const token = ++canvasBaseLoadToken;
+      paintCustomCardstockFace(artCanvas, id, token);
+      syncTextOverlayHost(artCanvas);
+      return;
+    }
+    if (
+      artCanvas.width !== CUSTOM_ART_CANVAS_WIDTH ||
+      artCanvas.height !== CUSTOM_ART_CANVAS_HEIGHT
+    ) {
+      artCanvas.width = CUSTOM_ART_CANVAS_WIDTH;
+      artCanvas.height = CUSTOM_ART_CANVAS_HEIGHT;
+    }
+    if (postageStyleCanvas) {
+      if (
+        postageStyleCanvas.width !== CUSTOM_ART_CANVAS_WIDTH ||
+        postageStyleCanvas.height !== CUSTOM_ART_CANVAS_HEIGHT
+      ) {
+        postageStyleCanvas.width = CUSTOM_ART_CANVAS_WIDTH;
+        postageStyleCanvas.height = CUSTOM_ART_CANVAS_HEIGHT;
+      }
+      fillCanvasDirect(postageStyleCanvas, "#fff1e8");
+    }
+    setActiveDrawingCanvas(artCanvas);
+    fillCanvasDirect(artCanvas, "#fff1e8");
+    editorCanvasPaperId = id;
+    resetCanvasBaseCache();
+    const token = ++canvasBaseLoadToken;
+    paintCustomPaperFace(artCanvas, id, "art", token);
+    if (postageStyleCanvas) paintCustomPaperFace(postageStyleCanvas, id, "postage", token);
+    syncTextOverlayHost(artCanvas);
+    return;
+  }
+  if (artCanvas.width !== 264 || artCanvas.height !== 176) {
+    artCanvas.width = 264;
+    artCanvas.height = 176;
+  }
+  setActiveDrawingCanvas(artCanvas);
+  clearCanvas();
+  if (id === "dummy") {
+    ctx.save();
+    ctx.fillStyle = "#f3ef7d";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+  syncTextOverlayHost(artCanvas);
+}
+
+function selectComposerPaper(paperId, slot = null) {
+  if (reusedPocketCard || isPostcardArtLocked()) return;
+  avoidAutomaticBizPaper = false;
+  const nextPaper = normalizePostcardPaper(paperId);
+  if (postcardPaperStock(nextPaper) <= 0) return;
+  const changed = nextPaper !== activePostcardPaper();
+  composerPaper = nextPaper;
+  composerBlankSlot = slot != null ? slot : (blankPostcardSlotsForStyle(nextPaper)[0] ?? null);
+  if (!changed) {
+    refreshPostcardEditorAccess();
+    return;
+  }
+  affixedStampId = null;
+  mailorderStampSlots = [null, null, null, null, null];
+  mailorderFormItemIds = [];
+  prepareEditorCanvasForPaper(nextPaper);
+  setCropMarksVisible(isCustomPaper(nextPaper));
+  if (nextPaper === "biz") {
+    const items = currentCmcItems();
+    mailorderFormItemIds = items.map((item) => String(item?.id || "")).filter(Boolean).slice(0, 5);
+    drawMailorderFormTemplate(items);
+    selectMailorderDestination();
+  } else {
+    const sel = $("stationSelect");
+    const cmcValue = String(clubhouseLoc?.id ?? -4);
+    if (sel && String(sel.value) === cmcValue) {
+      const first = [...sel.options].find((opt) => opt.value !== cmcValue && opt.value !== "random");
+      if (first) sel.value = first.value;
+    }
+  }
+  resetUndoHistory();
+  refreshStampSelect();
+  refreshPostcardEditorAccess();
+  captureEditorBaseline();
+  updateSendState();
+}
+
+function renderPostcardMailorderError() {
+  const back = document.querySelector("#postcard3d .postcard-back");
+  if (!back) return;
+  back.querySelectorAll(".mailorder-error-imprint").forEach((el) => el.remove());
+  const error = reusedPocketCard?.mailorderError || null;
+  if (error) back.appendChild(makeMailorderErrorImprintElement(error, "postcard-mailorder-error"));
+}
+
 function refreshPostcardEditorAccess() {
-  const hasStock = (me?.postcards || 0) > 0;
+  ensureComposerPaperStock();
+  const activePaper = activePostcardPaper();
+  if (
+    !reusedPocketCard &&
+    editorCanvasPaperId &&
+    editorCanvasPaperId !== activePaper &&
+    !postcardEditorHasEdits()
+  ) {
+    prepareEditorCanvasForPaper(activePaper);
+    if (activePaper === "biz") {
+      const items = currentCmcItems();
+      mailorderFormItemIds = items.map((item) => String(item?.id || "")).filter(Boolean).slice(0, 5);
+      drawMailorderFormTemplate(items);
+      selectMailorderDestination();
+    }
+    resetUndoHistory();
+    captureEditorBaseline();
+  }
+  const editorTitle = $("postcardEditorTitle");
+  if (editorTitle) {
+    editorTitle.textContent = isPaperStyleEditorMode() ? "Paperstyle editor" : "Postcard editor";
+  }
+  const hasStock = postcardPaperStock(activePaper) > 0;
   const editingExisting = !!reusedPocketCard;
   const canEdit = hasStock || editingExisting;
   const body = $("postcardEditorBody");
   const out = $("postcardOutOfStock");
   if (body) body.style.display = canEdit ? "" : "none";
   if (out) out.style.display = canEdit ? "none" : "block";
-  const stockInfo = $("postcardStockInfo");
-  if (stockInfo) stockInfo.textContent = `Postcards: ${me?.postcards || 0}`;
-  document.querySelectorAll(".postcard-buy-btn").forEach((btn) => {
-    const qty = Number(btn.dataset.postcardQty) || 1;
-    const cost = postcardBundleCost(qty);
-    btn.disabled = !me || (me.rp || 0) < cost;
-    btn.title = btn.disabled
-      ? `Need ${cost} RP to buy ${qty} postcard${qty === 1 ? "" : "s"}`
-      : `Buy ${qty} postcard${qty === 1 ? "" : "s"} for ${cost} RP`;
-  });
+  refreshPostcardPaperUI();
   refreshPostcardGradeLock();
+  renderAffixedStamp();
+  renderPostcardMailorderError();
   updatePocketPostcardButton();
+  updateSendState();
 }
 
 function currentPerson() {
@@ -349,12 +1103,15 @@ function stationName(id) {
   if (galleryLoc && id === galleryLoc.id) return galleryLoc.name || "Art Gallery";
   if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc.name || "ID Office";
   if (clubhouseLoc && id === clubhouseLoc.id) return clubhouseLoc.name || "Crystal Clubhouse";
+  if (printingShopLoc && id === printingShopLoc.id) return printingShopLoc.name || "Printing Shop";
   const s = stations.find((x) => x.id === id);
   return s ? s.name : `Station #${id}`;
 }
 
 function mailDestinationName(id) {
   if (postOffice && id === postOffice.id) return "My PO Box";
+  if (clubhouseLoc && id === clubhouseLoc.id) return "Chippy's Mailorder Catalog";
+  if (id === -4) return "Chippy's Mailorder Catalog";
   return stationName(id);
 }
 
@@ -363,6 +1120,7 @@ function locationForId(id) {
   if (galleryLoc && id === galleryLoc.id) return galleryLoc;
   if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc;
   if (clubhouseLoc && id === clubhouseLoc.id) return clubhouseLoc;
+  if (printingShopLoc && id === printingShopLoc.id) return printingShopLoc;
   return stations.find((s) => s.id === id);
 }
 
@@ -372,6 +1130,7 @@ function travelLocations() {
   if (galleryLoc) list.push({ id: galleryLoc.id, name: galleryLoc.name || "Art Gallery" });
   if (idOfficeLoc) list.push({ id: idOfficeLoc.id, name: idOfficeLoc.name || "ID Office" });
   if (clubhouseLoc) list.push({ id: clubhouseLoc.id, name: clubhouseLoc.name || "Crystal Clubhouse" });
+  if (printingShopLoc) list.push({ id: printingShopLoc.id, name: printingShopLoc.name || "Printing Shop" });
   return list;
 }
 
@@ -380,18 +1139,85 @@ function isAtPostOffice() {
   return !!(p && postOffice && p.stationId === postOffice.id && !p.aboard);
 }
 
+function mailboxErrorTargetId() {
+  if (isAtPostOffice()) return "poBoxMsg";
+  if (isAtPublicBuilding()) return "buildingMailboxMsg";
+  return "mailboxMsg";
+}
+
+function currentErrorMessageTargetId() {
+  if ($("galleryPostcardModal")?.style.display === "flex") return "galleryPostcardMsg";
+  const activeTab = document.querySelector(".tab.active")?.dataset.tab || "here";
+  if (activeTab === "letter") return "letterMsg";
+  if (activeTab === "cassette") return "cassetteMsg";
+  if (activeTab === "minigame") return "exchangeMsg";
+  if (activeTab === "pocket") return "pocketMsg";
+  if (activeTab === "postage") return "postageMsg";
+  if (activeTab === "dev") return "devMsg";
+  if (isAtPostOffice()) return "postOfficeSellMsg";
+  if (isAtGallery()) return "galleryMsg";
+  if (isAtIdOffice()) return "idOfficeMsg";
+  if (isAtClubhouse()) return "clubhouseMsg";
+  if (isAtPrintingShop()) return "printingShopMsg";
+  if (isAtStation()) return "mailboxMsg";
+  return "travelMsg";
+}
+
+function clearHerePanelMessages() {
+  for (const id of [
+    "mailboxMsg",
+    "stationTrashMsg",
+    "buildingMailboxMsg",
+    "buildingTrashMsg",
+    "stationDisplayMsg",
+    "stationKioskMsg",
+    "poBoxMsg",
+    "trashMsg",
+    "postOfficeSellMsg",
+    "postageMsg",
+    "galleryMsg",
+    "idOfficeMsg",
+    "clubhouseMsg",
+    "printingShopMsg",
+    "paperShopMsg",
+    "extraCmcMsg",
+    "shopMsg",
+  ]) {
+    if ($(id)) setMsg($(id), "", "");
+  }
+  const travelMsg = $("travelMsg");
+  if (travelMsg && travelMsg.classList.contains("error")) setMsg(travelMsg, "", "");
+}
+
 function isAtStation() {
   const p = currentPerson();
   return !!(p && !p.aboard && stations.some((s) => s.id === p.stationId));
 }
 
+function isAtPublicBuilding() {
+  return isAtGallery() || isAtIdOffice() || isAtClubhouse() || isAtPrintingShop();
+}
+
 function canUseTrashBin() {
-  return isAtStation() || isAtPostOffice();
+  return isAtStation() || isAtPostOffice() || isAtPublicBuilding();
+}
+
+function trashMessageTargetId() {
+  if (isAtPostOffice()) return "trashMsg";
+  if (isAtPublicBuilding()) return "buildingTrashMsg";
+  return "stationTrashMsg";
+}
+
+function trashMessageTargetForBox(box) {
+  if (box?.id === "trashInbox") return "trashMsg";
+  if (box?.id === "buildingTrashInbox") return "buildingTrashMsg";
+  return "stationTrashMsg";
 }
 
 function setTrashBinMessage(text, type = "") {
   if ($("trashMsg")) setMsg($("trashMsg"), text, type);
   if ($("stationTrashMsg")) setMsg($("stationTrashMsg"), text, type);
+  if ($("buildingTrashMsg")) setMsg($("buildingTrashMsg"), text, type);
 }
 
 function isAtGallery() {
@@ -407,6 +1233,11 @@ function isAtIdOffice() {
 function isAtClubhouse() {
   const p = currentPerson();
   return !!(p && clubhouseLoc && p.stationId === clubhouseLoc.id && !p.aboard);
+}
+
+function isAtPrintingShop() {
+  const p = currentPerson();
+  return !!(p && printingShopLoc && p.stationId === printingShopLoc.id && !p.aboard);
 }
 
 function refreshTravelUI() {
@@ -489,11 +1320,24 @@ function refreshStationSelect() {
     opt.textContent = `${s.id} - ${s.name}${s.status === "building" ? " (building)" : ""}`;
     sel.appendChild(opt);
   }
+  for (const loc of [galleryLoc, idOfficeLoc, printingShopLoc]) {
+    if (!loc) continue;
+    const opt = document.createElement("option");
+    opt.value = String(loc.id);
+    opt.textContent = loc.name || stationName(loc.id);
+    sel.appendChild(opt);
+  }
   if (postOffice) {
     const poOpt = document.createElement("option");
     poOpt.value = String(postOffice.id);
     poOpt.textContent = "My PO Box (Post Office)";
     sel.appendChild(poOpt);
+  }
+  if (clubhouseLoc) {
+    const mailorderOpt = document.createElement("option");
+    mailorderOpt.value = String(clubhouseLoc.id);
+    mailorderOpt.textContent = "Chippy's Mailorder Catalog";
+    sel.appendChild(mailorderOpt);
   }
   const randomOpt = document.createElement("option");
   randomOpt.value = "random";
@@ -569,6 +1413,13 @@ function renderBuildingInfo() {
     else if (station.status === "building") statusText = "Under construction";
     else if (station.owner === me?.id) statusText = "Your active station";
     appendBuildingInfoLine(body, "Status", statusText);
+    const healthMarkup = stationHealthBarMarkup(station);
+    if (healthMarkup) {
+      const healthLine = document.createElement("div");
+      healthLine.className = "building-info-line";
+      healthLine.innerHTML = healthMarkup;
+      body.appendChild(healthLine);
+    }
     const ownerLabel =
       station.owner === "GM"
         ? "Game Master"
@@ -578,7 +1429,6 @@ function renderBuildingInfo() {
             ? "Another player"
             : "Nobody (unclaimed)";
     appendBuildingInfoLine(body, "Owner", ownerLabel);
-    appendBuildingInfoLine(body, "Track position", `${(station.t * 100).toFixed(1)}%`);
     if (station.status === "building" && station.buildEndsAt) {
       const secs = Math.max(0, Math.ceil((station.buildEndsAt - gameNow()) / 1000));
       appendBuildingInfoLine(body, "Build time left", `${secs}s`);
@@ -619,6 +1469,10 @@ function renderBuildingInfo() {
       "Buy crystal packs and read the club bulletin board here.",
       "building-info-desc"
     );
+  } else if (printingShopLoc && selectedStationId === printingShopLoc.id) {
+    title.textContent = printingShopLoc.name || "Printing Shop";
+    meta.textContent = "Printing Shop";
+    appendBuildingInfoText(body, "Make paper here.", "building-info-desc");
   }
   if (here) appendBuildingInfoText(body, "You are here.", "building-info-here");
 }
@@ -775,6 +1629,241 @@ function closeBuildingPopup({ clearSelection = true } = {}) {
   }
 }
 
+function stationDisplayCapacity() {
+  const n = Number(config.STATION_DISPLAY_CAPACITY);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 16;
+}
+
+let stationDisplayPickerState = null;
+
+function stationDisplayPickerStation() {
+  const person = currentPerson();
+  if (!person || person.aboard || !me) return null;
+  const station = stations.find((s) => s.id === person.stationId);
+  if (!station || station.owner !== me.id) return null;
+  return station;
+}
+
+function renderStationDisplayPicker() {
+  const state = stationDisplayPickerState;
+  const title = $("stationDisplayPickerTitle");
+  const hint = $("stationDisplayPickerHint");
+  const grid = $("stationDisplayPickerGrid");
+  if (!state || !title || !hint || !grid) return;
+  grid.innerHTML = "";
+  if (state.mode === "stamp") {
+    title.textContent = "Choose a stamp";
+    hint.textContent = "Pick a stamp to add to the display case.";
+    const owned = ownedStampsSorted();
+    if (owned.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "No stamps available.";
+      grid.appendChild(empty);
+      return;
+    }
+    for (const stamp of owned) {
+      const count = me?.stamps?.[stamp.id] || 0;
+      if (count <= 0) continue;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "stamp-card stamp-pick-btn station-display-pick-btn";
+      btn.dataset.stampId = stamp.id;
+      btn.title = `Display ${stamp.name}`;
+      btn.appendChild(makeStampElement(stamp, { count, showName: true, showStars: true }));
+      const stars = rarityStars(stamp.rarity);
+      btn.setAttribute("aria-label", `${stamp.name}, ${stars.length} star rarity, ${count} owned`);
+      btn.addEventListener("click", () => {
+        const current = stationDisplayPickerState;
+        if (!current) return;
+        setMsg($("stationDisplayMsg"), "", "");
+        closeStationDisplayPicker();
+        socketEmitWithErrorTarget("stationDisplayMsg", "station:display-add-stamp", {
+          stationId: current.stationId,
+          stampId: stamp.id,
+        });
+      });
+      grid.appendChild(btn);
+    }
+    return;
+  }
+  title.textContent = "Choose a postcard";
+  hint.textContent = "Pick a postcard to add to the display case.";
+  const pocket = Array.isArray(pocketSlots) ? pocketSlots : [];
+  let count = 0;
+  for (let slot = 0; slot < pocket.length; slot++) {
+    const card = pocket[slot];
+    if (!card || pocketItemKind(card) !== "postcard") continue;
+    count++;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "station-display-pick-postcard";
+    btn.title = `Display postcard from slot ${slot + 1}`;
+    btn.setAttribute("aria-label", `Postcard by ${card.fromName || "Unknown"}, slot ${slot + 1}`);
+    const img = document.createElement("img");
+    img.className = "station-display-pick-postcard-img";
+    img.src = card.imageData;
+    img.alt = `Postcard by ${card.fromName || "Unknown"}`;
+    img.draggable = false;
+    const caption = document.createElement("span");
+    caption.className = "station-display-pick-caption";
+    caption.textContent = `Slot ${slot + 1} - ${card.fromName || "Unknown"}`;
+    btn.append(img, caption);
+    btn.addEventListener("click", () => {
+      const current = stationDisplayPickerState;
+      if (!current) return;
+      setMsg($("stationDisplayMsg"), "", "");
+      closeStationDisplayPicker();
+      socketEmitWithErrorTarget("stationDisplayMsg", "station:display-add-postcard", {
+        stationId: current.stationId,
+        slot,
+      });
+    });
+    grid.appendChild(btn);
+  }
+  if (count === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted small";
+    empty.textContent = "No pocketed postcards available.";
+    grid.appendChild(empty);
+  }
+}
+
+function openStationDisplayPicker(mode) {
+  const station = stationDisplayPickerStation();
+  if (!station || (mode !== "stamp" && mode !== "postcard")) return;
+  if ((Array.isArray(station.display) ? station.display.length : 0) >= stationDisplayCapacity()) {
+    setMsg($("stationDisplayMsg"), `The display case is full (${stationDisplayCapacity()} items)`, "error");
+    return;
+  }
+  stationDisplayPickerState = { mode, stationId: station.id };
+  renderStationDisplayPicker();
+  const modal = $("stationDisplayPickerModal");
+  if (!modal) return;
+  modal.style.display = "flex";
+  const first = modal.querySelector(".station-display-pick-btn, .station-display-pick-postcard");
+  (first || $("btnCloseStationDisplayPicker"))?.focus();
+}
+
+function closeStationDisplayPicker() {
+  stationDisplayPickerState = null;
+  const modal = $("stationDisplayPickerModal");
+  if (modal) modal.style.display = "none";
+  const grid = $("stationDisplayPickerGrid");
+  if (grid) grid.innerHTML = "";
+}
+
+function renderStationDisplayCase(s) {
+  const section = $("stationDisplaySection");
+  const infoEl = $("stationDisplayInfo");
+  const grid = $("stationDisplayGrid");
+  const ownerControls = $("stationDisplayOwnerControls");
+  if (!section || !infoEl || !grid || !ownerControls) return;
+  const playerRun = !!(s && s.owner && s.owner !== "GM");
+  if (!playerRun) {
+    section.style.display = "none";
+    return;
+  }
+  section.style.display = "block";
+  const items = Array.isArray(s.display) ? s.display : [];
+  const isOwner = !!(me && s.owner === me.id);
+  infoEl.textContent = `${items.length} / ${stationDisplayCapacity()}`;
+  grid.innerHTML = "";
+  if (items.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "station-display-empty";
+    empty.textContent = "The display case is empty.";
+    grid.appendChild(empty);
+  } else {
+    items.forEach((item, index) => {
+      const wrapper = document.createElement("div");
+      wrapper.className = "station-display-item";
+      if (item.kind === "stamp") {
+        const meta = stampMeta(item.stampId);
+        if (meta) {
+          const stampCard = document.createElement("div");
+          stampCard.className = "stamp-card";
+          stampCard.appendChild(makeStampElement(meta, { showName: true, showStars: true }));
+          wrapper.appendChild(stampCard);
+        }
+      } else if (item.kind === "postcard") {
+        const card = makePostcardFlipElement(item, {
+          altPrefix: "Displayed postcard",
+          wrapperClass: "station-display-postcard",
+        });
+        wrapper.appendChild(card);
+        const artist = document.createElement("div");
+        artist.className = "station-display-artist";
+        artist.textContent = `By ${item.fromName || "Unknown"}`;
+        wrapper.appendChild(artist);
+      }
+      if (isOwner) {
+        const actions = document.createElement("div");
+        actions.className = "station-display-actions";
+        const move = (delta) => {
+          const ids = items.map((it) => it.id);
+          const j = index + delta;
+          if (j < 0 || j >= ids.length) return;
+          [ids[index], ids[j]] = [ids[j], ids[index]];
+          setMsg($("stationDisplayMsg"), "", "");
+          socketEmitWithErrorTarget("stationDisplayMsg", "station:display-reorder", {
+            stationId: s.id,
+            ids,
+          });
+        };
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "btn small";
+        prevBtn.textContent = "←";
+        prevBtn.title = "Move earlier";
+        prevBtn.disabled = index === 0;
+        prevBtn.addEventListener("click", () => move(-1));
+        const nextBtn = document.createElement("button");
+        nextBtn.type = "button";
+        nextBtn.className = "btn small";
+        nextBtn.textContent = "→";
+        nextBtn.title = "Move later";
+        nextBtn.disabled = index === items.length - 1;
+        nextBtn.addEventListener("click", () => move(1));
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn small";
+        removeBtn.textContent = "Remove";
+        removeBtn.title =
+          item.kind === "postcard"
+            ? "Return this postcard to your pocket"
+            : "Return this stamp to your inventory";
+        removeBtn.addEventListener("click", () => {
+          setMsg($("stationDisplayMsg"), "", "");
+          socketEmitWithErrorTarget("stationDisplayMsg", "station:display-remove", {
+            stationId: s.id,
+            itemId: item.id,
+          });
+        });
+        actions.append(prevBtn, nextBtn, removeBtn);
+        wrapper.appendChild(actions);
+      }
+      grid.appendChild(wrapper);
+    });
+  }
+  ownerControls.style.display = isOwner ? "block" : "none";
+  if (isOwner) {
+    const owned = ownedStampsSorted();
+    const pocket = Array.isArray(pocketSlots) ? pocketSlots : [];
+    const pocketCount = pocket.filter((item) => pocketItemKind(item) === "postcard").length;
+    const addStampBtn = $("btnStationDisplayAddStamp");
+    const addPostBtn = $("btnStationDisplayAddPostcard");
+    if (addStampBtn) {
+      addStampBtn.disabled = owned.length === 0;
+      addStampBtn.title = owned.length ? "Choose a stamp to display" : "No stamps in your inventory";
+    }
+    if (addPostBtn) {
+      addPostBtn.disabled = pocketCount === 0;
+      addPostBtn.title = pocketCount ? "Choose a postcard to display" : "No pocketed postcards";
+    }
+  }
+}
+
 function renderHereStationInfo(s) {
   const info = $("stationInfo");
   const claimBtn = $("btnClaim");
@@ -783,12 +1872,19 @@ function renderHereStationInfo(s) {
   if (!info || !claimBtn || !collectBtn) return;
   const ownerLabel = s.owner === "GM" ? "Game Master (any player at this station can check this mailbox)" : s.owner === me?.id ? "You" : (s.owner ? "Another player" : "Nobody (unclaimed)");
   const buildNote = s.status === "building" ? `<br><b>Building:</b> ${Math.max(0, Math.ceil((s.buildEndsAt - gameNow())/1000))}s left` : "";
+  const condition = stationCondition(s);
+  const healthMarkup = stationHealthBarMarkup(s);
+  const ownerReminder =
+    s.owner && s.owner !== "GM" && s.owner === me?.id
+      ? '<br><span class="station-owner-reminder">Visit your station at least once every 7 days to keep it maintained</span>'
+      : "";
   info.innerHTML = `
     <b>${escapeHtml(s.name)}</b> <span class="muted">(Station #${s.id})</span><br>
     <b>Status:</b> ${s.burning ? "burning" : s.status}<br>
-    <b>Owner:</b> ${ownerLabel}<br>
-    <b>Track position:</b> ${(s.t * 100).toFixed(1)}%${buildNote}<br>
-    <span class="muted">You are at this station.</span>
+    ${healthMarkup ? `${healthMarkup}<br>` : ""}
+    <b>Condition:</b> ${condition}<br>
+    <b>Owner:</b> ${ownerLabel}${buildNote}<br>
+    <span class="muted">You are at this station.</span>${ownerReminder}
   `;
   claimBtn.disabled = !(s.status === "unclaimed" && me && me.crystals >= (config.CRYSTAL_COST_STATION || 500));
   const mailboxAllowed = !!(me && (s.owner === me.id || s.owner === "GM"));
@@ -802,6 +1898,277 @@ function renderHereStationInfo(s) {
   if (inboxStationId !== s.id) {
     setInboxPrompt(`Click "Check mailbox" to view delivered postcards at ${s.name}.`);
   }
+  renderStationDisplayCase(s);
+}
+
+function todayUtcDateString() {
+  return new Date(gameNow()).toISOString().slice(0, 10);
+}
+
+function refreshExtraCmcButton() {
+  const btn = $("btnExtraCmc");
+  if (!btn) return;
+  btn.disabled = !me || String(me.catalogPickupDay || "") === todayUtcDateString();
+}
+
+function customOwnedStyleDesignsInPocket() {
+  if (!me) return [];
+  const designs = new Map();
+  const list = Array.isArray(pocketSlots) ? pocketSlots : [];
+  for (const item of list) {
+    if (!item) continue;
+    let styleId = "";
+    let art = "";
+    let sourceSlot = null;
+    if (item.kind === "postcard" && isCustomPaper(item.paper)) {
+      styleId = normalizePostcardPaper(item.paper);
+      art = item.imageData || "";
+      sourceSlot = item.slot;
+    } else if (item.kind === "blank_postcard" && isCustomPaper(item.styleId)) {
+      styleId = normalizePostcardPaper(item.styleId);
+      sourceSlot = item.slot;
+    } else {
+      continue;
+    }
+    const meta = postcardPaperMeta(styleId);
+    if (!meta.custom || String(meta.ownerId || "") !== String(me.id || "")) continue;
+    const existing = designs.get(styleId);
+    if (!existing || (item.kind === "postcard" && !existing.fromPostcard)) {
+      designs.set(styleId, {
+        styleId,
+        meta,
+        art: art || meta.art,
+        fromPostcard: item.kind === "postcard",
+        sourceSlot,
+      });
+    }
+  }
+  return Array.from(designs.values());
+}
+
+function renderPrintingShopDesigns() {
+  const list = $("printingShopDesigns");
+  if (!list) return;
+  const designs = customOwnedStyleDesignsInPocket();
+  list.innerHTML = "";
+  if (designs.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted small";
+    empty.textContent = "No paper styles in your pocket.";
+    list.appendChild(empty);
+    return;
+  }
+  const batch = Math.max(1, Math.floor(Number(printingShopConfig.printBatchPostcards) || 8));
+  const cost = Math.max(0, Math.floor(Number(printingShopConfig.printBatchRpCost) || 25));
+  for (const design of designs) {
+    const card = document.createElement("div");
+    card.className = "print-design-bundle";
+    card.dataset.styleId = design.styleId;
+    const preview = document.createElement("div");
+    preview.className = "print-design-preview";
+    for (const layer of ["bundle-back2", "bundle-back1", "bundle-front"]) {
+      const img = document.createElement("img");
+      img.className = `print-design-layer ${layer}`;
+      img.src = design.art;
+      img.alt = layer === "bundle-front" ? `${design.meta.label} paper style` : "";
+      img.draggable = false;
+      preview.appendChild(img);
+    }
+    const info = document.createElement("div");
+    info.className = "print-design-info";
+    const name = document.createElement("div");
+    name.className = "print-design-name";
+    name.textContent = design.meta.label;
+    const status = document.createElement("div");
+    status.className = "print-design-status";
+    status.textContent = design.meta.finalized
+      ? design.meta.listed
+        ? `Finalized - Postcard kiosk ${design.meta.priceRp} RP`
+        : "Finalized"
+      : "Draft";
+    info.append(name, status);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary print-design-copy-btn";
+    btn.textContent = `Create ${batch} Postcards (${cost} RP)`;
+    btn.addEventListener("pointerdown", unlockXeroxSfx);
+    btn.addEventListener("click", () => {
+      unlockXeroxSfx();
+      setMsg($("printingShopMsg"), "", "");
+      socketEmitWithErrorTarget("printingShopMsg", "paper:copy-design", {
+        styleId: design.styleId,
+      });
+    });
+    card.append(preview, info, btn);
+    list.appendChild(card);
+  }
+}
+
+function refreshPrintingShopPanel() {
+  const btn = $("btnCreatePaper");
+  const cost = Math.max(0, Number(printingShopConfig.paperSheetRpCost) || PAPER_SHEET_RP_COST_FALLBACK);
+  if (btn) {
+    btn.textContent = `Create blank paper (${cost} RP)`;
+    btn.disabled = !me;
+  }
+  renderPrintingShopDesigns();
+}
+
+function renderStationKiosk(station) {
+  const section = $("stationKioskSection");
+  const list = $("stationKioskList");
+  if (!section || !list) return;
+  const ownsStation =
+    !!me &&
+    !!station &&
+    station.status === "active" &&
+    station.owner &&
+    station.owner !== "GM" &&
+    station.owner === me.id;
+  if (!ownsStation) {
+    section.style.display = "none";
+    list.innerHTML = "";
+    return;
+  }
+  section.style.display = "block";
+  list.innerHTML = "";
+  const styles = Array.from(paperStyleCatalog.entries())
+    .filter(([, meta]) => meta && meta.custom && String(meta.ownerId || "") === String(me.id || ""))
+    .map(([id, meta]) => ({ id, meta }));
+  if (styles.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted small";
+    empty.textContent = "No paper styles yet.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const { id, meta } of styles) {
+    const card = document.createElement("div");
+    card.className = "kiosk-style-card";
+    card.dataset.styleId = id;
+    const preview = document.createElement("div");
+    preview.className = "kiosk-style-preview";
+    for (const layer of ["bundle-back1", "bundle-front"]) {
+      const img = document.createElement("img");
+      img.className = `kiosk-style-layer ${layer}`;
+      img.src = meta.art;
+      img.alt = layer === "bundle-front" ? `${meta.label} paper style` : "";
+      img.draggable = false;
+      preview.appendChild(img);
+    }
+    const info = document.createElement("div");
+    info.className = "kiosk-style-info";
+    const name = document.createElement("div");
+    name.className = "kiosk-style-name";
+    name.textContent = meta.label;
+    const status = document.createElement("div");
+    status.className = "kiosk-style-status";
+    status.textContent = meta.finalized
+      ? meta.listed
+        ? `Listed - ${meta.priceRp} RP`
+        : "Finalized"
+      : "Draft";
+    info.append(name, status);
+    const controls = document.createElement("div");
+    controls.className = "kiosk-style-controls";
+    const priceLabel = document.createElement("label");
+    priceLabel.className = "kiosk-price-label";
+    const priceInput = document.createElement("input");
+    priceInput.type = "number";
+    priceInput.min = "1";
+    priceInput.max = "1000000";
+    priceInput.step = "1";
+    priceInput.value = String(Math.max(1, Math.floor(Number(meta.priceRp) || 25)));
+    priceInput.className = "kiosk-price-input";
+    priceInput.disabled = !meta.finalized;
+    priceInput.setAttribute("aria-label", `${meta.label} kiosk price in RP`);
+    priceLabel.append(priceInput, document.createTextNode(" RP"));
+    const listBtn = document.createElement("button");
+    listBtn.type = "button";
+    listBtn.className = "btn small primary";
+    listBtn.textContent = meta.listed ? "Update Price" : "List";
+    listBtn.disabled = !meta.finalized;
+    listBtn.addEventListener("click", () => {
+      setMsg($("stationKioskMsg"), "", "");
+      socketEmitWithErrorTarget("stationKioskMsg", "paper:kiosk-list", {
+        styleId: id,
+        priceRp: Number(priceInput.value),
+      });
+    });
+    controls.append(priceLabel, listBtn);
+    if (meta.listed) {
+      const unlistBtn = document.createElement("button");
+      unlistBtn.type = "button";
+      unlistBtn.className = "btn small";
+      unlistBtn.textContent = "Unlist";
+      unlistBtn.addEventListener("click", () => {
+        setMsg($("stationKioskMsg"), "", "");
+        socketEmitWithErrorTarget("stationKioskMsg", "paper:kiosk-unlist", { styleId: id });
+      });
+      controls.appendChild(unlistBtn);
+    }
+    card.append(preview, info, controls);
+    list.appendChild(card);
+  }
+}
+
+function refreshPaperShopUI() {
+  const panel = $("herePaperShopPanel");
+  const list = $("paperShopList");
+  if (!panel || !list) return;
+  const person = currentPerson();
+  if (!person || person.aboard) {
+    panel.style.display = "none";
+    list.innerHTML = "";
+    return;
+  }
+  const station = stations.find((entry) => entry.id === person.stationId);
+  const title = $("paperShopTitle");
+  if (title) {
+    const kioskStation = !!(
+      station &&
+      station.status === "active" &&
+      station.owner &&
+      station.owner !== "GM"
+    );
+    title.textContent = kioskStation ? "Postcard kiosk" : "Postcards";
+  }
+  const offers = Array.isArray(paperShops[String(person.stationId)])
+    ? paperShops[String(person.stationId)]
+    : [];
+  if (offers.length === 0) {
+    panel.style.display = "none";
+    list.innerHTML = "";
+    return;
+  }
+  panel.style.display = "block";
+  list.innerHTML = "";
+  for (const offer of offers) {
+    if (!offer || !offer.styleId) continue;
+    const card = document.createElement("div");
+    card.className = "paper-shop-card";
+    const img = document.createElement("img");
+    img.className = "paper-shop-art";
+    img.src = offer.art || "/assets/postcard-alpha-art-side.png";
+    img.alt = "";
+    img.draggable = false;
+    const name = document.createElement("div");
+    name.className = "paper-shop-name";
+    name.textContent = offer.name || "Postcard";
+    const price = document.createElement("div");
+    price.className = "paper-shop-price";
+    price.textContent = `${Math.max(0, Number(offer.priceRp) || 0)} RP`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary";
+    btn.textContent = "Buy";
+    btn.addEventListener("click", () => {
+      setMsg($("paperShopMsg"), "", "");
+      socketEmitWithErrorTarget("paperShopMsg", "paper:buy-blank", { styleId: offer.styleId });
+    });
+    card.append(img, name, price, btn);
+    list.appendChild(card);
+  }
 }
 
 function refreshHereUI() {
@@ -811,6 +2178,8 @@ function refreshHereUI() {
   const galleryPanel = $("hereGalleryPanel");
   const idOfficePanel = $("hereIdOfficePanel");
   const clubhousePanel = $("hereClubhousePanel");
+  const printingShopPanel = $("herePrintingShopPanel");
+  const servicesPanel = $("herePublicBuildingServicesPanel");
   const hidePanels = () => {
     if (trainPanel) trainPanel.style.display = "none";
     if (stationPanel) stationPanel.style.display = "none";
@@ -818,6 +2187,8 @@ function refreshHereUI() {
     if (galleryPanel) galleryPanel.style.display = "none";
     if (idOfficePanel) idOfficePanel.style.display = "none";
     if (clubhousePanel) clubhousePanel.style.display = "none";
+    if (printingShopPanel) printingShopPanel.style.display = "none";
+    if (servicesPanel) servicesPanel.style.display = "none";
   };
   const person = currentPerson();
   if (!person) {
@@ -830,11 +2201,15 @@ function refreshHereUI() {
   const atGallery = !aboard && !!(galleryLoc && person.stationId === galleryLoc.id);
   const atIdOffice = !aboard && !!(idOfficeLoc && person.stationId === idOfficeLoc.id);
   const atClubhouse = !aboard && !!(clubhouseLoc && person.stationId === clubhouseLoc.id);
+  const atPrintingShop = !aboard && !!(printingShopLoc && person.stationId === printingShopLoc.id);
   const atStation = !aboard && !!station;
   const locKey = aboard ? `aboard:${person.ridingTo}` : `at:${person.stationId}`;
   if (locKey !== hereLocationKey) {
     hereLocationKey = locKey;
+    if (!atPrintingShop) stopXeroxSfx();
     inboxStationId = null;
+    closeStationDisplayPicker();
+    clearHerePanelMessages();
     resetPostOfficeMailUI();
     const hereBody = $("tab-here");
     if (hereBody) hereBody.scrollTop = 0;
@@ -845,6 +2220,9 @@ function refreshHereUI() {
   if (atStation && stationPanel) {
     stationPanel.style.display = "block";
     renderHereStationInfo(station);
+    renderStationKiosk(station);
+  } else {
+    renderStationKiosk(null);
   }
   if (atPO && postOfficePanel) {
     postOfficePanel.style.display = "block";
@@ -868,7 +2246,31 @@ function refreshHereUI() {
     invoiceHistoryLoaded = false;
     if (clubhousePostingSlot != null) clubhousePostingSlot = null;
   }
+  if (atPrintingShop && printingShopPanel) {
+    printingShopPanel.style.display = "block";
+    refreshPrintingShopPanel();
+  }
+  const activePublicPanel = atGallery
+    ? galleryPanel
+    : atIdOffice
+      ? idOfficePanel
+      : atClubhouse
+        ? clubhousePanel
+        : atPrintingShop
+          ? printingShopPanel
+          : null;
+  if (servicesPanel && activePublicPanel) {
+    const slot = activePublicPanel.querySelector(".public-building-services-slot");
+    if (slot) slot.appendChild(servicesPanel);
+    servicesPanel.style.display = "block";
+    if (inboxStationId !== person.stationId && $("buildingMailboxInbox")) {
+      $("buildingMailboxInbox").innerHTML = `<div class="muted">Click "Check mailbox" to view delivered postcards at ${escapeHtml(stationName(person.stationId))}.</div>`;
+    }
+  }
+  refreshExtraCmcButton();
+  refreshPaperShopUI();
   if (!atGallery && selectedGalleryEntryId) closeGalleryPostcardModal();
+  if (!atClubhouse && selectedClubhousePostId) closeClubhousePostcardModal();
   if (selectedStationId != null) refreshBuildingPopup();
 }
 
@@ -879,7 +2281,11 @@ document.querySelectorAll(".tab").forEach((btn) => {
       dismissPostcardSentState();
       exitPostcardEditorFullscreen();
     }
-    if (btn.dataset.tab !== "here" && selectedGalleryEntryId) closeGalleryPostcardModal();
+    if (btn.dataset.tab !== "here") {
+      if (selectedGalleryEntryId) closeGalleryPostcardModal();
+      if (selectedClubhousePostId) closeClubhousePostcardModal();
+    }
+    if (btn.dataset.tab !== "postage" && activeCollectorBookId) closeCollectorBook();
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -943,6 +2349,9 @@ socket.on("init", (data) => {
   idOfficeConfig = data.idOfficeConfig || idOfficeConfig;
   clubhouseLoc = data.clubhouse || null;
   clubhouseConfig = data.clubhouseConfig || clubhouseConfig;
+  printingShopLoc = data.printingShop || null;
+  printingShopConfig = data.printingShopConfig || printingShopConfig;
+  paperShops = data.paperShops && typeof data.paperShops === "object" ? data.paperShops : {};
   if (Number.isFinite(Number(data.serverNow))) setServerNow(data.serverNow);
   devEnabled = !!data.dev?.enabled;
   configureDevTab();
@@ -960,19 +2369,27 @@ socket.on("init", (data) => {
   inboxStationId = null;
   activeMailboxKind = null;
   resetPostOfficeMailUI();
-  trainState = data.train;
+  trainStates = Array.isArray(data.trains) ? data.trains : data.train ? [data.train] : [];
   people = data.people || [];
   stationMail = data.mail || { waiting: {} };
+  collectorBooks = Array.isArray(data.collectorBooks) ? data.collectorBooks : [];
+  cmcCatalogItems = Array.isArray(data.cmcItems) ? data.cmcItems : [];
+  playerCatalogs = Array.isArray(data.catalogs) ? data.catalogs : [];
+  setPaperStylesFromServer(data.paperStyles || []);
+  if (activeCollectorBookId && !collectorBooks.some((book) => book.id === activeCollectorBookId)) {
+    closeCollectorBook();
+  }
   refreshPlayer();
   refreshStationSelect();
+  captureEditorBaseline();
   renderPostagePacks();
-  updateTrainFromServer(data.train);
+  updateTrainFromServer(trainStates);
   syncSceneStations();
   syncScenePeople();
   syncSceneMail();
   maybeBrowseGallery();
   maybeBrowseClubhouse();
-  refreshCassetteUI();
+  setCassettes(data.cassettes);
   maybeAutoPlayCassette();
   refreshPasskeyUI();
   if (pendingPasskeyNotice) {
@@ -1001,6 +2418,246 @@ socket.on("time:update", ({ serverNow, skippedDays } = {}) => {
   }
   if (me) refreshPlayer();
   updateDevTimeDisplay();
+});
+
+socket.on("cassettes:update", (list) => {
+  setCassettes(list);
+  if (me?.cassetteAutoplay) maybeAutoPlayCassette();
+});
+
+socket.on("collectorBooks:update", (books) => {
+  collectorBooks = Array.isArray(books) ? books : [];
+  if (activeCollectorBookId && !collectorBooks.some((book) => book.id === activeCollectorBookId)) {
+    closeCollectorBook();
+  } else {
+    renderCollectorBooks();
+    if (activeCollectorBookId) renderCollectorBookPanel();
+  }
+});
+
+socket.on("collectorBook:equipped", ({ bookId, message } = {}) => {
+  if (message && $("pocketMsg")) setMsg($("pocketMsg"), message, "ok");
+  if (!bookId) return;
+  document.querySelector('.tab[data-tab="postage"]')?.click();
+  openCollectorBook(bookId);
+});
+
+socket.on("collectorBook:unequipped", ({ message } = {}) => {
+  if (message && $("collectorBookMsg")) setMsg($("collectorBookMsg"), message, "ok");
+  if (message && $("pocketMsg")) setMsg($("pocketMsg"), message, "ok");
+});
+
+socket.on("collectorBook:recycled", ({ message } = {}) => {
+  if (activeRecycleAnimation?.kind === "pocket") {
+    const slotEl = activeRecycleAnimation.slotEl;
+    slotEl?.classList.remove("recycling-slot");
+    activeRecycleAnimation = null;
+    refreshPocketUI();
+  }
+  if (message && $("pocketMsg")) setMsg($("pocketMsg"), message, "ok");
+});
+
+socket.on("catalogs:update", (catalogs) => {
+  playerCatalogs = Array.isArray(catalogs) ? catalogs : [];
+});
+
+socket.on("paperStyles:update", (styles) => {
+  setPaperStylesFromServer(styles);
+  refreshPostcardPaperUI();
+  refreshPocketUI();
+  refreshPaperShopUI();
+  if (isAtPrintingShop()) refreshPrintingShopPanel();
+  if (isAtStation()) {
+    const person = currentPerson();
+    const station = person ? stations.find((s) => s.id === person.stationId) : null;
+    if (station) renderStationKiosk(station);
+  }
+});
+
+socket.on("paperShops:update", (shops) => {
+  paperShops = shops && typeof shops === "object" ? shops : {};
+  refreshPaperShopUI();
+});
+
+socket.on("paper:sheet-created", ({ message } = {}) => {
+  queueHydraulicPressSfx(0.9);
+  if (message && $("printingShopMsg")) setMsg($("printingShopMsg"), message, "ok");
+  if (message && $("pocketMsg")) setMsg($("pocketMsg"), message, "ok");
+});
+
+socket.on("paper:recycled", ({ message, rp } = {}) => {
+  if ($("pocketMsg")) setMsg($("pocketMsg"), message || (rp != null ? `Recycled for RP. RP: ${rp}` : "Recycled."), "ok");
+});
+
+socket.on("paper:trashed", ({ message } = {}) => {
+  playTrashSfx();
+  if (message && $("pocketMsg")) setMsg($("pocketMsg"), message, "ok");
+});
+
+socket.on("paper:purchased", ({ message } = {}) => {
+  playUiSfx(BUY_ITEM_SFX, 0.9);
+  if (message && $("paperShopMsg")) setMsg($("paperShopMsg"), message, "ok");
+  if (message && $("pocketMsg")) setMsg($("pocketMsg"), message, "ok");
+});
+
+socket.on("paper:custom-created", ({ style, slot } = {}) => {
+  if (!style || !style.id) return;
+  if (!paperStyleCatalog.has(style.id)) {
+    const list = [
+      ...Array.from(paperStyleCatalog.entries()).map(([id, meta]) => ({
+        id,
+        name: meta.label,
+        art: meta.art,
+        postage: meta.postage,
+        custom: meta.custom,
+        ownerId: meta.ownerId,
+        priceRp: meta.priceRp,
+        finalized: meta.finalized,
+        finalizedAt: meta.finalizedAt,
+        listed: meta.listed,
+      })),
+      style,
+    ];
+    setPaperStylesFromServer(list);
+  }
+  const targetSlot = Number(slot);
+  if (Number.isInteger(targetSlot) && targetSlot >= 0) {
+    beginBlankPostcardEdit(targetSlot, String(style.id), { paperStyleEditor: true });
+  }
+});
+
+socket.on("paper:design-copy-queued", () => {
+  if (isAtPrintingShop()) queueXeroxSfx(0.9);
+});
+
+socket.on("paper:design-copied", ({ message } = {}) => {
+  if (message && $("printingShopMsg")) setMsg($("printingShopMsg"), message, "ok");
+  if (message && $("pocketMsg")) setMsg($("pocketMsg"), message, "ok");
+});
+
+socket.on("paper:kiosk-updated", ({ message } = {}) => {
+  if (message && $("stationKioskMsg")) setMsg($("stationKioskMsg"), message, "ok");
+});
+
+socket.on("catalog:extra-picked", ({ issueDate } = {}) => {
+  if ($("extraCmcMsg")) {
+    setMsg($("extraCmcMsg"), `Picked up an extra Chippy's Mailorder Catalog${issueDate ? ` (Issue ${issueDate})` : ""}.`, "ok");
+  }
+  refreshExtraCmcButton();
+});
+
+socket.on("catalog:collected", ({ issueDate } = {}) => {
+  if (!issueDate) return;
+  playCatalogPickupAnimation(issueDate);
+  if ($("poBoxMsg")) {
+    setMsg($("poBoxMsg"), `Chippy's Mailorder Catalog issue ${issueDate} added to your pocket.`, "ok");
+  }
+});
+
+socket.on("catalog:trashed", () => {
+  playTrashSfx();
+  if ($("pocketMsg")) setMsg($("pocketMsg"), "Chippy's Mailorder Catalog trashed.", "ok");
+});
+
+socket.on("catalog:recycled", ({ rp } = {}) => {
+  const text = `Chippy's Mailorder Catalog recycled. RP: ${rp}`;
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+  if (activeRecycleAnimation?.kind === "pocket" && activeRecycleAnimation.recycleKind === "catalog") {
+    const slotEl = activeRecycleAnimation.slotEl;
+    slotEl?.classList.remove("recycling-slot");
+    activeRecycleAnimation = null;
+    refreshPocketUI();
+  }
+});
+
+socket.on("package:collected", ({ kind, name } = {}) => {
+  if (kind !== "book") playUiSfx(PICKUP_SFX, 0.9);
+  if (!name) return;
+  const text = `${name} added to your pocket.`;
+  if ($("poBoxMsg")) setMsg($("poBoxMsg"), text, "ok");
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+});
+
+socket.on("package:equipped", ({ name } = {}) => {
+  playUiSfx("/assets/sfx/cassette-handling.mp3", 0.9);
+  if ($("pocketMsg") && name) setMsg($("pocketMsg"), `Equipped ${name}.`, "ok");
+});
+
+socket.on("cassette:pocketed", ({ name } = {}) => {
+  if ($("cassetteMsg")) {
+    setMsg($("cassetteMsg"), name ? `Pocketed ${name}.` : "Cassette pocketed.", "ok");
+  }
+});
+
+socket.on("package:trashed", ({ name } = {}) => {
+  playTrashSfx();
+  if ($("pocketMsg")) setMsg($("pocketMsg"), name ? `Trashed ${name}.` : "Cassette trashed.", "ok");
+});
+
+socket.on("catalog:state", (state) => {
+  if (!state || typeof state !== "object") return;
+  catalogState = {
+    issueDate: String(state.issueDate || ""),
+    items: Array.isArray(state.items) ? state.items : [],
+    bizAttached: !!state.bizAttached,
+  };
+  if (Array.isArray(state.items) && state.items.length > 0) {
+    cmcCatalogItems = state.items.slice(0, 5);
+  }
+  if (catalogPendingOpen) {
+    catalogPendingOpen = false;
+    openCourrierCatalogModal();
+  }
+  if (catalogModalOpen) renderCourrierCatalogModal();
+});
+
+socket.on("catalog:biz-detached", ({ issueDate, blankSlot } = {}) => {
+  const date = String(issueDate || "");
+  if (date && catalogState.issueDate === date) {
+    catalogState = { ...catalogState, bizAttached: false };
+  }
+  if (date && Array.isArray(playerCatalogs)) {
+    for (const catalog of playerCatalogs) {
+      if (catalog && catalog.issueDate === date) catalog.bizAttached = false;
+    }
+  }
+  if (date && pendingDetachCatalogBizIssueDate === date) {
+    pendingDetachCatalogBizIssueDate = "";
+    playUiSfx("/assets/sfx/paper-tear-2.mp3", 0.9);
+    if (pendingOrderFormIssueDate === date) {
+      pendingOrderFormIssueDate = "";
+      pendingOpenOrderFormAfterPocket = false;
+      pendingOpenOrderFormAfterRecycle = false;
+      beginMailorderOrderForm(blankSlot ?? null);
+    }
+  }
+});
+
+socket.on("mailorder:processed", ({ items } = {}) => {
+  playUiSfx(BUY_ITEM_SFX, 0.9);
+  const names = (Array.isArray(items) ? items : [])
+    .map((item) => item && item.name)
+    .filter(Boolean)
+    .join(", ");
+  const text = names
+    ? `Chippy's Mailorder Catalog received your order: ${names}. Your items are being mailed to your PO Box.`
+    : "Chippy's Mailorder Catalog received your order. Your items are being mailed to your PO Box.";
+  if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+});
+
+socket.on("mailorder:underpaid", ({ sent, required } = {}) => {
+  const text = `Mailorder postcard returned: Underpaid for merchandice. Please affix additional postage. ${Number(sent) || 0}/${Number(required) || 0}`;
+  if ($("letterMsg")) setMsg($("letterMsg"), text, "error");
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "error");
+});
+
+socket.on("postcard:returned-to-sender", ({ message } = {}) => {
+  const text =
+    message ||
+    "Return to Sender: regular postcards cannot be delivered to Chippy's Mailorder Catalog. Check your PO Box.";
+  if ($("letterMsg")) setMsg($("letterMsg"), text, "error");
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "error");
 });
 
 socket.on("clubhouse:state", (state) => {
@@ -1086,9 +2743,16 @@ socket.on("station:fire-out", () => {
   setMsg($("mailboxMsg"), "Fire put out.", "ok");
 });
 
-socket.on("train:tick", (t) => {
-  trainState = t;
-  updateTrainFromServer(t);
+socket.on("train:tick", (payload) => {
+  const list = Array.isArray(payload?.trains)
+    ? payload.trains
+    : Array.isArray(payload)
+      ? payload
+      : payload && typeof payload.t === "number"
+        ? [payload]
+        : [];
+  trainStates = list;
+  updateTrainFromServer(list);
 });
 
 function stopName(id) {
@@ -1096,10 +2760,12 @@ function stopName(id) {
   if (galleryLoc && id === galleryLoc.id) return galleryLoc.name || "Art Gallery";
   if (idOfficeLoc && id === idOfficeLoc.id) return idOfficeLoc.name || "ID Office";
   if (clubhouseLoc && id === clubhouseLoc.id) return clubhouseLoc.name || "Crystal Clubhouse";
+  if (printingShopLoc && id === printingShopLoc.id) return printingShopLoc.name || "Printing Shop";
   return `station #${id}`;
 }
 
 socket.on("postage:result", ({ packId, stamps, crystals }) => {
+  playUiSfx(BUY_ITEM_SFX, 0.9);
   const pack = postage.packs.find((p) => p.id === packId);
   const names = (stamps || []).map((id) => {
     const meta = postage.stamps.find((s) => s.id === id);
@@ -1131,6 +2797,13 @@ socket.on("postoffice:design-sold", (payload) => {
 
 socket.on("idoffice:appearance-set", () => {
   setMsg($("idOfficeMsg"), "Appearance updated.", "ok");
+});
+
+socket.on("idoffice:voice-set", ({ voiceId } = {}) => {
+  if (me) me.voiceId = normalizeIdVoiceId(voiceId);
+  idVoiceDraft = null;
+  refreshIdOfficeUI();
+  setMsg($("idOfficeMsg"), "Voice updated.", "ok");
 });
 
 socket.on("idoffice:renamed", ({ name }) => {
@@ -1174,28 +2847,48 @@ socket.on("pocket:update", (slots) => {
     ? slots
     : Array.from({ length: Number(config.POCKET_SLOTS) || 16 }, () => null);
   refreshPocketUI();
+  refreshPostcardEditorAccess();
   if (isAtClubhouse()) refreshClubhouseUI();
   if (isAtGallery()) renderGallerySubmitPanel();
-});
-
-socket.on("postcard:bought", ({ quantity, cost, postcards }) => {
-  const text = `Bought ${quantity} postcard${quantity === 1 ? "" : "s"} for ${cost} RP. You now have ${postcards}.`;
-  if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), text, "ok");
-  if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
-  refreshPostcardEditorAccess();
+  if (isAtStation()) {
+    const person = currentPerson();
+    const station = person ? stations.find((s) => s.id === person.stationId) : null;
+    if (station) {
+      renderStationDisplayCase(station);
+      renderStationKiosk(station);
+    }
+  }
+  if (isAtPrintingShop()) refreshPrintingShopPanel();
 });
 
 socket.on("postcard:pocketed", ({ letterId, slot, updated }) => {
+  const openOrderForm = pendingOpenOrderFormAfterPocket;
+  pendingOpenOrderFormAfterPocket = false;
   pocketingPostcard = false;
+  playUiSfx(PICKUP_SFX, 0.9);
   resetPostcard();
   const text = `Postcard ${updated ? "saved" : "pocketed"} in slot ${Number(slot) + 1}. Edits kept.`;
   if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), text, "ok");
   if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   updatePocketPostcardButton();
+  if (openOrderForm) {
+    if (pendingOrderFormIssueDate) requestCatalogBizDetach(pendingOrderFormIssueDate);
+    else beginMailorderOrderForm();
+  } else {
+    document.querySelector('.tab[data-tab="pocket"]')?.click();
+  }
+});
+
+socket.on("pocket:trashed", ({ message } = {}) => {
+  playTrashSfx();
+  const text = message || "Postcard trashed.";
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
 });
 
 socket.on("pocket:recycled", ({ slot, rp }) => {
+  const openOrderForm = pendingOpenOrderFormAfterRecycle;
+  pendingOpenOrderFormAfterRecycle = false;
   const text = `Postcard recycled. RP: ${rp}`;
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), text, "ok");
@@ -1205,11 +2898,19 @@ socket.on("pocket:recycled", ({ slot, rp }) => {
     activeRecycleAnimation = null;
     refreshPocketUI();
   }
+  if (openOrderForm) {
+    if (pendingOrderFormIssueDate) {
+      requestCatalogBizDetach(pendingOrderFormIssueDate);
+    } else {
+      resetPostcard();
+      beginMailorderOrderForm();
+    }
+  }
 });
 
 socket.on("pocket:stamp-lifted", ({ stampName, letterId, stamps, cancels }) => {
   stampModalBusy = false;
-  const text = `Lifted cancelled stamp${stampName ? `: ${stampName}` : ""} for 100 RP! Added to your cancelled stamp collection in the Postage tab.`;
+  const text = `Lifted cancelled stamp${stampName ? `: ${stampName}` : ""} for ${STAMP_LIFT_RP_COST} RP! Added to your cancelled stamp collection in the Postage tab.`;
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
   if ($("postageMsg")) setMsg($("postageMsg"), text, "ok");
@@ -1233,6 +2934,7 @@ socket.on("pocket:stamp-lifted", ({ stampName, letterId, stamps, cancels }) => {
 
 async function loadPocketPostcardIntoEditor(card) {
   if (!card) return;
+  avoidAutomaticBizPaper = false;
   cancelActiveTextEdit();
   // If the Postcard tab is still showing a previous send's mailbox animation,
   // dismiss it immediately so the pocketed postcard is not hidden or reset.
@@ -1248,42 +2950,87 @@ async function loadPocketPostcardIntoEditor(card) {
       ? [card.stampId]
       : [];
   postcardCancels = normalizeCancelLayers(card.cancels || card.cancel);
+  mailorderStampSlots = normalizePostageSlots(card.postageSlots);
+  mailorderFormItemIds =
+    Array.isArray(card.mailorderForm) && card.mailorderForm.length > 0
+      ? card.mailorderForm.slice(0, 5)
+      : normalizePostcardPaper(card.paper) === "biz"
+        ? currentCmcItemIds()
+        : [];
   reusedPocketCard = card;
+  paperStyleEditorActive = isCustomPaper(card.paper);
   renderPostcardGradeImprint();
   const destSel = $("stationSelect");
-  if (destSel && card.toStationId != null) {
+  if (activePostcardPaper() === "biz") {
+    selectMailorderDestination();
+  } else if (destSel && card.toStationId != null) {
     const destVal = String(card.toStationId);
     if ([...destSel.options].some((o) => o.value === destVal)) destSel.value = destVal;
   }
   pocketingPostcard = false;
+  const paper = activePostcardPaper();
+  const custom = isCustomPaper(paper);
+  prepareEditorCanvasForPaper(paper);
   refreshPostcardEditorAccess();
   const hint = $("postcardHint");
-  if (hint) hint.textContent = "Draw over the existing postcard, then spin to the postage side, affix a new stamp, and send it again.";
+  setCropMarksVisible(isPaperStyleEditorMode());
+  if (hint) {
+    hint.textContent =
+      paper === "biz"
+        ? "Loaded pocketed postcard. Spin to the postage side and send it again."
+        : custom
+          ? "Loaded pocketed custom style. Draw on the art and borders or spin to draw the postage side."
+          : "Draw over the existing postcard, then spin to the postage side, affix a new stamp, and send it again.";
+  }
   setPostcardRotation(0, false);
   refreshStampSelect();
   updateSendState();
 
-  // Load the existing art into the canvas (crop the 296x206 composite back to 264x176).
-  const img = new Image();
-  await new Promise((resolve) => {
-    img.onload = resolve;
-    img.onerror = resolve;
-    img.src = card.imageData;
-  });
-  ctx.fillStyle = "#fff1e8";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.imageSmoothingEnabled = false;
-  if (img.naturalWidth > 0) {
-    if (img.naturalWidth === 296 && img.naturalHeight === 206) {
-      ctx.drawImage(img, 16, 16, 264, 176, 0, 0, 264, 176);
-    } else {
-      const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-      const w = img.naturalWidth * scale;
-      const h = img.naturalHeight * scale;
-      ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  if (custom) {
+    await Promise.all([loadPostcardPaperImage(paper), loadPostcardPaperPostageImage(paper)]);
+    setActiveDrawingCanvas(artCanvas);
+    fillCanvasDirect(artCanvas, "#fff1e8");
+    const artCtx = artCanvas.getContext("2d");
+    const img = new Image();
+    await new Promise((resolve) => {
+      img.onload = resolve;
+      img.onerror = resolve;
+      img.src = card.imageData;
+    });
+    if (artCtx && img.naturalWidth > 0) {
+      artCtx.imageSmoothingEnabled = false;
+      artCtx.drawImage(
+        img,
+        CUSTOM_STYLE_BLEED,
+        CUSTOM_STYLE_BLEED,
+        CUSTOM_STYLE_WIDTH,
+        CUSTOM_STYLE_HEIGHT
+      );
+    }
+  } else {
+    ctx.fillStyle = "#fff1e8";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = false;
+    const img = new Image();
+    await new Promise((resolve) => {
+      img.onload = resolve;
+      img.onerror = resolve;
+      img.src = card.imageData;
+    });
+    if (img.naturalWidth > 0) {
+      if (img.naturalWidth === 296 && img.naturalHeight === 206) {
+        ctx.drawImage(img, 16, 16, 264, 176, 0, 0, 264, 176);
+      } else {
+        const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+        const w = img.naturalWidth * scale;
+        const h = img.naturalHeight * scale;
+        ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      }
     }
   }
+  editorCanvasPaperId = paper;
   resetUndoHistory();
+  captureEditorBaseline();
   const postcardTab = document.querySelector('.tab[data-tab="letter"]');
   if (postcardTab) postcardTab.click();
   if (isPostcardMaxed()) {
@@ -1299,6 +3046,11 @@ socket.on("pocket:editing", (card) => {
 });
 
 socket.on("letter:sent", ({ letterId, fromStationId, toStationId }) => {
+  if (pendingCmcOrderFormSend) {
+    resetToNonBizPaperAfterSend = true;
+    avoidAutomaticBizPaper = true;
+  }
+  pendingCmcOrderFormSend = false;
   const fromName = stationName(fromStationId ?? currentPerson()?.stationId);
   const message = `Postcard sent! Waiting in front of ${fromName} for pickup → ${mailDestinationName(toStationId)}.`;
   setMsg($("letterMsg"), message, "ok");
@@ -1310,15 +3062,20 @@ socket.on("letter:incoming", ({ fromName, toStationId }) => {
 });
 
 function setLetterRecycleBusy(busy) {
-  for (const id of ["btnPocket", "btnRecycle", "btnCloseLetter"]) {
+  for (const id of ["btnPocket", "btnRecycle"]) {
     const btn = $(id);
     if (btn) btn.disabled = busy;
   }
+  const closeBtn = $("btnCloseLetter");
+  if (closeBtn) closeBtn.disabled = false;
 }
+
+const RECYCLE_SFX = "/assets/sfx/crumple.mp3";
 
 function playRecycleAnimation(targetEl, duration = 250) {
   return new Promise((resolve) => {
     if (!targetEl) return resolve();
+    playUiSfx(RECYCLE_SFX, 0.9);
     const rect = targetEl.getBoundingClientRect();
     const fx = document.createElement("div");
     fx.className = "recycle-particles";
@@ -1345,9 +3102,12 @@ function playRecycleAnimation(targetEl, duration = 250) {
   });
 }
 
+const PICKUP_SFX = "/assets/sfx/pickup.mp3";
+
 function playPocketGrabAnimation(targetEl, duration = 760) {
   return new Promise((resolve) => {
     if (!targetEl) return resolve();
+    playUiSfx(PICKUP_SFX, 0.9);
     const rect = targetEl.getBoundingClientRect();
     const hand = document.createElement("div");
     hand.className = "pocket-grab-hand";
@@ -1400,6 +3160,11 @@ function setLetterViewerFlipped(flipped, animate = true) {
 function renderLetterPostageFace(letter) {
   const face = $("letterPostageFace");
   if (!face) return;
+  const paper = normalizePostcardPaper(letter.paper);
+  face.dataset.paper = paper;
+  applyPostcardPaperFaceBackground(face, paper, "postage");
+  const card = $("letterCard");
+  if (card) card.dataset.paper = paper;
   face.innerHTML = "";
   const stampSlot = document.createElement("div");
   stampSlot.className = "pocket-card-stamp-slot";
@@ -1420,6 +3185,12 @@ function renderLetterPostageFace(letter) {
   fromText.className = "pocket-card-from mail-card-from";
   fromText.textContent = letter.fromName || "";
   face.append(stampSlot, toText, fromText);
+  if (paper === "biz") {
+    face.appendChild(makeBizPostageSlotsElement(letter.postageSlots));
+  }
+  if (letter.mailorderError) {
+    face.appendChild(makeMailorderErrorImprintElement(letter.mailorderError));
+  }
   if (letter.gradeRating != null) {
     face.appendChild(makeGradeImprintElement(letter.gradeRating, "pocket-grade-imprint mail-grade-imprint"));
   }
@@ -1465,7 +3236,7 @@ function advanceMailboxViewer(removedLetterId) {
   const nextIndex = prevIndex >= 0 ? Math.min(prevIndex, remaining.length - 1) : 0;
   const next = remaining[nextIndex];
   setLetterRecycleBusy(true);
-  socket.emit("letter:open", { letterId: next.id });
+  socketEmitWithErrorTarget(mailboxErrorTargetId(), "letter:open", { letterId: next.id });
 }
 
 socket.on("letter:content", (letter) => {
@@ -1513,7 +3284,7 @@ socket.on("letter:content", (letter) => {
   const closeBtn = $("btnCloseLetter");
   if (closeBtn) {
     closeBtn.disabled = false;
-    closeBtn.textContent = letter.status === "trashed" ? "Return to Trash Bin" : "Close";
+    closeBtn.textContent = "Close";
   }
   viewer.style.display = "flex";
   closeBtn?.focus();
@@ -1522,6 +3293,7 @@ socket.on("letter:content", (letter) => {
 socket.on("letter:recycled", ({ letterId, rp }) => {
   setMsg($("letterMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if ($("mailboxMsg")) setMsg($("mailboxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
+  if ($("buildingMailboxMsg") && isAtPublicBuilding()) setMsg($("buildingMailboxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if ($("poBoxMsg") && isAtPostOffice()) setMsg($("poBoxMsg"), `Postcard recycled. RP: ${rp}`, "ok");
   if (canUseTrashBin()) setTrashBinMessage(`Postcard recycled. RP: ${rp}`, "ok");
   if (
@@ -1541,14 +3313,32 @@ socket.on("station:inbox", ({ stationId, letters }) => {
   renderInbox(stationId, letters);
 });
 
-socket.on("pobox:inbox", ({ letters } = {}) => {
+socket.on("pobox:inbox", ({ letters, catalogs, packages } = {}) => {
   if (!isAtPostOffice() || !postOfficeMailLoaded.pobox) return;
-  renderPoBoxInbox(letters);
+  renderPoBoxInbox(letters, catalogs, packages);
 });
 
-socket.on("trash:inbox", ({ letters } = {}) => {
+socket.on("trash:fetched", ({ kind, name, message } = {}) => {
+  playUiSfx(PICKUP_SFX, 0.9);
+  const target = trashMessageTargetId();
+  const text =
+    message ||
+    (kind === "cassette"
+      ? `Fetched ${name || "cassette"} from the trash.`
+      : kind === "postcard"
+        ? "Fetched postcard from the trash."
+        : kind === "paper"
+          ? "Fetched blank paper from the trash."
+          : kind === "blank_postcard"
+            ? "Fetched postcards from the trash."
+            : "Fetched item from the trash.");
+  if ($(target)) setMsg($(target), text, "ok");
+  if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
+});
+
+socket.on("trash:inbox", ({ letters, items } = {}) => {
   if (!canUseTrashBin() || !postOfficeMailLoaded.trash) return;
-  renderTrashInbox(letters);
+  renderTrashInbox(letters, items);
 });
 
 socket.on("mail:expired", ({ letterIds } = {}) => {
@@ -1580,6 +3370,12 @@ socket.on("error:msg", (m) => {
   stampModalBusy = false;
   if (stampLiftAnim) closeStampLiftAnimation();
   pocketingPostcard = false;
+  pendingOpenOrderFormAfterPocket = false;
+  pendingOpenOrderFormAfterRecycle = false;
+  pendingOrderFormIssueDate = "";
+  pendingDetachCatalogBizIssueDate = "";
+  pendingCmcOrderFormSend = false;
+  if (catalogModalOpen) renderCourrierCatalogModal();
   if (gallerySubmittingSlot != null) {
     gallerySubmittingSlot = null;
     renderGallerySubmitPanel();
@@ -1598,25 +3394,13 @@ socket.on("error:msg", (m) => {
     if (isAtIdOffice()) refreshIdOfficeUI();
   }
   updatePocketPostcardButton();
+  refreshExtraCmcButton();
   restoreRecycleAnimation();
   if (stampModalOpen) renderStampModal();
-  if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), m, "error");
-  // show in most relevant place
-  setMsg($("letterMsg"), m, "error");
-  setMsg($("exchangeMsg"), m, "error");
-  setMsg($("shopMsg"), m, "error");
-  setMsg($("travelMsg"), m, "error");
-  setMsg($("postageMsg"), m, "error");
-  if ($("galleryMsg")) setMsg($("galleryMsg"), m, "error");
-  if ($("galleryPostcardMsg")) setMsg($("galleryPostcardMsg"), m, "error");
-  if ($("pocketMsg")) setMsg($("pocketMsg"), m, "error");
-  if ($("postOfficeSellMsg")) setMsg($("postOfficeSellMsg"), m, "error");
-  if ($("idOfficeMsg")) setMsg($("idOfficeMsg"), m, "error");
-  if ($("mailboxMsg")) setMsg($("mailboxMsg"), m, "error");
-  if ($("poBoxMsg")) setMsg($("poBoxMsg"), m, "error");
-  setTrashBinMessage(m, "error");
-  if ($("clubhouseMsg")) setMsg($("clubhouseMsg"), m, "error");
-  if ($("devMsg")) setMsg($("devMsg"), m, "error");
+  const targetId = socketErrorTargetId || currentErrorMessageTargetId();
+  socketErrorTargetId = null;
+  const target = targetId ? $(targetId) : null;
+  if (target) setMsg(target, m, "error");
   updateSendState();
 });
 
@@ -1625,7 +3409,20 @@ socket.on("error:msg", (m) => {
 $("btnClaim").addEventListener("click", () => {
   const person = currentPerson();
   if (!person || person.aboard) return;
-  socket.emit("station:claim", { stationId: person.stationId });
+  socketEmitWithErrorTarget("mailboxMsg", "station:claim", { stationId: person.stationId });
+});
+
+$("btnStationDisplayAddStamp")?.addEventListener("click", () => {
+  openStationDisplayPicker("stamp");
+});
+
+$("btnStationDisplayAddPostcard")?.addEventListener("click", () => {
+  openStationDisplayPicker("postcard");
+});
+
+$("btnCloseStationDisplayPicker")?.addEventListener("click", closeStationDisplayPicker);
+$("stationDisplayPickerModal")?.addEventListener("click", (e) => {
+  if (e.target === $("stationDisplayPickerModal")) closeStationDisplayPicker();
 });
 
 $("travelSelect").addEventListener("change", () => refreshTravelUI());
@@ -1633,7 +3430,7 @@ $("travelSelect").addEventListener("change", () => refreshTravelUI());
 $("btnTravel").addEventListener("click", () => {
   const toStationId = Number($("travelSelect").value);
   if (!Number.isInteger(toStationId)) return;
-  socket.emit("player:travel", { toStationId });
+  socketEmitWithErrorTarget("travelMsg", "player:travel", { toStationId });
   setMsg($("travelMsg"), "Using ticket...", "");
 });
 
@@ -1658,7 +3455,7 @@ $("btnRideTrainHere")?.addEventListener("click", () => {
     sel.value = String(id);
   }
   setMsg($("travelMsg"), "Using ticket...", "");
-  socket.emit("player:travel", { toStationId: id });
+  socketEmitWithErrorTarget("travelMsg", "player:travel", { toStationId: id });
   closeBuildingPopup({ clearSelection: false });
 });
 
@@ -1685,6 +3482,19 @@ $("galleryPostcardCard")?.addEventListener("keydown", (e) => {
   setGalleryPostcardFlipped(!galleryPostcardFlipped, true);
 });
 
+$("btnCloseClubhousePostcard")?.addEventListener("click", closeClubhousePostcardModal);
+$("clubhousePostcardModal")?.addEventListener("click", (e) => {
+  if (e.target === $("clubhousePostcardModal")) closeClubhousePostcardModal();
+});
+$("clubhousePostcardCard")?.addEventListener("click", () => {
+  setClubhousePostcardFlipped(!clubhousePostcardFlipped, true);
+});
+$("clubhousePostcardCard")?.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  setClubhousePostcardFlipped(!clubhousePostcardFlipped, true);
+});
+
 $("btnConfirmRegrade")?.addEventListener("click", confirmRegrade);
 $("btnCancelRegrade")?.addEventListener("click", closeRegradeConfirm);
 $("regradeConfirmModal")?.addEventListener("click", (e) => {
@@ -1708,7 +3518,7 @@ $("btnIdChangeName")?.addEventListener("click", async () => {
   }
   const check = await new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ ok: true }), 1500);
-    socket.emit("idoffice:check-name", { name }, (result) => {
+    socketEmitWithErrorTarget("idOfficeMsg", "idoffice:check-name", { name }, (result) => {
       clearTimeout(timer);
       resolve(result && typeof result === "object" ? result : { ok: true });
     });
@@ -1750,36 +3560,58 @@ $("btnCollect").addEventListener("click", () => {
   if (!person || person.aboard) return;
   inboxStationId = person.stationId;
   setMsg($("mailboxMsg"), "", "");
-  socket.emit("station:collect", { stationId: person.stationId });
+  socketEmitWithErrorTarget("mailboxMsg", "station:collect", { stationId: person.stationId });
+});
+
+$("btnCheckBuildingMailbox")?.addEventListener("click", () => {
+  const person = currentPerson();
+  if (!person || person.aboard || !isAtPublicBuilding()) return;
+  inboxStationId = person.stationId;
+  setMsg($("buildingMailboxMsg"), "", "");
+  socketEmitWithErrorTarget("buildingMailboxMsg", "station:collect", { stationId: person.stationId });
 });
 
 $("btnCheckPoBox")?.addEventListener("click", () => {
   if (!isAtPostOffice()) return;
   postOfficeMailLoaded.pobox = true;
   setMsg($("poBoxMsg"), "", "");
-  socket.emit("pobox:collect");
+  socketEmitWithErrorTarget("poBoxMsg", "pobox:collect");
 });
 
 function requestTrashBin() {
   if (!canUseTrashBin()) return;
   postOfficeMailLoaded.trash = true;
   setTrashBinMessage("", "");
-  socket.emit("trash:collect");
+  socketEmitWithErrorTarget(trashMessageTargetId(), "trash:collect");
 }
 
 $("btnCheckTrash")?.addEventListener("click", requestTrashBin);
 $("btnStationTrash")?.addEventListener("click", requestTrashBin);
+$("btnBuildingTrash")?.addEventListener("click", requestTrashBin);
 
 $("btnPutOutFire")?.addEventListener("click", () => {
   const person = currentPerson();
   if (!person || person.aboard) return;
   const s = stations.find((st) => st.id === person.stationId);
   if (!s || !s.burning || !me || s.owner !== me.id) return;
-  socket.emit("station:put-out-fire", { stationId: s.id });
+  socketEmitWithErrorTarget("mailboxMsg", "station:put-out-fire", { stationId: s.id });
 });
 
 $("btnHerePostage")?.addEventListener("click", () => {
   document.querySelector('.tab[data-tab="postage"]')?.click();
+});
+
+$("btnCreatePaper")?.addEventListener("click", () => {
+  setMsg($("printingShopMsg"), "", "");
+  socketEmitWithErrorTarget("printingShopMsg", "paper:create-sheet");
+});
+
+$("btnExtraCmc")?.addEventListener("click", () => {
+  if (!isAtPostOffice()) return;
+  const btn = $("btnExtraCmc");
+  if (btn) btn.disabled = true;
+  setMsg($("extraCmcMsg"), "", "");
+  socketEmitWithErrorTarget("extraCmcMsg", "catalog:pick-extra");
 });
 
 function cancelLetterRecycleOverlay() {
@@ -1805,25 +3637,63 @@ function showLetterRecycleOverlay() {
   }
 }
 
+function pocketRecycleGain(kind, item) {
+  if (kind === "catalog") return 5;
+  if (kind === "postcard") return 10;
+  if (kind === "book") return 10;
+  if (kind === "paper") return Math.max(1, Number(item?.count) || 1);
+  return 0;
+}
+
+function pocketRecycleItemId(kind, item) {
+  if (kind === "catalog") return item?.issueDate;
+  if (kind === "postcard") return item?.letterId;
+  if (kind === "book") return item?.packageId || item?.id || "";
+  return String(item?.count ?? "");
+}
+
+function pocketRecycleButtonLabel(kind, item = null) {
+  if (kind === "catalog") return "Recycle (+5 RP)";
+  if (kind === "postcard") return "Recycle (+10 RP)";
+  if (kind === "book") return "Recycle (+10 RP)";
+  return `Recycle (+${pocketRecycleGain(kind, item)} RP)`;
+}
+
+function pocketRecycleButtonTitle(kind, item = null) {
+  if (kind === "catalog") return "Recycle this mailorder catalog for 5 RP";
+  if (kind === "postcard") return "Recycle this postcard for 10 RP";
+  if (kind === "book") return "Recycle this collector book for 10 RP";
+  if (kind === "paper") return `Recycle this blank paper for ${pocketRecycleGain(kind, item)} RP`;
+  return "Recycle this item";
+}
+
 function cancelPendingPocketRecycle() {
   if (!pendingPocketRecycle) return;
-  const { overlay, button } = pendingPocketRecycle;
+  const { overlay, button, kind, item } = pendingPocketRecycle;
   if (overlay) overlay.style.display = "none";
   if (button) {
-    button.textContent = "Recycle (+10 RP)";
-    button.title = "Recycle this postcard for 10 RP";
+    button.textContent = pocketRecycleButtonLabel(kind, item);
+    button.title = pocketRecycleButtonTitle(kind, item);
   }
   pendingPocketRecycle = null;
 }
 
-function showPocketRecycleOverlay(slot, letterId, slotEl, overlay, button) {
+function showPocketRecycleOverlay(slot, item, slotEl, overlay, button, kind = "postcard") {
   cancelPendingPocketRecycle();
   if (overlay) overlay.style.display = "flex";
   if (button) {
     button.textContent = "Cancel";
     button.title = "Cancel recycling";
   }
-  pendingPocketRecycle = { slot, letterId, slotEl, overlay, button };
+  pendingPocketRecycle = {
+    slot,
+    kind,
+    item,
+    itemId: pocketRecycleItemId(kind, item),
+    slotEl,
+    overlay,
+    button,
+  };
 }
 
 async function beginLetterRecycle(letterId) {
@@ -1840,18 +3710,25 @@ async function beginLetterRecycle(letterId) {
   ) {
     return;
   }
-  socket.emit("letter:recycle", { letterId });
+  socketEmitWithErrorTarget(mailboxErrorTargetId(), "letter:recycle", { letterId });
 }
 
-async function beginPocketRecycle(slot, slotEl, letterId) {
+async function beginPocketRecycle(slot, slotEl, item, kind = "postcard") {
   if (activeRecycleAnimation || !slotEl || !slotEl.isConnected) return;
-  const imgWrap = slotEl.querySelector(".pocket-image-wrap");
-  if (imgWrap) {
+  const imgWrap = slotEl.querySelector(kind === "postcard" ? ".pocket-image-wrap" : ".pocket-item-art-wrap");
+  if (imgWrap && kind === "postcard") {
     imgWrap.classList.remove("flipped");
-    if (letterId) pocketFlippedLetters.delete(letterId);
+    if (item?.letterId) pocketFlippedLetters.delete(item.letterId);
   }
   const target = imgWrap || slotEl;
-  activeRecycleAnimation = { kind: "pocket", slot, target, slotEl };
+  activeRecycleAnimation = {
+    kind: "pocket",
+    slot,
+    target,
+    slotEl,
+    recycleKind: kind,
+    itemId: pocketRecycleItemId(kind, item),
+  };
   slotEl.classList.add("recycling-slot");
   await playRecycleAnimation(target);
   if (
@@ -1861,7 +3738,15 @@ async function beginPocketRecycle(slot, slotEl, letterId) {
   ) {
     return;
   }
-  socket.emit("pocket:recycle", { slot });
+  if (kind === "catalog") {
+    socketEmitWithErrorTarget("pocketMsg", "catalog:recycle", { issueDate: item.issueDate, slot });
+  } else if (kind === "book") {
+    socketEmitWithErrorTarget("pocketMsg", "collectorBook:recycle", { slot });
+  } else if (kind === "paper") {
+    socketEmitWithErrorTarget("pocketMsg", "paper:recycle", { slot });
+  } else {
+    socketEmitWithErrorTarget("pocketMsg", "pocket:recycle", { slot });
+  }
 }
 
 $("btnRecycle").addEventListener("click", () => {
@@ -1896,7 +3781,7 @@ $("btnPocket").addEventListener("click", async () => {
   ) {
     return;
   }
-  socket.emit("letter:pocket", { letterId });
+  socketEmitWithErrorTarget(mailboxErrorTargetId(), "letter:pocket", { letterId });
 });
 
 $("btnCloseLetter").addEventListener("click", closeLetterViewer);
@@ -1925,6 +3810,22 @@ $("letterCard")?.addEventListener("keydown", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if ($("editorConflictModal")?.style.display === "flex") {
+    cancelEditorConflictModal();
+    return;
+  }
+  if ($("catalogPickupModal")?.style.display === "flex") {
+    closeCatalogPickupModal();
+    return;
+  }
+  if ($("courrierCatalogModal")?.style.display === "flex") {
+    closeCourrierCatalogModal();
+    return;
+  }
+  if ($("stationDisplayPickerModal")?.style.display === "flex") {
+    closeStationDisplayPicker();
+    return;
+  }
   if ($("packOpeningModal")?.style.display === "flex") {
     closePackOpeningModal();
     return;
@@ -1964,8 +3865,16 @@ document.addEventListener("keydown", (e) => {
     closeLetterViewer();
     return;
   }
+  if ($("clubhousePostcardModal")?.style.display === "flex") {
+    closeClubhousePostcardModal();
+    return;
+  }
   if ($("galleryPostcardModal")?.style.display === "flex") {
     closeGalleryPostcardModal();
+    return;
+  }
+  if (!isAnyModalOpen() && activeCollectorBookId) {
+    closeCollectorBook();
     return;
   }
   if (!isAnyModalOpen() && $("buildingInfoBox")?.style.display !== "none") {
@@ -1975,7 +3884,7 @@ document.addEventListener("keydown", (e) => {
 
 $("btnExchange").addEventListener("click", () => {
   setMsg($("exchangeMsg"), "Exchanging...", "");
-  socket.emit("rp:exchange");
+  socketEmitWithErrorTarget("exchangeMsg", "rp:exchange");
 });
 
 socket.on("rp:exchanged", ({ rp, tickets }) => {
@@ -1990,45 +3899,54 @@ socket.on("minigame:crystal-rewarded", ({ crystals } = {}) => {
 });
 
 $("btnSend").addEventListener("click", async () => {
-  if (isPostcardMaxed()) {
-    setMsg($("letterMsg"), POSTCARD_DAMAGED_MSG, "error");
-    return;
-  }
-  if (!affixedStampId) {
-    setMsg($("letterMsg"), "Affix a postage stamp before sending.", "error");
-    return;
-  }
+  unlockMailboxCloseSfx();
+  const biz = activePostcardPaper() === "biz";
   const destValue = $("stationSelect").value;
   const toRandom = destValue === "random";
   const toStationId = toRandom ? undefined : Number(destValue);
+  const cmcValue = String(clubhouseLoc?.id ?? -4);
+  const toCmc = biz && !toRandom && destValue === cmcValue;
+  if (!biz && isPostcardMaxed()) {
+    setMsg($("letterMsg"), POSTCARD_DAMAGED_MSG, "error");
+    return;
+  }
+  if (!biz && !affixedStampId) {
+    setMsg($("letterMsg"), "Affix a postage stamp before sending.", "error");
+    return;
+  }
+  if (biz && !toCmc && !mailorderStampSlots.some(Boolean)) {
+    setMsg($("letterMsg"), "Affix a postage stamp before sending.", "error");
+    return;
+  }
   const reusedLetterId = reusedPocketCard?.letterId || undefined;
+  pendingCmcOrderFormSend = biz && toCmc;
   setMsg($("letterMsg"), "Sending postcard...", "");
   const imageData = await composePostcardImage();
-  socket.emit("letter:send", {
+  const postageImageData = await composePostcardPostageImage();
+  socketEmitWithErrorTarget("letterMsg", "letter:send", {
     toStationId,
     imageData,
+    postageImageData,
     toRandom,
-    stampId: affixedStampId,
+    stampId: biz ? undefined : affixedStampId,
     reusedLetterId,
+    paper: activePostcardPaper(),
+    paperStyleEdit: isPaperStyleEditorMode(),
+    blankSlot: reusedLetterId ? undefined : composerBlankSlot,
+    postageSlots: biz ? mailorderStampSlots.slice() : undefined,
+    mailorderForm: biz ? currentMailorderFormIds() : [],
   });
+});
+
+$("stationSelect")?.addEventListener("change", () => {
+  updateSendState();
 });
 
 $("btnSendAnother")?.addEventListener("click", restorePostcardEditor);
 
-document.querySelectorAll(".postcard-buy-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    if (!me) return;
-    const qty = Number(btn.dataset.postcardQty) || 1;
-    const cost = postcardBundleCost(qty);
-    if ((me.rp || 0) < cost) {
-      const text = `Need ${cost} RP to buy ${qty} postcard${qty === 1 ? "" : "s"}`;
-      if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), text, "error");
-      if ($("letterMsg")) setMsg($("letterMsg"), text, "error");
-      return;
-    }
-    socket.emit("postcard:buy", { quantity: qty });
-  });
-});
+
+
+
 
 $("btnPocketPostcard").addEventListener("click", async () => {
   if (!me || pocketingPostcard) return;
@@ -2040,11 +3958,18 @@ $("btnPocketPostcard").addEventListener("click", async () => {
   const affixed = affixedStampId || null;
   setMsg($("letterMsg"), "Pocketing postcard...", "");
   const imageData = await composePostcardImage();
-  socket.emit("postcard:pocket", {
+  const postageImageData = await composePostcardPostageImage();
+  socketEmitWithErrorTarget("letterMsg", "postcard:pocket", {
     imageData,
+    postageImageData,
     reusedLetterId,
     toStationId,
-    affixedStampId: affixed,
+    affixedStampId: activePostcardPaper() === "biz" ? null : affixed,
+    paper: activePostcardPaper(),
+    paperStyleEdit: isPaperStyleEditorMode(),
+    blankSlot: reusedLetterId ? undefined : composerBlankSlot,
+    postageSlots: activePostcardPaper() === "biz" ? mailorderStampSlots.slice() : undefined,
+    mailorderForm: activePostcardPaper() === "biz" ? currentMailorderFormIds() : [],
   });
 });
 
@@ -2199,43 +4124,140 @@ function updateDevTimeDisplay() {
   el.textContent = `Game time: ${new Date(gameNow()).toLocaleString()}`;
 }
 
+$("btnDevGiveRp")?.addEventListener("click", () => {
+  if (!devEnabled) return;
+  setMsg($("devMsg"), "Adding 100 RP...", "");
+  socketEmitWithErrorTarget("devMsg", "dev:give-rp");
+});
+
+socket.on("dev:rp-given", ({ rp } = {}) => {
+  if ($("devMsg")) {
+    setMsg($("devMsg"), `Added 100 RP. You now have ${Number(rp) || 0} RP.`, "ok");
+  }
+});
+
 document.querySelectorAll("[data-time-skip]").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (!devEnabled) return;
     const days = Number(btn.dataset.timeSkip);
     if (![1, 3, 5, 7].includes(days)) return;
     setMsg($("devMsg"), `Skipping forward ${days} day${days === 1 ? "" : "s"}...`, "");
-    socket.emit("dev:time-skip", { days });
+    socketEmitWithErrorTarget("devMsg", "dev:time-skip", { days });
   });
 });
 
+async function buildDesignAnimationTestAssets(imageData = null) {
+  const W = 296;
+  const H = 206;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const c = canvas.getContext("2d");
+  if (!c) return null;
+  let drewPostcard = false;
+  if (imageData) {
+    const img = await new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => resolve(null);
+      image.src = imageData;
+    });
+    if (img && img.naturalWidth && img.naturalHeight) {
+      c.imageSmoothingEnabled = false;
+      c.drawImage(img, 0, 0, W, H);
+      drewPostcard = true;
+    }
+  }
+  if (!drewPostcard) {
+    const px = (color, x, y, w = 1, h = 1) => {
+      c.fillStyle = color;
+      c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    };
+    px("#29adff", 0, 0, W, H);
+    for (const [x, y, w] of [[28, 30, 48], [40, 22, 30], [210, 34, 54], [224, 26, 28]]) {
+      px("#fff1e8", x, y, w, 8);
+    }
+    const sunX = 158;
+    const sunY = 82;
+    const sunR = 26;
+    for (let y = -sunR; y <= sunR; y++) {
+      const span = Math.floor(Math.sqrt(sunR * sunR - y * y));
+      px("#ffec27", sunX - span, sunY + y, span * 2 + 1, 1);
+    }
+    px("#008751", 0, 140, W, 16);
+    px("#00b543", 0, 156, W, 50);
+    px("#291814", 118, 108, 60, 48);
+    px("#fff1e8", 120, 110, 56, 44);
+    for (let i = 0; i < 20; i++) px("#291814", 108 + i, 108 - i, 80 - 2 * i, 1);
+    for (let i = 0; i < 18; i++) px("#ff004d", 110 + i, 106 - i, 76 - 2 * i, 1);
+    px("#291814", 140, 130, 18, 26);
+    px("#29adff", 142, 132, 14, 22);
+    px("#ffec27", 151, 142, 2, 2);
+    px("#291814", 125, 120, 12, 12);
+    px("#29adff", 127, 122, 8, 8);
+    const treeX = 82;
+    const treeY = 138;
+    const treeR = 18;
+    for (let y = -treeR; y <= treeR; y++) {
+      const span = Math.floor(Math.sqrt(treeR * treeR - y * y));
+      px("#008751", treeX - span, treeY + y, span * 2 + 1, 1);
+    }
+    px("#291814", treeX - 2, treeY + treeR, 4, 18);
+    for (const [x, y] of [[60, 180], [100, 190], [220, 178], [235, 186], [52, 120], [242, 120]]) {
+      px("#ffec27", x, y, 3, 3);
+    }
+  }
+  const size = 150;
+  const crop = { x: Math.round((W - size) / 2), y: Math.round((H - size) / 2), size };
+  const off = document.createElement("canvas");
+  off.width = 64;
+  off.height = 64;
+  const octx = off.getContext("2d");
+  if (!octx) return null;
+  octx.imageSmoothingEnabled = false;
+  octx.drawImage(canvas, crop.x, crop.y, crop.size, crop.size, 0, 0, 64, 64);
+  return { imageData: canvas.toDataURL("image/png"), crop, artData: off.toDataURL("image/png") };
+}
+
+$("btnDevTestDesignAccepted")?.addEventListener("click", () => {
+  if (!devEnabled) return;
+  socketEmitWithErrorTarget("devMsg", "dev:random-postcard");
+});
+
+socket.on("dev:random-postcard-result", async ({ imageData } = {}) => {
+  if (!devEnabled) return;
+  const assets = await buildDesignAnimationTestAssets(imageData);
+  if (!assets) return;
+  const rarity = postage.rarities.find((r) => r.id === "rare") || postage.rarities[0];
+  const testStamp = {
+    id: "dev-test-stamp",
+    name: "Dev Test Stamp 001",
+    rarity: rarity?.id || "rare",
+    art: assets.artData,
+    playerMade: true,
+  };
+  playDesignCutSequence(
+    { imageData: assets.imageData },
+    assets.crop,
+    assets.artData,
+    {
+      stamp: testStamp,
+      serial: testStamp.name,
+      rarityName: rarity?.name || "Rare",
+      grade: 100,
+      payout: 12,
+      crystals: (me?.crystals || 0) + 12,
+      slot: -1,
+    }
+  );
+});
+
 // ---------- Cassette player ----------
-const CASSETTES = [
-  {
-    id: "crystal-express-mix",
-    name: "Crystal Express Mix",
-    art: "/assets/casette.png",
-    tracks: [
-      {
-        title: "opll_theres_no_rush_clean.mp3",
-        src: "/assets/music/opll_theres_no_rush_clean.mp3",
-      },
-      {
-        title: "bubble_gum_groovin_looping.mp3",
-        src: "/assets/music/bubble_gum_groovin_looping.mp3",
-      },
-      {
-        title: "Jungle Groove Grove.mp3",
-        src: "/assets/music/jungle_groove_grove.mp3",
-      },
-    ],
-  },
-];
 const CASSETTE_PLAY_SFX = "/assets/sfx/casette-play.mp3";
 const CASSETTE_STOP_SFX = "/assets/sfx/casette-stop.mp3";
 const CASSETTE_SFX_VOLUME = 0.9;
 const CASSETTE_MUSIC_VOLUME = 0.65;
-let cassetteCurrentId = CASSETTES[0].id;
+let cassetteCurrentId = "";
 let cassetteTrackIndex = 0;
 let cassetteStatus = "stopped"; // stopped | playing | paused
 let cassetteAudio = null;
@@ -2244,13 +4266,46 @@ let cassetteAutoplayAttempted = false;
 let cassetteUserPaused = false;
 let cassetteGestureBound = false;
 
+function humanizeCassetteTitle(value) {
+  return String(value || "")
+    .replace(/\.(mp3|ogg|wav|m4a|flac)$/i, "")
+    .replace(/[\u2013\u2014]/g, " ")
+    .replace(/[_\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(^|\s)([a-z])/g, (_, lead, ch) => lead + ch.toUpperCase());
+}
+
+function cassetteTrackDisplayTitle(track) {
+  if (!track) return "No track";
+  return humanizeCassetteTitle(track.title || track.src || "Untitled");
+}
+
+function setCassettes(list) {
+  cassettes = Array.isArray(list) ? list.slice() : [];
+  if (!cassettes.some((c) => c.id === cassetteCurrentId)) {
+    pauseCassetteAudioSilently();
+    cassetteCurrentId = cassettes[0]?.id || "";
+    cassetteTrackIndex = 0;
+    cassetteStatus = "stopped";
+    cassetteAudioSrc = null;
+    resetCassetteAudioPosition();
+  }
+  const current = currentCassette();
+  if (!current || cassetteTrackIndex >= Math.max(1, current.tracks?.length || 0)) {
+    cassetteTrackIndex = 0;
+  }
+  refreshCassetteUI();
+}
+
 function currentCassette() {
-  return CASSETTES.find((c) => c.id === cassetteCurrentId) || CASSETTES[0];
+  return cassettes.find((c) => c.id === cassetteCurrentId) || cassettes[0] || null;
 }
 
 function currentCassetteTrack() {
   const c = currentCassette();
-  return c.tracks[cassetteTrackIndex] || c.tracks[0];
+  if (!c || !Array.isArray(c.tracks) || c.tracks.length === 0) return null;
+  return c.tracks[cassetteTrackIndex] || c.tracks[0] || null;
 }
 
 function playCassetteSfx(kind) {
@@ -2265,7 +4320,7 @@ function playCassetteSfx(kind) {
 
 function syncCassetteAudioSource({ forceReload = false } = {}) {
   const track = currentCassetteTrack();
-  if (!track) return null;
+  if (!track || !track.src) return null;
   if (!cassetteAudio) {
     cassetteAudio = new Audio();
     cassetteAudio.preload = "auto";
@@ -2362,7 +4417,9 @@ function stopCassette() {
 function onCassetteTrackEnded() {
   if (cassetteStatus !== "playing") return;
   const c = currentCassette();
-  cassetteTrackIndex = (cassetteTrackIndex + 1) % c.tracks.length;
+  const count = c?.tracks?.length || 0;
+  if (!c || count === 0) return;
+  cassetteTrackIndex = (cassetteTrackIndex + 1) % count;
   const audio = syncCassetteAudioSource({ forceReload: true });
   refreshCassetteUI();
   if (!audio) return;
@@ -2384,7 +4441,7 @@ function onCassetteTrackEnded() {
 
 function onCassetteTrackClick(index) {
   const c = currentCassette();
-  if (index < 0 || index >= c.tracks.length) return;
+  if (!c || !Array.isArray(c.tracks) || index < 0 || index >= c.tracks.length) return;
   if (index === cassetteTrackIndex) {
     if (cassetteStatus === "playing") pauseCassette();
     else playCassette();
@@ -2406,12 +4463,13 @@ function onCassetteTrackClick(index) {
 
 function selectCassette(id) {
   if (id === cassetteCurrentId) return;
+  if (!cassettes.some((c) => c.id === id)) return;
   const wasActive = cassetteStatus !== "stopped";
   if (wasActive) {
     pauseCassetteAudioSilently();
     playCassetteSfx("stop");
   }
-  cassetteCurrentId = CASSETTES.some((c) => c.id === id) ? id : CASSETTES[0].id;
+  cassetteCurrentId = id;
   cassetteTrackIndex = 0;
   cassetteStatus = "stopped";
   syncCassetteAudioSource({ forceReload: true });
@@ -2431,11 +4489,15 @@ function updateCassetteProgress() {
   if (!el) return;
   const c = currentCassette();
   const track = currentCassetteTrack();
+  if (!c || !track) {
+    el.textContent = "";
+    return;
+  }
   const audio = cassetteAudio;
   const cur = audio && Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
   const dur = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
   const pos = `${formatCassetteTime(cur)}${dur > 0 ? ` / ${formatCassetteTime(dur)}` : ""}`;
-  el.textContent = `${c.name} · Track ${cassetteTrackIndex + 1}/${c.tracks.length}: ${track.title} · ${pos}`;
+  el.textContent = `${c.name} · Track ${cassetteTrackIndex + 1}/${c.tracks.length}: ${cassetteTrackDisplayTitle(track)} · ${pos}`;
 }
 
 function refreshCassetteUI() {
@@ -2446,15 +4508,23 @@ function refreshCassetteUI() {
   const list = $("cassetteList");
   if (list) {
     list.innerHTML = "";
-    for (const cassette of CASSETTES) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "cassette-card" + (cassette.id === c.id ? " active" : "");
-      btn.dataset.cassetteId = cassette.id;
-      btn.setAttribute("aria-pressed", cassette.id === c.id ? "true" : "false");
+    if (cassettes.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "No cassettes yet.";
+      list.appendChild(empty);
+    }
+    for (const cassette of cassettes) {
+      const card = document.createElement("div");
+      card.className = "cassette-card" + (cassette.id === c?.id ? " active" : "");
+      card.dataset.cassetteId = cassette.id;
+      const selectBtn = document.createElement("button");
+      selectBtn.type = "button";
+      selectBtn.className = "cassette-card-select";
+      selectBtn.setAttribute("aria-pressed", cassette.id === c?.id ? "true" : "false");
       const art = document.createElement("img");
       art.className = "cassette-card-art";
-      art.src = cassette.art;
+      art.src = cassette.art || "/assets/casette.png";
       art.alt = "";
       art.draggable = false;
       const info = document.createElement("span");
@@ -2464,54 +4534,84 @@ function refreshCassetteUI() {
       name.textContent = cassette.name;
       const count = document.createElement("span");
       count.className = "cassette-card-count muted small";
-      count.textContent = `${cassette.tracks.length} track${cassette.tracks.length === 1 ? "" : "s"}${cassette.id === c.id ? " · Selected" : ""}`;
+      const trackCount = Array.isArray(cassette.tracks) ? cassette.tracks.length : 0;
+      count.textContent = `${trackCount} track${trackCount === 1 ? "" : "s"}${cassette.id === c?.id ? " · Selected" : ""}`;
       info.append(name, count);
-      btn.append(art, info);
-      btn.addEventListener("click", () => selectCassette(cassette.id));
-      list.appendChild(btn);
+      selectBtn.append(art, info);
+      selectBtn.addEventListener("click", () => selectCassette(cassette.id));
+      const pocketBtn = document.createElement("button");
+      pocketBtn.type = "button";
+      pocketBtn.className = "btn small cassette-card-pocket-btn";
+      pocketBtn.textContent = "Pocket";
+      const canPocket = cassetteStatus === "stopped";
+      pocketBtn.disabled = !canPocket;
+      pocketBtn.title = canPocket ? "Pocket this cassette" : "Stop the music to pocket this cassette";
+      pocketBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (cassetteStatus !== "stopped") return;
+        setMsg($("cassetteMsg"), "", "");
+        socketEmitWithErrorTarget("cassetteMsg", "cassette:pocket", { cassetteId: cassette.id });
+      });
+      card.append(selectBtn, pocketBtn);
+      list.appendChild(card);
     }
   }
 
   const trackList = $("cassetteTrackList");
   if (trackList) {
     trackList.innerHTML = "";
-    c.tracks.forEach((track, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "cassette-track-row" + (idx === cassetteTrackIndex ? " active" : "");
-      btn.dataset.trackIndex = String(idx);
-      btn.dataset.trackSrc = track.src;
-      const name = document.createElement("span");
-      name.className = "cassette-track-name";
-      name.textContent = `${idx + 1}. ${track.title}`;
-      const state = document.createElement("span");
-      state.className = "cassette-track-state";
-      state.textContent =
-        idx === cassetteTrackIndex
-          ? cassetteStatus === "playing"
-            ? "Playing"
-            : cassetteStatus === "paused"
-              ? "Paused"
-              : "Selected"
-          : "Play";
-      btn.append(name, state);
-      btn.addEventListener("click", () => onCassetteTrackClick(idx));
-      trackList.appendChild(btn);
-    });
+    if (!c || !Array.isArray(c.tracks) || c.tracks.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "No tracks.";
+      trackList.appendChild(empty);
+    } else {
+      c.tracks.forEach((track, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cassette-track-row" + (idx === cassetteTrackIndex ? " active" : "");
+        btn.dataset.trackIndex = String(idx);
+        btn.dataset.trackSrc = track.src;
+        const main = document.createElement("span");
+        main.className = "cassette-track-main";
+        const name = document.createElement("span");
+        name.className = "cassette-track-name";
+        name.textContent = `${idx + 1}. ${cassetteTrackDisplayTitle(track)}`;
+        const credits = document.createElement("span");
+        credits.className = "cassette-track-credits";
+        credits.textContent = track.credits || "Credits unavailable";
+        main.append(name, credits);
+        const state = document.createElement("span");
+        state.className = "cassette-track-state";
+        state.textContent =
+          idx === cassetteTrackIndex
+            ? cassetteStatus === "playing"
+              ? "Playing"
+              : cassetteStatus === "paused"
+                ? "Paused"
+                : "Selected"
+            : "Play";
+        btn.append(main, state);
+        btn.addEventListener("click", () => onCassetteTrackClick(idx));
+        trackList.appendChild(btn);
+      });
+    }
   }
 
+  const track = currentCassetteTrack();
   const statusEl = $("cassetteStatus");
   if (statusEl) {
+    const title = cassetteTrackDisplayTitle(track);
     statusEl.textContent =
       cassetteStatus === "playing"
-        ? `Playing - ${currentCassetteTrack().title}`
+        ? `Playing - ${title}`
         : cassetteStatus === "paused"
-          ? `Paused - ${currentCassetteTrack().title}`
+          ? `Paused - ${title}`
           : "Stopped";
     statusEl.dataset.status = cassetteStatus;
   }
   const playBtn = $("btnCassettePlay");
-  if (playBtn) playBtn.disabled = cassetteStatus === "playing";
+  if (playBtn) playBtn.disabled = cassetteStatus === "playing" || !track;
   const pauseBtn = $("btnCassettePause");
   if (pauseBtn) pauseBtn.disabled = cassetteStatus !== "playing";
   const stopBtn = $("btnCassetteStop");
@@ -2558,7 +4658,7 @@ $("btnCassetteStop")?.addEventListener("click", () => {
 $("cassetteAutoplayToggle")?.addEventListener("change", (e) => {
   const enabled = !!e.target.checked;
   if (me) me.cassetteAutoplay = enabled;
-  socket.emit("cassette:set-autoplay", { enabled });
+  socketEmitWithErrorTarget(null, "cassette:set-autoplay", { enabled });
   const msg = $("cassetteAutoplayMsg");
   if (enabled) {
     cassetteAutoplayAttempted = true;
@@ -2584,16 +4684,16 @@ function setMailboxList(kind, letters) {
 function openMailboxLetter(kind, letterId) {
   activeMailboxKind = kind;
   if (mailboxLists[kind]) inboxLetters = mailboxLists[kind].letters;
-  socket.emit("letter:open", { letterId });
+  socketEmitWithErrorTarget(mailboxErrorTargetId(), "letter:open", { letterId });
 }
 
-function renderMailListInto(box, kind, letters, emptyHtml) {
+function renderMailListInto(box, kind, letters, emptyHtml, { preserve = false, showFetch = false } = {}) {
   if (!box) return;
   if (!letters || letters.length === 0) {
-    box.innerHTML = emptyHtml;
+    if (!preserve) box.innerHTML = emptyHtml;
     return;
   }
-  box.innerHTML = "";
+  if (!preserve) box.innerHTML = "";
   for (const l of letters) {
     const row = document.createElement("div");
     row.className = "inbox-item";
@@ -2604,17 +4704,26 @@ function renderMailListInto(box, kind, letters, emptyHtml) {
       </div>
       <div style="display:flex;gap:6px;">
         <button class="btn small" data-open="${l.id}">Open</button>
+        ${showFetch ? `<button class="btn small primary" data-fetch="${l.id}">Fetch</button>` : ""}
       </div>
     `;
     row.querySelector("[data-open]").addEventListener("click", () => {
       openMailboxLetter(kind, l.id);
     });
+    const fetchBtn = row.querySelector("[data-fetch]");
+    if (fetchBtn) {
+      fetchBtn.addEventListener("click", () => {
+        const target = trashMessageTargetForBox(box);
+        setMsg($(target), "", "");
+        socketEmitWithErrorTarget(target, "trash:fetch", { kind: "postcard", id: l.id });
+      });
+    }
     box.appendChild(row);
   }
 }
 
 function renderInbox(stationId, letters) {
-  const box = $("inbox");
+  const box = stations.some((s) => s.id === stationId) ? $("inbox") : $("buildingMailboxInbox");
   inboxStationId = stationId;
   const list = setMailboxList("station", letters);
   renderMailListInto(
@@ -2625,25 +4734,113 @@ function renderInbox(stationId, letters) {
   );
 }
 
-function renderPoBoxInbox(letters) {
+function renderPoBoxInbox(letters, catalogs = [], packages = []) {
   postOfficeMailLoaded.pobox = true;
   const list = setMailboxList("pobox", letters);
-  renderMailListInto(
-    $("poBoxInbox"),
-    "pobox",
-    list,
-    `<div class="muted">No postcards in your PO Box.</div>`
-  );
+  const box = $("poBoxInbox");
+  if (!box) return;
+  box.innerHTML = "";
+  const catalogList = Array.isArray(catalogs) ? catalogs : [];
+  const packageList = Array.isArray(packages) ? packages : [];
+  for (const catalog of catalogList) {
+    const row = document.createElement("div");
+    row.className = "inbox-item po-box-catalog-item";
+    const info = document.createElement("div");
+    const title = document.createElement("div");
+    title.innerHTML = `<b>Chippy's Mailorder Catalog</b>`;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `Issue ${catalog.issueDate}`;
+    info.append(title, meta);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary";
+    btn.textContent = "Pick up";
+    btn.addEventListener("click", () => {
+      setMsg($("poBoxMsg"), "", "");
+      socketEmitWithErrorTarget("poBoxMsg", "catalog:collect", { issueDate: catalog.issueDate });
+    });
+    row.append(info, btn);
+    box.appendChild(row);
+  }
+  for (const pkg of packageList) {
+    const row = document.createElement("div");
+    row.className = "inbox-item po-box-package-item";
+    const info = document.createElement("div");
+    const title = document.createElement("div");
+    title.innerHTML = `<b>${escapeHtml(pkg.name || "Package")}</b>`;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = pkg.kind === "book" ? "Collector book" : "Cassette";
+    info.append(title, meta);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary";
+    btn.textContent = "Pick up";
+    btn.addEventListener("click", () => {
+      setMsg($("poBoxMsg"), "", "");
+      if (pkg.kind === "book") playUiSfx(PICKUP_SFX, 0.9);
+      socketEmitWithErrorTarget("poBoxMsg", "package:collect", { packageId: pkg.id });
+    });
+    row.append(info, btn);
+    box.appendChild(row);
+  }
+  if (list.length > 0) {
+    renderMailListInto(box, "pobox", list, "", { preserve: true });
+  }
+  if (catalogList.length === 0 && packageList.length === 0 && list.length === 0) {
+    box.innerHTML = `<div class="muted">No postcards in your PO Box.</div>`;
+  }
+}
+function renderTrashBox(box, letters, items) {
+  if (!box) return;
+  box.innerHTML = "";
+  if (items.length === 0 && letters.length === 0) {
+    box.innerHTML = `<div class="muted">The public trash bin is empty.</div>`;
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "inbox-item trash-item-row";
+    const info = document.createElement("div");
+    const title = document.createElement("div");
+    title.innerHTML = `<b>${escapeHtml(item.name || (item.kind === "catalog" ? "Chippy's Mailorder Catalog" : "Trashed item"))}</b>`;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent =
+      item.kind === "catalog"
+        ? `Mailorder issue ${item.issueDate}`
+        : item.kind === "cassette"
+          ? "Cassette"
+          : item.detail || item.kind || "";
+    info.append(title, meta);
+    row.appendChild(info);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary";
+    btn.textContent = "Fetch";
+    btn.title = "Fetch this item from the trash";
+    btn.addEventListener("click", () => {
+      const target = trashMessageTargetForBox(box);
+      setMsg($(target), "", "");
+      socketEmitWithErrorTarget(target, "trash:fetch", { kind: item.kind, id: item.id });
+    });
+    row.appendChild(btn);
+    box.appendChild(row);
+  }
+  if (letters.length > 0) {
+    renderMailListInto(box, "trash", letters, "", { preserve: true, showFetch: true });
+  }
 }
 
-function renderTrashInbox(letters) {
+function renderTrashInbox(letters, items = []) {
   postOfficeMailLoaded.trash = true;
   const list = setMailboxList("trash", letters);
-  const empty = `<div class="muted">The public trash bin is empty.</div>`;
-  renderMailListInto($("trashInbox"), "trash", list, empty);
-  renderMailListInto($("stationTrashInbox"), "trash", list, empty);
+  const itemList = Array.isArray(items) ? items : [];
+  renderTrashBox($("trashInbox"), list, itemList);
+  renderTrashBox($("stationTrashInbox"), list, itemList);
+  renderTrashBox($("buildingTrashInbox"), list, itemList);
 }
-
 function resetPostOfficeMailUI() {
   postOfficeMailLoaded = { pobox: false, trash: false };
   mailboxLists.pobox.letters = [];
@@ -2654,19 +4851,30 @@ function resetPostOfficeMailUI() {
   if (trash) trash.innerHTML = `<div class="muted">Trash bin not checked.</div>`;
   const stationTrash = $("stationTrashInbox");
   if (stationTrash) stationTrash.innerHTML = `<div class="muted">Trash bin not checked.</div>`;
+  const buildingMail = $("buildingMailboxInbox");
+  if (buildingMail) buildingMail.innerHTML = `<div class="muted">Click "Check mailbox" to view delivered postcards.</div>`;
+  const buildingTrash = $("buildingTrashInbox");
+  if (buildingTrash) buildingTrash.innerHTML = `<div class="muted">Trash bin not checked.</div>`;
   if ($("poBoxMsg")) setMsg($("poBoxMsg"), "", "");
+  if ($("buildingMailboxMsg")) setMsg($("buildingMailboxMsg"), "", "");
   setTrashBinMessage("", "");
 }
 
 function refreshMailboxesAtLocation() {
   const person = currentPerson();
   if (!person || person.aboard) return;
-  if (postOfficeMailLoaded.trash && canUseTrashBin()) socket.emit("trash:collect");
+  if (postOfficeMailLoaded.trash && canUseTrashBin()) {
+    socketEmitWithErrorTarget(trashMessageTargetId(), "trash:collect");
+  }
   if (isAtPostOffice()) {
-    if (postOfficeMailLoaded.pobox) socket.emit("pobox:collect");
+    if (postOfficeMailLoaded.pobox) socketEmitWithErrorTarget("poBoxMsg", "pobox:collect");
   } else if (stations.some((s) => s.id === person.stationId)) {
     if (inboxStationId === person.stationId) {
-      socket.emit("station:collect", { stationId: person.stationId });
+      socketEmitWithErrorTarget("mailboxMsg", "station:collect", { stationId: person.stationId });
+    }
+  } else if (isAtPublicBuilding()) {
+    if (inboxStationId === person.stationId) {
+      socketEmitWithErrorTarget("buildingMailboxMsg", "station:collect", { stationId: person.stationId });
     }
   }
 }
@@ -2711,7 +4919,7 @@ function maybeBrowseClubhouse() {
   }
   if (clubhouseLoaded) return;
   clubhouseLoaded = true;
-  socket.emit("clubhouse:browse");
+  socketEmitWithErrorTarget("clubhouseMsg", "clubhouse:browse");
 }
 
 function postToClubhouse(slot, payment) {
@@ -2725,7 +4933,7 @@ function postToClubhouse(slot, payment) {
   }
   if (clubhousePostingSlot != null) return;
   const card = pocketSlots?.[slot];
-  if (!card) {
+  if (!card || pocketItemKind(card) !== "postcard") {
     setMsg($("clubhouseMsg"), "That pocket slot is empty", "error");
     renderClubhousePostComposer();
     return;
@@ -2743,7 +4951,7 @@ function postToClubhouse(slot, payment) {
   clubhousePostingSlot = slot;
   setMsg($("clubhouseMsg"), "Posting postcard to the bulletin board...", "");
   renderClubhousePostComposer();
-  socket.emit("clubhouse:post", { slot, payment });
+  socketEmitWithErrorTarget("clubhouseMsg", "clubhouse:post", { slot, payment });
 }
 
 function renderClubhousePostComposer() {
@@ -2758,7 +4966,7 @@ function renderClubhousePostComposer() {
   let shown = 0;
   for (let slot = 0; slot < pocket.length; slot++) {
     const card = pocket[slot];
-    if (!card) continue;
+    if (!card || pocketItemKind(card) !== "postcard") continue;
     shown++;
     const item = document.createElement("div");
     item.className = "clubhouse-post-slot";
@@ -2817,7 +5025,7 @@ function renderClubhousePostComposer() {
     const empty = document.createElement("div");
     empty.className = "muted small clubhouse-post-empty";
     empty.textContent =
-      "Your pocket is empty. Draw a postcard in the Postcard tab and press Pocket Postcard, or pocket a delivered postcard from a station mailbox.";
+      "Your pocket is empty. Draw a postcard in the Editor tab and press Pocket Postcard, or pocket a delivered postcard from a station mailbox.";
     grid.appendChild(empty);
   }
 }
@@ -2846,6 +5054,19 @@ function renderClubhouseBulletin() {
     const card = document.createElement("div");
     card.className = "clubhouse-post-card";
     card.dataset.postId = post.id || "";
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute(
+      "aria-label",
+      `Postcard posted by ${post.playerName || "Unknown"} - click to view full-size postcard`
+    );
+    card.title = "Click to view full-size postcard";
+    card.addEventListener("click", () => openClubhousePostcardModal(post.id));
+    card.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      openClubhousePostcardModal(post.id);
+    });
 
     const img = document.createElement("img");
     img.className = "clubhouse-post-img";
@@ -2865,6 +5086,75 @@ function renderClubhouseBulletin() {
     card.append(img, artist, expiry);
     list.appendChild(card);
   }
+}
+
+function clubhousePostById(postId) {
+  const posts = Array.isArray(clubhouseState?.posts) ? clubhouseState.posts : [];
+  return posts.find((post) => post.id === postId) || null;
+}
+
+function closeClubhousePostcardModal() {
+  selectedClubhousePostId = null;
+  setClubhousePostcardFlipped(false, false);
+  const modal = $("clubhousePostcardModal");
+  if (modal) modal.style.display = "none";
+}
+
+function setClubhousePostcardFlipped(flipped, animate = true) {
+  clubhousePostcardFlipped = !!flipped;
+  const card = $("clubhousePostcardCard");
+  if (!card) return;
+  const flipper = $("clubhousePostcardFlipper");
+  if (!animate && flipper) {
+    flipper.classList.add("no-flip-transition");
+    void flipper.offsetWidth;
+  }
+  card.classList.toggle("flipped", clubhousePostcardFlipped);
+  card.setAttribute("aria-pressed", clubhousePostcardFlipped ? "true" : "false");
+  if (!animate && flipper) {
+    requestAnimationFrame(() => flipper.classList.remove("no-flip-transition"));
+  }
+}
+
+function renderClubhousePostcardModal() {
+  const modal = $("clubhousePostcardModal");
+  if (!modal) return;
+  if (!selectedClubhousePostId || !isAtClubhouse()) {
+    closeClubhousePostcardModal();
+    return;
+  }
+  const post = clubhousePostById(selectedClubhousePostId);
+  if (!post) {
+    closeClubhousePostcardModal();
+    return;
+  }
+  const title = $("clubhousePostcardTitle");
+  if (title) title.textContent = "Crystal Clubhouse · Bulletin Board";
+  const img = $("clubhousePostcardImage");
+  if (img) {
+    if (img.getAttribute("src") !== post.imageData) img.src = post.imageData;
+    img.alt = `Postcard by ${post.fromName || post.playerName || "Unknown"}`;
+  }
+  renderPostcardPostageFace($("clubhousePostcardPostage"), post);
+  const artist = $("clubhousePostcardArtist");
+  if (artist) artist.textContent = `Posted by ${post.playerName || "Unknown"}`;
+  const expiry = $("clubhousePostcardExpiry");
+  if (expiry) expiry.textContent = clubhouseTimeLeft(post.expiresAt);
+  const card = $("clubhousePostcardCard");
+  if (card) {
+    card.classList.toggle("flipped", clubhousePostcardFlipped);
+    card.setAttribute("aria-pressed", clubhousePostcardFlipped ? "true" : "false");
+  }
+  modal.style.display = "flex";
+}
+
+function openClubhousePostcardModal(postId) {
+  if (!isAtClubhouse()) return;
+  if (!clubhousePostById(postId)) return;
+  selectedClubhousePostId = postId;
+  setClubhousePostcardFlipped(false, false);
+  renderClubhousePostcardModal();
+  $("btnCloseClubhousePostcard")?.focus();
 }
 
 function invoiceStatusDisplay(inv) {
@@ -2977,6 +5267,7 @@ async function loadClubhouseHistory(force = false) {
 function refreshClubhouseUI() {
   const board = $("clubhouseBulletinBoard");
   if (!isAtClubhouse()) {
+    closeClubhousePostcardModal();
     clubhouseLoaded = false;
     invoiceHistoryLoaded = false;
     if (board) board.style.display = "none";
@@ -2987,6 +5278,7 @@ function refreshClubhouseUI() {
   if (!invoiceHistoryLoaded && !invoiceHistoryLoading) void loadClubhouseHistory();
   renderClubhouseHistory();
   if (crystals <= 0) {
+    closeClubhousePostcardModal();
     clubhouseState = null;
     const grid = $("clubhousePostGrid");
     if (grid) grid.innerHTML = "";
@@ -2996,6 +5288,7 @@ function refreshClubhouseUI() {
   }
   renderClubhousePostComposer();
   renderClubhouseBulletin();
+  if (selectedClubhousePostId) renderClubhousePostcardModal();
 }
 
 // ---------- Art Gallery ----------
@@ -3028,7 +5321,7 @@ function maybeBrowseGallery() {
   }
   if (galleryLoaded) return;
   galleryLoaded = true;
-  socket.emit("gallery:browse");
+  socketEmitWithErrorTarget("galleryMsg", "gallery:browse");
 }
 
 function gallerySubmitCost() {
@@ -3044,9 +5337,13 @@ function submitPocketCardToGallery(slot) {
   }
   if (gallerySubmittingSlot != null) return;
   const card = pocketSlots?.[slot];
-  if (!card) {
+  if (!card || pocketItemKind(card) !== "postcard") {
     setMsg($("galleryMsg"), "That pocket slot is empty.", "error");
     renderGallerySubmitPanel();
+    return;
+  }
+  if (normalizePostcardPaper(card.paper) === "biz") {
+    setMsg($("galleryMsg"), "Biz postcards cannot be graded", "error");
     return;
   }
   const cost = gallerySubmitCost();
@@ -3071,7 +5368,7 @@ function submitPocketCardToGallery(slot) {
   gallerySubmittingSlot = slot;
   setMsg($("galleryMsg"), `Submitting postcard for ${cost} {crystal}...`, "");
   renderGallerySubmitPanel();
-  socket.emit("gallery:submit", { slot, deliveryChoice: galleryDeliveryChoice });
+  socketEmitWithErrorTarget("galleryMsg", "gallery:submit", { slot, deliveryChoice: galleryDeliveryChoice });
 }
 
 function closeRegradeConfirm() {
@@ -3086,12 +5383,13 @@ function confirmRegrade() {
   const modal = $("regradeConfirmModal");
   if (modal) modal.style.display = "none";
   if (slot == null || gallerySubmittingSlot != null) return;
-  if (!pocketSlots?.[slot]) return;
+  const card = pocketSlots?.[slot];
+  if (!card || pocketItemKind(card) !== "postcard" || normalizePostcardPaper(card.paper) === "biz") return;
   const cost = gallerySubmitCost();
   gallerySubmittingSlot = slot;
   setMsg($("galleryMsg"), `Submitting postcard for ${cost} {crystal}...`, "");
   renderGallerySubmitPanel();
-  socket.emit("gallery:submit", { slot, deliveryChoice: galleryDeliveryChoice });
+  socketEmitWithErrorTarget("galleryMsg", "gallery:submit", { slot, deliveryChoice: galleryDeliveryChoice });
 }
 
 function updateGalleryDeliveryChoiceUI() {
@@ -3146,7 +5444,8 @@ function renderGallerySubmitPanel() {
   let shown = 0;
   for (let slot = 0; slot < pocket.length; slot++) {
     const card = pocket[slot];
-    if (!card) continue;
+    if (!card || pocketItemKind(card) !== "postcard") continue;
+    if (normalizePostcardPaper(card.paper) === "biz") continue;
     shown++;
     const item = document.createElement("div");
     item.className = "gallery-submit-slot";
@@ -3189,7 +5488,7 @@ function renderGallerySubmitPanel() {
     const empty = document.createElement("div");
     empty.className = "muted small gallery-submit-empty";
     empty.textContent =
-      "Your pocket is empty. Draw a postcard in the Postcard tab and press Pocket Postcard, or pocket a delivered postcard from a station mailbox.";
+      "Your pocket is empty. Draw a postcard in the Editor tab and press Pocket Postcard, or pocket a delivered postcard from a station mailbox.";
     grid.appendChild(empty);
   }
 }
@@ -3212,7 +5511,7 @@ function contributeToGallery(entryId, amount) {
   }
   const verb = amount < 0 ? "Downvoting" : "Upvoting";
   setVoteMsg(`${verb} ${cost} {crystal}...`, "");
-  socket.emit("gallery:contribute", { entryId, amount });
+  socketEmitWithErrorTarget(selectedGalleryEntryId === entryId && $("galleryPostcardModal")?.style.display === "flex" ? "galleryPostcardMsg" : "galleryMsg", "gallery:contribute", { entryId, amount });
 }
 
 function galleryEntrySlot(entryId) {
@@ -3249,9 +5548,13 @@ function setGalleryPostcardFlipped(flipped, animate = true) {
   }
 }
 
-function renderGalleryPostcardPostage(entry) {
-  const face = $("galleryPostcardPostage");
+function renderPostcardPostageFace(face, entry) {
   if (!face) return;
+  const paper = normalizePostcardPaper(entry?.paper);
+  face.dataset.paper = paper;
+  applyPostcardPaperFaceBackground(face, paper, "postage");
+  const flippable = face.closest(".gallery-postcard-clickable");
+  if (flippable) flippable.dataset.paper = paper;
   face.innerHTML = "";
   const stampSlot = document.createElement("div");
   stampSlot.className = "pocket-card-stamp-slot";
@@ -3267,6 +5570,16 @@ function renderGalleryPostcardPostage(entry) {
   fromText.className = "pocket-card-from mail-card-from";
   fromText.textContent = entry.fromName || "";
   face.append(stampSlot, toText, fromText);
+  if (paper === "biz") {
+    face.appendChild(makeBizPostageSlotsElement(entry.postageSlots));
+  }
+  if (entry?.mailorderError) {
+    face.appendChild(makeMailorderErrorImprintElement(entry.mailorderError));
+  }
+}
+
+function renderGalleryPostcardPostage(entry) {
+  renderPostcardPostageFace($("galleryPostcardPostage"), entry);
 }
 
 function renderGalleryPostcardModal() {
@@ -3468,6 +5781,56 @@ function refreshGalleryUI() {
 // ---------- ID Office ----------
 // Row 0 in villagers.png is the unclothed base sprite, so only rows 1..10
 // (the clothed colors) are selectable.
+const ID_VOICE_IDS = [1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16];
+
+function normalizeIdVoiceId(value) {
+  const n = Number(value);
+  return ID_VOICE_IDS.includes(n) ? n : ID_VOICE_IDS[0];
+}
+
+function villagerLaughSrc(voiceId) {
+  return `/assets/sfx/laugh${normalizeIdVoiceId(voiceId)}.mp3`;
+}
+
+let villagerLaughPreviewAudio = null;
+
+function stopVillagerLaughPreview() {
+  if (!villagerLaughPreviewAudio) return;
+  try {
+    villagerLaughPreviewAudio.pause();
+    villagerLaughPreviewAudio.currentTime = 0;
+  } catch {}
+  villagerLaughPreviewAudio = null;
+}
+
+function playVillagerLaugh(voiceId) {
+  playUiSfx(villagerLaughSrc(voiceId), 0.9);
+}
+
+function previewVillagerLaugh(voiceId) {
+  stopVillagerLaughPreview();
+  const audio = new Audio(villagerLaughSrc(voiceId));
+  audio.volume = 0.9;
+  villagerLaughPreviewAudio = audio;
+  const clear = () => {
+    if (villagerLaughPreviewAudio === audio) villagerLaughPreviewAudio = null;
+  };
+  audio.addEventListener("ended", clear, { once: true });
+  audio.addEventListener("error", clear, { once: true });
+  const played = audio.play();
+  if (played && typeof played.catch === "function") played.catch(clear);
+}
+
+function selectIdVoice(voiceId) {
+  if (!isAtIdOffice() || !me) return;
+  const id = normalizeIdVoiceId(voiceId);
+  idVoiceDraft = id;
+  previewVillagerLaugh(id);
+  refreshIdOfficeUI();
+  setMsg($("idOfficeMsg"), "Updating voice...", "");
+  socketEmitWithErrorTarget("idOfficeMsg", "idoffice:set-voice", { voiceId: id });
+}
+
 const ID_VILLAGER_COLORS = [
   { name: "White", cssVar: "--p-white" },
   { name: "Light gray", cssVar: "--p-lt-gray" },
@@ -3496,7 +5859,7 @@ function selectIdAppearance(col, row) {
   idAppearanceDraft = { col: c, row: r };
   refreshIdOfficeUI();
   setMsg($("idOfficeMsg"), "Updating appearance...", "");
-  socket.emit("idoffice:set-appearance", { col: c, row: r });
+  socketEmitWithErrorTarget("idOfficeMsg", "idoffice:set-appearance", { col: c, row: r });
 }
 
 function cycleIdCharacterType(delta) {
@@ -3534,8 +5897,30 @@ function refreshIdOfficeUI() {
   const preview = $("idAppearancePreview");
   const current = $("idAppearanceCurrent");
   const picker = $("idColorPicker");
+  const voicePicker = $("idVoicePicker");
   refreshPasskeyUI();
-  if (!preview || !picker || !me) return;
+  if (!me) return;
+  if (idVoiceDraft != null && normalizeIdVoiceId(me.voiceId) === idVoiceDraft) {
+    idVoiceDraft = null;
+  }
+  const voice = idVoiceDraft != null ? idVoiceDraft : normalizeIdVoiceId(me.voiceId);
+  if (voicePicker) {
+    voicePicker.innerHTML = "";
+    for (const voiceNumber of ID_VOICE_IDS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn small id-voice-btn" + (voiceNumber === voice ? " primary active" : "");
+      btn.dataset.voiceId = String(voiceNumber);
+      btn.textContent = String(voiceNumber);
+      btn.title = `Play laugh${voiceNumber}.mp3 and set as your villager voice`;
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", voiceNumber === voice ? "true" : "false");
+      btn.setAttribute("aria-label", `Voice ${voiceNumber}: laugh${voiceNumber}.mp3`);
+      btn.addEventListener("click", () => selectIdVoice(voiceNumber));
+      voicePicker.appendChild(btn);
+    }
+  }
+  if (!preview || !picker) return;
   if (
     idAppearanceDraft &&
     me.col === idAppearanceDraft.col &&
@@ -3793,7 +6178,7 @@ function confirmEraseGradeEdit() {
   const slot = pendingGradeEditSlot;
   closeEraseGradeModal();
   if (slot == null) return;
-  socket.emit("pocket:edit", { slot, eraseGrade: true });
+  socketEmitWithErrorTarget("pocketMsg", "pocket:edit", { slot, eraseGrade: true });
 }
 
 $("btnConfirmEraseGrade")?.addEventListener("click", confirmEraseGradeEdit);
@@ -3826,7 +6211,7 @@ function confirmIdRename() {
     return;
   }
   setMsg($("idOfficeMsg"), "Changing name...", "");
-  socket.emit("idoffice:rename", { name });
+  socketEmitWithErrorTarget("idOfficeMsg", "idoffice:rename", { name });
 }
 
 // ---------- Post Office: sell postage designs ----------
@@ -3839,7 +6224,7 @@ function renderPostOfficeSellPanel() {
   let shown = 0;
   for (let slot = 0; slot < pocket.length; slot++) {
     const card = pocket[slot];
-    if (!card) continue;
+    if (!card || pocketItemKind(card) !== "postcard") continue;
     shown++;
     const item = document.createElement("div");
     item.className = "po-sell-slot";
@@ -3857,10 +6242,10 @@ function renderPostOfficeSellPanel() {
     btn.title = "Offer this postcard design to the Post Office";
     btn.addEventListener("click", () => {
       if (!isAtPostOffice()) return;
-      if (!pocketSlots?.[slot]) return;
+      if (pocketItemKind(pocketSlots?.[slot]) !== "postcard") return;
       designSaleOfferPending = true;
       setMsg($("postOfficeSellMsg"), "Offering design to the Post Office...", "");
-      socket.emit("postoffice:offer-design", { slot });
+      socketEmitWithErrorTarget("postOfficeSellMsg", "postoffice:offer-design", { slot });
     });
     item.append(imgWrap, artist, btn);
     grid.appendChild(item);
@@ -3876,6 +6261,11 @@ function renderPostOfficeSellPanel() {
 const DESIGN_SRC_W = 296;
 const DESIGN_SRC_H = 206;
 const DESIGN_CROP_MIN = 40;
+const DESIGN_SALE_PHASES = Object.freeze({
+  CUT: "cut",
+  PASTE: "paste",
+  HANDSHAKE: "handshake",
+});
 
 function designCropClamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -4034,7 +6424,7 @@ function requestSellDesign(offer, artData) {
       resolve(result);
     };
     pendingSaleResolver = finish;
-    socket.emit("postoffice:sell-design", {
+    socketEmitWithErrorTarget("postOfficeSellMsg", "postoffice:sell-design", {
       slot: offer.slot,
       letterId: offer.letterId,
       artData,
@@ -4043,15 +6433,15 @@ function requestSellDesign(offer, artData) {
   });
 }
 
-async function playDesignCutSequence(offer, crop, artData) {
+async function playDesignCutSequence(offer, crop, artData, overrideResult = null) {
   const overlay = $("designCutOverlay");
   const keep = $("cutKeep");
   const scissors = $("cutScissors");
   const wrap = document.querySelector(".cut-stamp-wrap");
-  const art = $("cutStampArt");
+  const artSlot = $("cutStampArtSlot");
   const msg = $("designCutMsg");
   const doneBtn = $("btnCloseCut");
-  if (!overlay || !keep || !scissors || !wrap || !art || !msg || !doneBtn) return;
+  if (!overlay || !keep || !scissors || !wrap || !artSlot || !msg || !doneBtn) return;
   const trims = {
     top: $("cutTrimTop"),
     right: $("cutTrimRight"),
@@ -4060,19 +6450,21 @@ async function playDesignCutSequence(offer, crop, artData) {
   };
   const pieces = [keep, trims.top, trims.right, trims.bottom, trims.left].filter(Boolean);
   const cardStage = $("cutCardStage");
+  const stampDestination = document.querySelector(".cut-stamp-destination");
+  overlay.dataset.phase = DESIGN_SALE_PHASES.CUT;
   if (cardStage) cardStage.style.display = "block";
+  if (stampDestination) stampDestination.style.display = "none";
+  resetDesignCutKeep();
   for (const el of pieces) {
     el.src = offer.imageData;
-    el.style.display = "block";
+    el.style.display = "none";
     el.style.clipPath = "";
     el.style.transform = "";
     el.style.opacity = "1";
   }
+  // Keep the whole postcard visible while the scissors trace the crop.
+  keep.style.display = "block";
   wrap.classList.remove("visible");
-  art.classList.remove("visible");
-  art.removeAttribute("src");
-  const flight = $("cutFlightPiece");
-  if (flight) flight.style.display = "none";
   msg.textContent = "Cutting postage design...";
   msg.className = "design-cut-msg";
   doneBtn.style.display = "none";
@@ -4084,26 +6476,54 @@ async function playDesignCutSequence(offer, crop, artData) {
   const bottomPct = ((DESIGN_SRC_H - crop.y - crop.size) / DESIGN_SRC_H) * 100;
   const x2Pct = 100 - rightPct;
   const y2Pct = 100 - bottomPct;
-  keep.style.clipPath = `inset(${topPct}% ${rightPct}% ${bottomPct}% ${leftPct}%)`;
+  const keepClip = `inset(${topPct}% ${rightPct}% ${bottomPct}% ${leftPct}%)`;
   if (trims.top) trims.top.style.clipPath = `inset(0 0 ${100 - topPct}% 0)`;
   if (trims.bottom) trims.bottom.style.clipPath = `inset(${y2Pct}% 0 0 0)`;
   if (trims.left) trims.left.style.clipPath = `inset(${topPct}% ${100 - leftPct}% ${bottomPct}% 0)`;
   if (trims.right) trims.right.style.clipPath = `inset(${topPct}% 0 ${bottomPct}% ${x2Pct}%)`;
 
+  const scissorCorners = [
+    { x: leftPct, y: topPct, rot: 0 },
+    { x: x2Pct, y: topPct, rot: 90 },
+    { x: x2Pct, y: y2Pct, rot: 180 },
+    { x: leftPct, y: y2Pct, rot: 270 },
+  ];
   scissors.style.left = `${leftPct}%`;
   scissors.style.top = `${topPct}%`;
+  scissors.style.transform = "rotate(0deg)";
+  scissors.style.backgroundPosition = "0% 0%";
   scissors.style.display = "block";
-  const scissorAnim = scissors.animate(
-    [
-      { left: `${leftPct}%`, top: `${topPct}%`, transform: "rotate(0deg)" },
-      { left: `${x2Pct}%`, top: `${topPct}%`, transform: "rotate(0deg)", offset: 0.25 },
-      { left: `${x2Pct}%`, top: `${y2Pct}%`, transform: "rotate(90deg)", offset: 0.5 },
-      { left: `${leftPct}%`, top: `${y2Pct}%`, transform: "rotate(180deg)", offset: 0.75 },
-      { left: `${leftPct}%`, top: `${topPct}%`, transform: "rotate(270deg)" },
-    ],
-    { duration: 1200, easing: "linear", fill: "forwards" }
-  );
-  await scissorAnim.finished.catch(() => {});
+  playUiSfx("/assets/sfx/scissors-5.mp3", 0.9);
+  await new Promise((resolve) => {
+    const duration = 1452;
+    const started = performance.now();
+    let lastFrame = -1;
+    const tick = () => {
+      const now = performance.now();
+      const t = Math.max(0, Math.min(1, (now - started) / duration));
+      const phase = Math.max(0, Math.min(3, Math.floor(t * 4)));
+      const local = t * 4 - phase;
+      const from = scissorCorners[phase];
+      const to = scissorCorners[(phase + 1) % 4];
+      scissors.style.left = `${from.x + (to.x - from.x) * local}%`;
+      scissors.style.top = `${from.y + (to.y - from.y) * local}%`;
+      // Keep the blades facing the travel direction; snap 90deg at corners.
+      scissors.style.transform = `rotate(${from.rot}deg)`;
+      const frame = Math.floor((now - started) / 110) % 2;
+      if (frame !== lastFrame) {
+        lastFrame = frame;
+        scissors.style.backgroundPosition = frame === 0 ? "0% 0%" : "100% 0%";
+      }
+      if (t < 1) requestAnimationFrame(tick);
+      else resolve();
+    };
+    requestAnimationFrame(tick);
+  });
+
+  // The cut is complete: the masked crop stays as one element while the four
+  // surrounding trimmings split off and fall away.
+  keep.style.clipPath = keepClip;
+  for (const el of Object.values(trims)) if (el) el.style.display = "block";
 
   const trimSpecs = [
     [trims.top, { transform: "translateY(72px) rotate(-7deg)", opacity: 0 }],
@@ -4111,7 +6531,7 @@ async function playDesignCutSequence(offer, crop, artData) {
     [trims.bottom, { transform: "translateY(78px) rotate(6deg)", opacity: 0 }],
     [trims.left, { transform: "translate(-54px, 50px) rotate(-8deg)", opacity: 0 }],
   ];
-  await Promise.all(
+  const trimsFall = Promise.all(
     trimSpecs.map(([el, end]) => {
       if (!el) return Promise.resolve();
       return el
@@ -4124,52 +6544,63 @@ async function playDesignCutSequence(offer, crop, artData) {
         )
         .finished.catch(() => {});
     })
-  );
-  for (const el of Object.values(trims)) if (el) el.style.display = "none";
-  scissors.style.display = "none";
+  ).then(() => {
+    for (const el of Object.values(trims)) if (el) el.style.display = "none";
+    scissors.style.display = "none";
+  });
 
   const cardRect = $("cutCardStage").getBoundingClientRect();
   const cropLeft = cardRect.left + (crop.x / DESIGN_SRC_W) * cardRect.width;
   const cropTop = cardRect.top + (crop.y / DESIGN_SRC_H) * cardRect.height;
   const cropW = (crop.size / DESIGN_SRC_W) * cardRect.width;
   const cropH = (crop.size / DESIGN_SRC_H) * cardRect.height;
-  keep.style.display = "none";
 
+  // Phase 2 (paste) begins while the trimmings are still falling. The same
+  // masked cutout stays visible and eases directly onto the centered backing.
+  overlay.dataset.phase = DESIGN_SALE_PHASES.PASTE;
+  if (stampDestination) stampDestination.style.display = "flex";
   wrap.classList.add("visible");
-  await delay(270);
-  const target = $("cutStampArtSlot").getBoundingClientRect();
-  if (flight) {
-    const fImg = $("cutFlightImg");
-    if (fImg) fImg.src = artData;
-    flight.style.display = "block";
-    flight.style.left = `${cropLeft}px`;
-    flight.style.top = `${cropTop}px`;
-    flight.style.width = `${cropW}px`;
-    flight.style.height = `${cropH}px`;
-    const dx = target.left - cropLeft;
-    const dy = target.top - cropTop;
-    const sx = target.width / cropW;
-    const sy = target.height / cropH;
-    await flight
-      .animate(
-        [
-          { transform: "translate(0px, 0px) scale(1, 1)" },
-          { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
-        ],
-        { duration: 680, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" }
-      )
-      .finished.catch(() => {});
-    flight.style.display = "none";
-  } else {
-    await delay(680);
-  }
-  art.src = artData;
-  art.classList.add("visible");
+  const target = artSlot.getBoundingClientRect();
+  const dx = target.left - cropLeft;
+  const dy = target.top - cropTop;
+  const sx = target.width / cropW;
+  const sy = target.height / cropH;
+  keep.style.transformOrigin = `${leftPct}% ${topPct}%`;
+  const flightAnim = keep.animate(
+    [
+      { transform: "translate(0px, 0px) scale(1, 1)" },
+      { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+    ],
+    { duration: 769, easing: "cubic-bezier(0.6, 0.04, 0.98, 0.335)", fill: "forwards" }
+  );
+  const splat = flightAnim.finished
+    .then(() => playUiSfx("/assets/sfx/cartoon-splat.mp3", 0.9))
+    .catch(() => {});
+  await Promise.all([trimsFall, flightAnim.finished.catch(() => {}), splat]);
+
+  // Re-home the same cutout into the art slot atop the stamp backing, without
+  // swapping or redrawing the artwork.
+  keep.classList.add("cut-keep-affixed");
+  keep.style.transform = "none";
+  keep.style.transformOrigin = "";
+  keep.style.left = `${-(crop.x / crop.size) * 100}%`;
+  keep.style.top = `${-(crop.y / crop.size) * 100}%`;
+  keep.style.width = `${(DESIGN_SRC_W / crop.size) * 100}%`;
+  keep.style.height = `${(DESIGN_SRC_H / crop.size) * 100}%`;
+  keep.style.clipPath = keepClip;
+  keep.style.opacity = "1";
+  artSlot.appendChild(keep);
+  flightAnim.cancel();
   if (cardStage) cardStage.style.display = "none";
 
+  // Hold the finished paste frame for one second before the handshake.
+  await delay(1000);
+
   msg.textContent = "Sending design to the Post Office...";
-  const result = await requestSellDesign(offer, artData);
+  const result = overrideResult || (await requestSellDesign(offer, artData));
   closeDesignCutOverlay();
+  // Phase 3 (handshake): the Design Accepted modal plays the handshake,
+  // stamp starburst, and RP paper burst.
   if (result?.error) {
     openDesignSaleResultModal({ accepted: false, message: result.error });
   } else if (result?.stamp) {
@@ -4181,20 +6612,243 @@ async function playDesignCutSequence(offer, crop, artData) {
     if ($("postageMsg")) {
       setMsg($("postageMsg"), `${result.stamp.name} entered circulation!`, "ok");
     }
-    openDesignSaleResultModal({ accepted: true, message: text });
+    openDesignSaleResultModal({ accepted: true, message: text, stamp: result.stamp });
   } else {
     openDesignSaleResultModal({ accepted: false, message: "Design sent to the Post Office." });
   }
 }
 
+function resetDesignCutKeep() {
+  const keep = $("cutKeep");
+  const cardStage = $("cutCardStage");
+  if (!keep) return;
+  keep.classList.remove("cut-keep-affixed");
+  keep.removeAttribute("style");
+  if (cardStage && keep.parentElement !== cardStage) {
+    cardStage.insertBefore(keep, cardStage.firstChild);
+  }
+}
+
 function closeDesignCutOverlay() {
   const overlay = $("designCutOverlay");
-  if (overlay) overlay.style.display = "none";
-  const flight = $("cutFlightPiece");
-  if (flight) flight.style.display = "none";
+  if (overlay) {
+    overlay.style.display = "none";
+    delete overlay.dataset.phase;
+  }
+  resetDesignCutKeep();
   const scissors = $("cutScissors");
   if (scissors) scissors.style.display = "none";
 }
+
+const HYDRAULIC_PRESS_SFX = "/assets/sfx/hydraulic-press.mp3";
+let hydraulicPressSfxQueue = 0;
+let hydraulicPressSfxPlaying = false;
+
+function playNextHydraulicPressSfx(volume = 0.9) {
+  if (hydraulicPressSfxPlaying || hydraulicPressSfxQueue <= 0) return;
+  hydraulicPressSfxPlaying = true;
+  hydraulicPressSfxQueue -= 1;
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    hydraulicPressSfxPlaying = false;
+    playNextHydraulicPressSfx(volume);
+  };
+  try {
+    const audio = new Audio(HYDRAULIC_PRESS_SFX);
+    audio.volume = volume;
+    audio.addEventListener("ended", done, { once: true });
+    audio.addEventListener("error", done, { once: true });
+    const played = audio.play();
+    if (played && typeof played.catch === "function") played.catch(done);
+  } catch {
+    done();
+  }
+}
+
+function queueHydraulicPressSfx(volume = 0.9) {
+  hydraulicPressSfxQueue += 1;
+  playNextHydraulicPressSfx(volume);
+}
+
+const XEROX_SFX = "/assets/sfx/xerox.mp3";
+let xeroxSfxBytesPromise = null;
+let xeroxAudioCtx = null;
+let xeroxAudioBuffer = null;
+let xeroxAudioDecoding = null;
+let xeroxAudioFailed = false;
+let xeroxNextStartTime = 0;
+let xeroxPendingPlays = 0;
+let xeroxPendingVolume = 0.9;
+let xeroxFallbackQueue = 0;
+let xeroxFallbackPlaying = false;
+let xeroxFallbackAudio = null;
+const xeroxActiveSources = new Set();
+
+function preloadXeroxSfx() {
+  if (!xeroxSfxBytesPromise) {
+    xeroxSfxBytesPromise = fetch(XEROX_SFX)
+      .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
+      .catch(() => null);
+  }
+  return xeroxSfxBytesPromise;
+}
+
+function playXeroxFallbackNext(volume = 0.9) {
+  if (xeroxFallbackPlaying || xeroxFallbackQueue <= 0) return;
+  xeroxFallbackPlaying = true;
+  xeroxFallbackQueue -= 1;
+  let finished = false;
+  let audio = null;
+  const done = () => {
+    if (finished || xeroxFallbackAudio !== audio) return;
+    finished = true;
+    xeroxFallbackAudio = null;
+    xeroxFallbackPlaying = false;
+    playXeroxFallbackNext(volume);
+  };
+  try {
+    audio = new Audio(XEROX_SFX);
+    xeroxFallbackAudio = audio;
+    audio.volume = volume;
+    audio.addEventListener("ended", done, { once: true });
+    audio.addEventListener("error", done, { once: true });
+    const played = audio.play();
+    if (played && typeof played.catch === "function") played.catch(done);
+  } catch {
+    done();
+  }
+}
+
+function useXeroxFallback() {
+  if (xeroxAudioFailed) return;
+  xeroxAudioFailed = true;
+  const pending = xeroxPendingPlays;
+  xeroxPendingPlays = 0;
+  for (let i = 0; i < pending; i++) {
+    xeroxFallbackQueue += 1;
+    playXeroxFallbackNext(xeroxPendingVolume);
+  }
+}
+
+function unlockXeroxSfx() {
+  if (xeroxAudioFailed) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    useXeroxFallback();
+    return;
+  }
+  try {
+    if (!xeroxAudioCtx) xeroxAudioCtx = new AudioCtx();
+  } catch {
+    useXeroxFallback();
+    return;
+  }
+  if (xeroxAudioCtx.state === "suspended") {
+    xeroxAudioCtx.resume().catch(() => {});
+  }
+  if (xeroxAudioBuffer || xeroxAudioDecoding) return;
+  xeroxAudioDecoding = preloadXeroxSfx()
+    .then((bytes) => {
+      if (!bytes || !xeroxAudioCtx) return null;
+      return new Promise((resolve, reject) => {
+        xeroxAudioCtx.decodeAudioData(bytes.slice(0), resolve, reject);
+      });
+    })
+    .then((buffer) => {
+      xeroxAudioBuffer = buffer || null;
+      xeroxAudioDecoding = null;
+      if (!xeroxAudioBuffer) {
+        useXeroxFallback();
+        return;
+      }
+      flushXeroxPendingPlays();
+    })
+    .catch(() => {
+      xeroxAudioDecoding = null;
+      useXeroxFallback();
+    });
+}
+
+function scheduleXeroxBufferPlay(startTime, volume) {
+  if (!xeroxAudioCtx || !xeroxAudioBuffer) return;
+  const source = xeroxAudioCtx.createBufferSource();
+  source.buffer = xeroxAudioBuffer;
+  const gain = xeroxAudioCtx.createGain();
+  gain.gain.value = volume;
+  source.connect(gain);
+  gain.connect(xeroxAudioCtx.destination);
+  xeroxActiveSources.add(source);
+  source.onended = () => {
+    xeroxActiveSources.delete(source);
+    try {
+      source.disconnect();
+      gain.disconnect();
+    } catch {}
+  };
+  source.start(startTime);
+}
+
+function flushXeroxPendingPlays() {
+  if (!xeroxAudioCtx || !xeroxAudioBuffer || xeroxPendingPlays <= 0) return;
+  const ctx = xeroxAudioCtx;
+  const play = () => {
+    if (!xeroxAudioCtx || !xeroxAudioBuffer || xeroxPendingPlays <= 0) return;
+    const count = xeroxPendingPlays;
+    const volume = xeroxPendingVolume;
+    xeroxPendingPlays = 0;
+    let start = Math.max(xeroxNextStartTime, xeroxAudioCtx.currentTime);
+    for (let i = 0; i < count; i++) {
+      scheduleXeroxBufferPlay(start, volume);
+      start += xeroxAudioBuffer.duration;
+    }
+    xeroxNextStartTime = start;
+  };
+  if (ctx.state === "suspended") {
+    ctx.resume().then(play).catch(() => useXeroxFallback());
+  } else {
+    play();
+  }
+}
+
+function stopXeroxSfx() {
+  xeroxPendingPlays = 0;
+  xeroxNextStartTime = 0;
+  for (const source of Array.from(xeroxActiveSources)) {
+    xeroxActiveSources.delete(source);
+    try {
+      source.stop();
+    } catch {}
+    try {
+      source.disconnect();
+    } catch {}
+  }
+  xeroxFallbackQueue = 0;
+  xeroxFallbackPlaying = false;
+  if (xeroxFallbackAudio) {
+    const audio = xeroxFallbackAudio;
+    xeroxFallbackAudio = null;
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+    } catch {}
+  }
+}
+
+function queueXeroxSfx(volume = 0.9) {
+  if (xeroxAudioFailed) {
+    xeroxFallbackQueue += 1;
+    playXeroxFallbackNext(volume);
+    return;
+  }
+  xeroxPendingVolume = volume;
+  xeroxPendingPlays += 1;
+  unlockXeroxSfx();
+  if (xeroxAudioBuffer) flushXeroxPendingPlays();
+}
+
+preloadXeroxSfx();
 
 function playUiSfx(src, volume = 0.8) {
   try {
@@ -4205,8 +6859,112 @@ function playUiSfx(src, volume = 0.8) {
   } catch {}
 }
 
+const BUY_ITEM_SFX = "/assets/sfx/buy-or-sell-item-2.mp3";
+const TRASH_SFX_SOURCES = ["/assets/sfx/trash1.mp3", "/assets/sfx/trash2.mp3"];
+function playTrashSfx() {
+  const src = TRASH_SFX_SOURCES[Math.random() < 0.5 ? 0 : 1];
+  playUiSfx(src, 0.9);
+}
+
+function preloadMailboxCloseSfx() {
+  if (!mailboxCloseAudioBytesPromise) {
+    mailboxCloseAudioBytesPromise = fetch(MAILBOX_CLOSE_SFX_SRC)
+      .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
+      .catch(() => null);
+  }
+  return mailboxCloseAudioBytesPromise;
+}
+
+function unlockMailboxCloseSfx() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!mailboxCloseAudioCtx) mailboxCloseAudioCtx = new AudioCtx();
+    if (mailboxCloseAudioCtx.state === "suspended") {
+      mailboxCloseAudioCtx.resume().catch(() => {});
+    }
+    if (mailboxCloseAudioBuffer || mailboxCloseAudioDecoding) return;
+    mailboxCloseAudioDecoding = preloadMailboxCloseSfx()
+      .then((bytes) => {
+        if (!bytes || !mailboxCloseAudioCtx) return null;
+        return new Promise((resolve, reject) => {
+          mailboxCloseAudioCtx.decodeAudioData(bytes.slice(0), resolve, reject);
+        });
+      })
+      .then((buffer) => {
+        mailboxCloseAudioBuffer = buffer || null;
+      })
+      .catch(() => {})
+      .finally(() => {
+        mailboxCloseAudioDecoding = null;
+      });
+  } catch {}
+}
+
+function playMailboxCloseSfx() {
+  const playBuffer = () => {
+    try {
+      if (!mailboxCloseAudioCtx || !mailboxCloseAudioBuffer) return false;
+      const source = mailboxCloseAudioCtx.createBufferSource();
+      source.buffer = mailboxCloseAudioBuffer;
+      const gain = mailboxCloseAudioCtx.createGain();
+      gain.gain.value = MAILBOX_CLOSE_SFX_GAIN;
+      source.connect(gain);
+      gain.connect(mailboxCloseAudioCtx.destination);
+      source.start(0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (mailboxCloseAudioCtx && mailboxCloseAudioBuffer) {
+    if (mailboxCloseAudioCtx.state === "suspended") {
+      mailboxCloseAudioCtx.resume().then(playBuffer).catch(() => {});
+      return;
+    }
+    if (playBuffer()) return;
+  }
+  playUiSfx(MAILBOX_CLOSE_SFX_SRC, 1);
+}
+
+preloadMailboxCloseSfx();
+
+function stopDesignSaleStampBurst() {
+  if (designSaleStampBurstRaf) {
+    cancelAnimationFrame(designSaleStampBurstRaf);
+    designSaleStampBurstRaf = 0;
+  }
+}
+
+function playDesignSaleStampBurst(token) {
+  const burst = $("designSaleStampBurst");
+  if (!burst) return;
+  preloadPackBurstFrames();
+  burst.style.display = "block";
+  const started = performance.now();
+  const animate = () => {
+    if (
+      token !== designSaleResultAnimToken ||
+      $("designSaleResultModal")?.style.display !== "flex"
+    ) {
+      burst.style.display = "none";
+      designSaleStampBurstRaf = 0;
+      return;
+    }
+    const cycle = (performance.now() - started) % PACK_BURST_DURATION_MS;
+    const frame = Math.min(
+      PACK_BURST_FRAME_COUNT - 1,
+      Math.floor((cycle / PACK_BURST_DURATION_MS) * PACK_BURST_FRAME_COUNT)
+    );
+    burst.src = packBurstFrameSrc(frame);
+    designSaleStampBurstRaf = requestAnimationFrame(animate);
+  };
+  animate();
+}
+
 function cancelDesignSaleAnimations() {
   designSaleResultAnimToken += 1;
+  stopDesignSaleStampBurst();
   for (const anim of designSaleResultAnims) {
     try { anim.cancel(); } catch {}
   }
@@ -4216,7 +6974,10 @@ function cancelDesignSaleAnimations() {
 function closeDesignSaleResultModal() {
   cancelDesignSaleAnimations();
   const modal = $("designSaleResultModal");
-  if (modal) modal.style.display = "none";
+  if (modal) {
+    modal.style.display = "none";
+    delete modal.dataset.phase;
+  }
   const handshake = $("designSaleHandshake");
   if (handshake) handshake.style.display = "none";
   const declineWave = $("designSaleDeclineWave");
@@ -4237,18 +6998,38 @@ function closeDesignSaleResultModal() {
   }
   const text = $("designSaleResultText");
   if (text) text.textContent = "";
+  const stampWrap = $("designSaleStampWrap");
+  if (stampWrap) stampWrap.style.display = "none";
+  const stampSlot = $("designSaleStamp");
+  if (stampSlot) stampSlot.innerHTML = "";
+  const stampBurst = $("designSaleStampBurst");
+  if (stampBurst) {
+    stampBurst.style.display = "none";
+    stampBurst.removeAttribute("src");
+  }
 }
 
 function spawnDesignSalePapers(token) {
   const papers = $("handshakePapers");
   if (!papers) return;
   papers.innerHTML = "";
+  const containerRect = papers.getBoundingClientRect();
+  const stamp = $("designSaleStamp");
+  const stampRect = stamp?.getBoundingClientRect();
+  let originX = containerRect.width / 2;
+  let originY = containerRect.height * 0.38;
+  if (containerRect.width > 0 && containerRect.height > 0 && stampRect && stampRect.width > 0) {
+    originX = stampRect.left + stampRect.width / 2 - containerRect.left;
+    originY = stampRect.top + stampRect.height / 2 - containerRect.top;
+  }
   for (let i = 0; i < 8; i++) {
     const paper = document.createElement("img");
     paper.className = "handshake-paper";
     paper.src = "/assets/paper.png";
     paper.alt = "";
     paper.draggable = false;
+    paper.style.left = `${originX}px`;
+    paper.style.top = `${originY}px`;
     papers.appendChild(paper);
     const startX = Math.round((Math.random() - 0.5) * 26);
     const startY = Math.round((Math.random() - 0.5) * 16);
@@ -4306,26 +7087,28 @@ function playDesignHandshake(token) {
     designSaleResultAnims.push(anim);
     return anim;
   };
+  const leftXf = (x) => `translateX(${x}px) rotate(10deg)`;
+  const rightXf = (x) => `translateX(${x}px) rotate(-10deg)`;
   left.src = HANDSHAKE_HAND_SRCS.fistLeft;
   right.src = HANDSHAKE_HAND_SRCS.fistRight;
-  left.style.transform = "translateX(-46px)";
-  right.style.transform = "translateX(46px)";
+  left.style.transform = leftXf(-46);
+  right.style.transform = rightXf(46);
   left.style.opacity = "0";
   right.style.opacity = "0";
   (async () => {
     const enterL = track(
       left,
       [
-        { transform: "translateX(-118px)", opacity: 0 },
-        { transform: "translateX(-46px)", opacity: 1 },
+        { transform: leftXf(-118), opacity: 0 },
+        { transform: leftXf(-46), opacity: 1 },
       ],
       { duration: 260, easing: "ease-out", fill: "forwards" }
     );
     const enterR = track(
       right,
       [
-        { transform: "translateX(118px)", opacity: 0 },
-        { transform: "translateX(46px)", opacity: 1 },
+        { transform: rightXf(118), opacity: 0 },
+        { transform: rightXf(46), opacity: 1 },
       ],
       { duration: 260, easing: "ease-out", fill: "forwards" }
     );
@@ -4335,18 +7118,18 @@ function playDesignHandshake(token) {
     if (!alive()) return;
     left.src = HANDSHAKE_HAND_SRCS.thumbLeft;
     right.src = HANDSHAKE_HAND_SRCS.thumbRight;
-    left.style.transform = "translateX(-46px)";
-    right.style.transform = "translateX(46px)";
+    left.style.transform = leftXf(-46);
+    right.style.transform = rightXf(46);
     left.style.opacity = "1";
     right.style.opacity = "1";
     const reachL = track(
       left,
-      [{ transform: "translateX(-46px)" }, { transform: "translateX(0px)" }],
+      [{ transform: leftXf(-46) }, { transform: leftXf(0) }],
       { duration: 220, easing: "ease-in-out", fill: "forwards" }
     );
     const reachR = track(
       right,
-      [{ transform: "translateX(46px)" }, { transform: "translateX(0px)" }],
+      [{ transform: rightXf(46) }, { transform: rightXf(0) }],
       { duration: 220, easing: "ease-in-out", fill: "forwards" }
     );
     await Promise.all([reachL.finished.catch(() => {}), reachR.finished.catch(() => {})]);
@@ -4355,25 +7138,31 @@ function playDesignHandshake(token) {
     if (!alive()) return;
     left.src = HANDSHAKE_HAND_SRCS.gripLeft;
     right.src = HANDSHAKE_HAND_SRCS.gripRight;
-    left.style.transform = "none";
-    right.style.transform = "none";
+    left.style.transform = leftXf(0);
+    right.style.transform = rightXf(0);
     playUiSfx("/assets/sfx/clap.mp3", 0.9);
-    const shake = track(
-      hands,
-      [
-        { transform: "translateY(0px)" },
-        { transform: "translateY(-7px)" },
-        { transform: "translateY(0px)" },
-        { transform: "translateY(-7px)" },
-        { transform: "translateY(0px)" },
-        { transform: "translateY(-7px)" },
-        { transform: "translateY(0px)" },
-      ],
-      { duration: 480, easing: "ease-in-out", fill: "forwards" }
-    );
+    const shakeKeyframes = [
+      { transform: "translateY(0px)" },
+      { transform: "translateY(-7px)" },
+      { transform: "translateY(0px)" },
+      { transform: "translateY(-7px)" },
+      { transform: "translateY(0px)" },
+      { transform: "translateY(-7px)" },
+      { transform: "translateY(0px)" },
+    ];
+    const shake = track(hands, shakeKeyframes, {
+      duration: 480,
+      easing: "ease-in-out",
+      fill: "forwards",
+    });
     await shake.finished.catch(() => {});
     shake.cancel();
     if (!alive()) return;
+    track(hands, shakeKeyframes, {
+      duration: 480,
+      iterations: Infinity,
+      easing: "ease-in-out",
+    });
     playUiSfx("/assets/sfx/cha_ching.mp3", 0.9);
     spawnDesignSalePapers(token);
   })();
@@ -4402,10 +7191,12 @@ function playDesignDeclineWave(token) {
     .catch(() => {});
 }
 
-function openDesignSaleResultModal({ accepted, message = "" }) {
+function openDesignSaleResultModal({ accepted, message = "", stamp = null }) {
   cancelDesignSaleAnimations();
   const modal = $("designSaleResultModal");
   if (!modal) return;
+  if (accepted) modal.dataset.phase = DESIGN_SALE_PHASES.HANDSHAKE;
+  else delete modal.dataset.phase;
   const title = $("designSaleResultTitle");
   if (title) title.textContent = accepted ? "Design Accepted" : "Design Declined";
   const text = $("designSaleResultText");
@@ -4418,9 +7209,25 @@ function openDesignSaleResultModal({ accepted, message = "" }) {
   if (waveHand) waveHand.style.transform = "";
   const papers = $("handshakePapers");
   if (papers) papers.innerHTML = "";
+  const stampWrap = $("designSaleStampWrap");
+  const stampSlot = $("designSaleStamp");
+  if (stampSlot) stampSlot.innerHTML = "";
+  if (accepted && stamp) {
+    if (stampSlot) stampSlot.appendChild(makeStampElement(stamp, { showName: true, showStars: true }));
+    if (stampWrap) stampWrap.style.display = "block";
+  } else if (stampWrap) {
+    stampWrap.style.display = "none";
+  }
+  const stampBurst = $("designSaleStampBurst");
+  if (stampBurst) {
+    stampBurst.style.display = "none";
+    stampBurst.removeAttribute("src");
+  }
   modal.style.display = "flex";
-  if (accepted) playDesignHandshake(designSaleResultAnimToken);
-  else {
+  if (accepted) {
+    playDesignHandshake(designSaleResultAnimToken);
+    if (stamp) playDesignSaleStampBurst(designSaleResultAnimToken);
+  } else {
     playUiSfx("/assets/sfx/failure-jingle.mp3", 0.9);
     playDesignDeclineWave(designSaleResultAnimToken);
   }
@@ -4466,7 +7273,7 @@ function isPostcardMaxed() {
   );
 }
 
-function makeCancelMark(cancel = null, { masked = false } = {}) {
+function makeCancelMark(cancel = null, { masked = false, keep = false } = {}) {
   const mark = document.createElement("div");
   mark.className = "stamp-cancel-mark";
   mark.setAttribute("aria-label", "Cancelled stamp");
@@ -4475,7 +7282,15 @@ function makeCancelMark(cancel = null, { masked = false } = {}) {
   img.alt = "";
   img.draggable = false;
   if (cancel) img.style.transform = cancelTransformCss(cancel);
-  if (masked) {
+  // A lifted stamp keeps two copies of its cancellation ink: the postcard
+  // keeps only the extremities outside stamp.png (masked), while the stamp
+  // carries only the intersection atop stamp.png (keep).
+  if (keep) {
+    const mask = document.createElement("div");
+    mask.className = "stamp-cancel-keep";
+    mask.appendChild(img);
+    mark.appendChild(mask);
+  } else if (masked) {
     const clip = document.createElement("div");
     clip.className = "stamp-cancel-clip";
     clip.appendChild(img);
@@ -4518,44 +7333,6 @@ function buildStampStackElement(stamps, cancels, affixedMeta = null, { showPlus 
   return stack;
 }
 
-function waitForImage(img) {
-  return new Promise((resolve) => {
-    if (img.complete) return resolve();
-    const done = () => resolve();
-    img.addEventListener("load", done, { once: true });
-    img.addEventListener("error", done, { once: true });
-    setTimeout(done, 1500);
-  });
-}
-
-async function makeCancelledLinesCanvas(cancel) {
-  await Promise.all([waitForImage(CANCELLED_LINES_IMG), waitForImage(STAMP_MASK_IMG)]);
-  const W = 192;
-  const H = 206;
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  canvas.className = "stamp-cancelled-lines";
-  const c = canvas.getContext("2d");
-  if (!c || !CANCELLED_LINES_IMG.naturalWidth || !STAMP_MASK_IMG.naturalWidth) return canvas;
-  c.imageSmoothingEnabled = false;
-  const markW = W * CANCELLED_MARK_WIDTH_RATIO;
-  const x = Number.isFinite(Number(cancel?.x)) ? Number(cancel.x) : 0;
-  const y = Number.isFinite(Number(cancel?.y)) ? Number(cancel.y) : 0;
-  const rot = Number.isFinite(Number(cancel?.rot)) ? Number(cancel.rot) : 0;
-  c.save();
-  c.translate(W / 2 + (x / 100) * markW, H / 2 + (y / 100) * markW);
-  c.rotate((rot * Math.PI) / 180);
-  c.drawImage(CANCELLED_LINES_IMG, -markW / 2, -markW / 2, markW, markW);
-  c.restore();
-  // Keep the cancellation lines only above the solid pixels of the stamp and
-  // clipped to the stamp image dimensions (transparent outside the stamp alpha).
-  c.globalCompositeOperation = "destination-in";
-  c.drawImage(STAMP_MASK_IMG, 0, 0, W, H);
-  c.globalCompositeOperation = "source-over";
-  return canvas;
-}
-
 function makeCancelledStampCard(collectible) {
   const meta = stampMeta(collectible.stampId);
   const card = document.createElement("div");
@@ -4565,16 +7342,16 @@ function makeCancelledStampCard(collectible) {
   card.appendChild(stampEl);
   card.title = `${meta.name} - cancelled stamp collectible (cannot be used to mail postcards)`;
   card.setAttribute("aria-label", `${meta.name}, cancelled stamp collectible`);
-  makeCancelledLinesCanvas(collectible.cancel).then((canvas) => {
-    stampEl.appendChild(canvas);
-  });
+  stampEl.appendChild(makeCancelMark(collectible.cancel, { keep: true }));
   return card;
 }
 
 function makePostcardFlipElement(card, { altPrefix = "Postcard", wrapperClass = "" } = {}) {
   const isFlipped = pocketFlippedLetters.has(card.letterId);
+  const paper = normalizePostcardPaper(card.paper);
   const imgWrap = document.createElement("div");
   imgWrap.className = "pocket-image-wrap" + (wrapperClass ? ` ${wrapperClass}` : "") + (isFlipped ? " flipped" : "");
+  imgWrap.dataset.paper = paper;
   imgWrap.setAttribute("role", "button");
   imgWrap.tabIndex = 0;
   imgWrap.setAttribute("aria-pressed", isFlipped ? "true" : "false");
@@ -4594,6 +7371,8 @@ function makePostcardFlipElement(card, { altPrefix = "Postcard", wrapperClass = 
 
   const postageFace = document.createElement("div");
   postageFace.className = "pocket-card-face pocket-card-postage";
+  postageFace.dataset.paper = paper;
+  applyPostcardPaperFaceBackground(postageFace, paper, "postage");
   const stampSlot = document.createElement("div");
   stampSlot.className = "pocket-card-stamp-slot";
   const stamps = Array.isArray(card.stamps)
@@ -4613,6 +7392,12 @@ function makePostcardFlipElement(card, { altPrefix = "Postcard", wrapperClass = 
   fromText.className = "pocket-card-from";
   fromText.textContent = card.fromName || "";
   postageFace.append(stampSlot, toText, fromText);
+  if (paper === "biz") {
+    postageFace.appendChild(makeBizPostageSlotsElement(card.postageSlots));
+  }
+  if (card.mailorderError) {
+    postageFace.appendChild(makeMailorderErrorImprintElement(card.mailorderError));
+  }
   if (card.gradeRating != null) {
     postageFace.appendChild(makeGradeImprintElement(card.gradeRating, "pocket-grade-imprint"));
   }
@@ -4634,9 +7419,42 @@ function makePostcardFlipElement(card, { altPrefix = "Postcard", wrapperClass = 
   return imgWrap;
 }
 
-function makePocketSlotElement(slot, card) {
+function pocketItemKind(item) {
+  if (!item) return null;
+  if (
+    item.kind === "cassette" ||
+    item.kind === "catalog" ||
+    item.kind === "paper" ||
+    item.kind === "blank_postcard" ||
+    item.kind === "book"
+  ) {
+    return item.kind;
+  }
+  return "postcard";
+}
+
+const POCKET_SLOT_FILLER_TEXT = "x x x";
+
+function makePocketSlotFiller() {
+  const filler = document.createElement("div");
+  filler.className = "pocket-slot-filler";
+  filler.setAttribute("aria-hidden", "true");
+  filler.textContent = POCKET_SLOT_FILLER_TEXT;
+  return filler;
+}
+
+function cardstockPileImageSrc(count) {
+  const value = Math.max(1, Math.min(64, Math.floor(Number(count) || 1)));
+  if (value >= 49) return "/assets/cardstock-pile-1.png";
+  if (value >= 33) return "/assets/cardstock-pile-2.png";
+  if (value >= 17) return "/assets/cardstock-pile-3.png";
+  return "/assets/cardstock-pile-4.png";
+}
+
+function makePocketSlotElement(slot, item) {
   const el = document.createElement("div");
-  if (!card) {
+  const kind = pocketItemKind(item);
+  if (!item) {
     el.className = "pocket-slot empty";
     const num = document.createElement("div");
     num.className = "pedestal-num";
@@ -4647,6 +7465,397 @@ function makePocketSlotElement(slot, card) {
     el.append(num, empty);
     return el;
   }
+  if (kind === "paper") {
+    const count = Math.max(1, Number(item.count) || 1);
+    el.className = "pocket-slot occupied pocket-paper-slot";
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Slot ${slot + 1}`;
+    head.appendChild(num);
+    const artWrap = document.createElement("div");
+    artWrap.className = "pocket-item-art-wrap";
+    const art = document.createElement("img");
+    art.className = "pocket-paper-art";
+    art.src = cardstockPileImageSrc(count);
+    art.alt = "Blank paper";
+    art.draggable = false;
+    artWrap.appendChild(art);
+    const recycleOverlay = document.createElement("div");
+    recycleOverlay.className = "pocket-recycle-overlay";
+    recycleOverlay.style.display = "none";
+    const confirmPocketRecycleBtn = document.createElement("button");
+    confirmPocketRecycleBtn.type = "button";
+    confirmPocketRecycleBtn.className = "btn small primary pocket-recycle-confirm-btn";
+    const confirmRecycleIcon = document.createElement("img");
+    confirmRecycleIcon.src = "/assets/recycle.png";
+    confirmRecycleIcon.alt = "";
+    confirmRecycleIcon.className = "recycle-btn-icon";
+    confirmRecycleIcon.draggable = false;
+    confirmPocketRecycleBtn.append(confirmRecycleIcon, document.createTextNode("Recycle"));
+    confirmPocketRecycleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (activeRecycleAnimation) return;
+      cancelPendingPocketRecycle();
+      beginPocketRecycle(slot, el, item, kind);
+    });
+    recycleOverlay.addEventListener("click", (e) => e.stopPropagation());
+    recycleOverlay.appendChild(confirmPocketRecycleBtn);
+    artWrap.appendChild(recycleOverlay);
+    const name = document.createElement("div");
+    name.className = "pocket-item-name";
+    name.textContent = "Blank paper";
+    const meta = document.createElement("div");
+    meta.className = "pocket-item-meta";
+    meta.textContent = `${count} / 64 sheets`;
+    const actions = document.createElement("div");
+    actions.className = "pocket-actions";
+    const createBtn = document.createElement("button");
+    createBtn.type = "button";
+    createBtn.className = "btn small primary";
+    createBtn.textContent = "Create Paper Style";
+    createBtn.disabled = count < 4;
+    createBtn.title =
+      count < 4 ? "Requires 4 sheets" : "Create a paper style from 4 sheets of blank paper";
+    createBtn.addEventListener("click", () => {
+      if (count < 4) return;
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "paper:make-postcard-paper", { slot });
+    });
+    const recycleBtn = document.createElement("button");
+    recycleBtn.type = "button";
+    recycleBtn.className = "btn small pocket-recycle-btn";
+    recycleBtn.textContent = pocketRecycleButtonLabel(kind, item);
+    recycleBtn.title = pocketRecycleButtonTitle(kind, item);
+    recycleBtn.addEventListener("click", () => {
+      if (activeRecycleAnimation) return;
+      if (
+        pendingPocketRecycle?.slot === slot &&
+        pendingPocketRecycle?.kind === kind &&
+        pendingPocketRecycle?.itemId === pocketRecycleItemId(kind, item)
+      ) {
+        cancelPendingPocketRecycle();
+        return;
+      }
+      showPocketRecycleOverlay(slot, item, el, recycleOverlay, recycleBtn, kind);
+    });
+    const trashBtn = document.createElement("button");
+    trashBtn.type = "button";
+    trashBtn.className = "btn small";
+    trashBtn.textContent = "Trash";
+    trashBtn.title = "Trash this blank paper";
+    trashBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "paper:trash", { slot });
+    });
+    actions.append(createBtn, recycleBtn, trashBtn);
+    el.append(head, artWrap, name, meta, actions);
+    return el;
+  }
+  if (kind === "blank_postcard") {
+    const styleId = normalizePostcardPaper(item.styleId || "alpha");
+    const count = Math.max(1, Math.floor(Number(item.count) || 1));
+    const isBundle = count > 1;
+    const isCustomStyle = isCustomPaper(styleId);
+    el.className =
+      "pocket-slot occupied pocket-blank-postcard-slot" +
+      (isCustomStyle ? " pocket-style-slot" : "") +
+      (isBundle ? " pocket-bundle-slot" : "");
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Slot ${slot + 1}`;
+    head.appendChild(num);
+    const artWrap = document.createElement("div");
+    artWrap.className = "pocket-item-art-wrap";
+    const styleMeta = postcardPaperMeta(styleId);
+    const bundle = document.createElement("div");
+    bundle.className = "pocket-bundle-stack" + (isCustomStyle ? " pocket-style-stack" : "");
+    const layers = isBundle
+      ? ["bundle-back2", "bundle-back1", "bundle-front"]
+      : isCustomStyle
+        ? ["bundle-back1", "bundle-front"]
+        : ["bundle-front"];
+    for (const layer of layers) {
+      const layerImg = document.createElement("img");
+      layerImg.className = `pocket-blank-postcard-img ${layer}`;
+      layerImg.src = styleMeta.art;
+      layerImg.alt = layer === "bundle-front" ? `${postcardPaperLabel(styleId)} postcard style` : "";
+      layerImg.draggable = false;
+      bundle.appendChild(layerImg);
+    }
+    if (isBundle) {
+      const countBadge = document.createElement("span");
+      countBadge.className = "pocket-bundle-count";
+      countBadge.textContent = `x${count}`;
+      bundle.appendChild(countBadge);
+    }
+    artWrap.append(bundle);
+    if (isBundle) {
+      const bundleBadge = document.createElement("span");
+      bundleBadge.className = "pocket-bundle-badge";
+      bundleBadge.textContent = "Bundle";
+      artWrap.appendChild(bundleBadge);
+    }
+    const name = document.createElement("div");
+    name.className = "pocket-item-name";
+    name.textContent = `${postcardPaperLabel(styleId)} Postcard${count > 1 ? "s" : ""}`;
+    const meta = document.createElement("div");
+    meta.className = "pocket-item-meta";
+    meta.textContent = count > 1 ? `Bundle of ${count}` : "Blank";
+    const actions = document.createElement("div");
+    actions.className = "pocket-actions";
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn small primary";
+    editBtn.textContent = isBundle ? "Edit 1" : "Edit";
+    editBtn.title = isBundle ? "Edit a single postcard from this bundle" : "Edit this postcard";
+    editBtn.addEventListener("click", () => {
+      beginBlankPostcardEdit(slot, styleId);
+    });
+    const trashBtn = document.createElement("button");
+    trashBtn.type = "button";
+    trashBtn.className = "btn small";
+    trashBtn.textContent = "Trash";
+    trashBtn.title = count > 1 ? "Trash this bundle of postcards" : "Trash this postcard";
+    trashBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "blank:trash", { slot });
+    });
+    actions.append(editBtn, trashBtn);
+    el.append(head, artWrap, name, meta, actions);
+    el.appendChild(makePocketSlotFiller());
+    return el;
+  }
+  if (kind === "cassette") {
+    el.className = "pocket-slot occupied pocket-cassette-slot";
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Slot ${slot + 1}`;
+    head.appendChild(num);
+
+    const artWrap = document.createElement("div");
+    artWrap.className = "pocket-item-art-wrap";
+    const art = document.createElement("img");
+    art.className = "pocket-cassette-img";
+    art.src = item.art || "/assets/casette.png";
+    art.alt = item.name || "Cassette";
+    art.draggable = false;
+    artWrap.appendChild(art);
+
+    const name = document.createElement("div");
+    name.className = "pocket-item-name";
+    name.textContent = item.name || "Cassette";
+    const meta = document.createElement("div");
+    meta.className = "pocket-item-meta";
+    const count = Math.max(0, Number(item.trackCount) || 0);
+    meta.textContent = `${count} track${count === 1 ? "" : "s"}`;
+
+    const actions = document.createElement("div");
+    actions.className = "pocket-actions";
+    const equipBtn = document.createElement("button");
+    equipBtn.type = "button";
+    equipBtn.className = "btn small primary";
+    equipBtn.textContent = "Equip";
+    equipBtn.title = "Equip this cassette in the Music tab";
+    equipBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "package:equip", { slot });
+    });
+    const trashBtn = document.createElement("button");
+    trashBtn.type = "button";
+    trashBtn.className = "btn small";
+    trashBtn.textContent = "Trash";
+    trashBtn.title = "Trash this cassette";
+    trashBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "package:trash", { slot });
+    });
+    actions.append(equipBtn, trashBtn);
+    el.append(head, artWrap, name, meta, actions);
+    if (actions.children.length < 3) el.appendChild(makePocketSlotFiller());
+    return el;
+  }
+  if (kind === "book") {
+    el.className = "pocket-slot occupied pocket-book-slot";
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Slot ${slot + 1}`;
+    head.appendChild(num);
+    const artWrap = document.createElement("div");
+    artWrap.className = "pocket-item-art-wrap";
+    const art = document.createElement("img");
+    art.className = "pocket-book-art";
+    art.dataset.bookArtKey = bookArtCacheKey(item.seriesKey, item.art);
+    art.src = getBookArtUrl(item.seriesKey, item.art);
+    art.alt = item.name || "Stamp Collector Book";
+    art.draggable = false;
+    artWrap.appendChild(art);
+    const recycleOverlay = document.createElement("div");
+    recycleOverlay.className = "pocket-recycle-overlay";
+    recycleOverlay.style.display = "none";
+    const confirmPocketRecycleBtn = document.createElement("button");
+    confirmPocketRecycleBtn.type = "button";
+    confirmPocketRecycleBtn.className = "btn small primary pocket-recycle-confirm-btn";
+    const confirmRecycleIcon = document.createElement("img");
+    confirmRecycleIcon.src = "/assets/recycle.png";
+    confirmRecycleIcon.alt = "";
+    confirmRecycleIcon.className = "recycle-btn-icon";
+    confirmRecycleIcon.draggable = false;
+    confirmPocketRecycleBtn.append(confirmRecycleIcon, document.createTextNode("Recycle"));
+    confirmPocketRecycleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (activeRecycleAnimation) return;
+      cancelPendingPocketRecycle();
+      beginPocketRecycle(slot, el, item, "book");
+    });
+    recycleOverlay.addEventListener("click", (e) => e.stopPropagation());
+    recycleOverlay.appendChild(confirmPocketRecycleBtn);
+    artWrap.appendChild(recycleOverlay);
+    const name = document.createElement("div");
+    name.className = "pocket-item-name";
+    name.textContent = item.name || "Stamp Collector Book";
+    const meta = document.createElement("div");
+    meta.className = "pocket-item-meta";
+    meta.textContent = `${Number(item.slotCount) || 0} slots`;
+    const actions = document.createElement("div");
+    actions.className = "pocket-actions";
+    const equipBtn = document.createElement("button");
+    equipBtn.type = "button";
+    equipBtn.className = "btn small primary";
+    equipBtn.textContent = "Equip";
+    equipBtn.title = "Equip this collector book";
+    equipBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "collectorBook:equip", { slot });
+    });
+    const trashBtn = document.createElement("button");
+    trashBtn.type = "button";
+    trashBtn.className = "btn small";
+    trashBtn.textContent = "Trash";
+    trashBtn.title = "Trash this collector book";
+    trashBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "collectorBook:trash", { slot });
+    });
+    const recycleBtn = document.createElement("button");
+    recycleBtn.type = "button";
+    recycleBtn.className = "btn small pocket-recycle-btn";
+    recycleBtn.textContent = pocketRecycleButtonLabel("book", item);
+    recycleBtn.title = pocketRecycleButtonTitle("book", item);
+    recycleBtn.addEventListener("click", () => {
+      if (activeRecycleAnimation) return;
+      if (
+        pendingPocketRecycle?.slot === slot &&
+        pendingPocketRecycle?.kind === "book" &&
+        pendingPocketRecycle?.itemId === pocketRecycleItemId("book", item)
+      ) {
+        cancelPendingPocketRecycle();
+        return;
+      }
+      showPocketRecycleOverlay(slot, item, el, recycleOverlay, recycleBtn, "book");
+    });
+    actions.append(equipBtn, trashBtn, recycleBtn);
+    el.append(head, artWrap, name, meta, actions);
+    return el;
+  }
+  if (kind === "catalog") {
+    el.className = "pocket-slot occupied pocket-catalog-slot";
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Slot ${slot + 1}`;
+    head.appendChild(num);
+
+    const artWrap = document.createElement("div");
+    artWrap.className = "pocket-item-art-wrap";
+    const art = document.createElement("img");
+    art.className = "pocket-catalog-art";
+    art.src = "/assets/cmc.png";
+    art.alt = "Chippy's Mailorder Catalog";
+    art.draggable = false;
+    artWrap.appendChild(art);
+
+    const recycleOverlay = document.createElement("div");
+    recycleOverlay.className = "pocket-recycle-overlay";
+    recycleOverlay.style.display = "none";
+    const confirmPocketRecycleBtn = document.createElement("button");
+    confirmPocketRecycleBtn.type = "button";
+    confirmPocketRecycleBtn.className = "btn small primary pocket-recycle-confirm-btn";
+    const confirmRecycleIcon = document.createElement("img");
+    confirmRecycleIcon.src = "/assets/recycle.png";
+    confirmRecycleIcon.alt = "";
+    confirmRecycleIcon.className = "recycle-btn-icon";
+    confirmRecycleIcon.draggable = false;
+    confirmPocketRecycleBtn.append(confirmRecycleIcon, document.createTextNode("Recycle"));
+    confirmPocketRecycleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (activeRecycleAnimation) return;
+      cancelPendingPocketRecycle();
+      beginPocketRecycle(slot, el, item, "catalog");
+    });
+    recycleOverlay.addEventListener("click", (e) => e.stopPropagation());
+    recycleOverlay.appendChild(confirmPocketRecycleBtn);
+    artWrap.appendChild(recycleOverlay);
+
+    const name = document.createElement("div");
+    name.className = "pocket-item-name";
+    name.textContent = "Chippy's Mailorder Catalog";
+    const meta = document.createElement("div");
+    meta.className = "pocket-item-meta";
+    meta.textContent = `Issue ${item.issueDate}`;
+
+    const actions = document.createElement("div");
+    actions.className = "pocket-actions";
+    const readBtn = document.createElement("button");
+    readBtn.type = "button";
+    readBtn.className = "btn small primary";
+    readBtn.textContent = "Read";
+    readBtn.title = "Open Chippy's Mailorder Catalog";
+    readBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      catalogPendingOpen = true;
+      socketEmitWithErrorTarget("pocketMsg", "catalog:read", { issueDate: item.issueDate, slot });
+    });
+    const trashBtn = document.createElement("button");
+    trashBtn.type = "button";
+    trashBtn.className = "btn small";
+    trashBtn.textContent = "Trash";
+    trashBtn.title = "Trash Chippy's Mailorder Catalog";
+    trashBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "catalog:trash", { issueDate: item.issueDate, slot });
+    });
+    const recycleBtn = document.createElement("button");
+    recycleBtn.type = "button";
+    recycleBtn.className = "btn small pocket-recycle-btn";
+    recycleBtn.textContent = "Recycle (+5 RP)";
+    recycleBtn.title = "Recycle this mailorder catalog for 5 RP";
+    recycleBtn.addEventListener("click", () => {
+      if (activeRecycleAnimation) return;
+      if (
+        pendingPocketRecycle?.slot === slot &&
+        pendingPocketRecycle?.kind === "catalog" &&
+        pendingPocketRecycle?.itemId === item.issueDate
+      ) {
+        cancelPendingPocketRecycle();
+        return;
+      }
+      showPocketRecycleOverlay(slot, item, el, recycleOverlay, recycleBtn, "catalog");
+    });
+    actions.append(readBtn, trashBtn, recycleBtn);
+    el.append(head, artWrap, name, meta, actions);
+    return el;
+  }
+
+  const card = item;
   el.className = "pocket-slot occupied";
   const head = document.createElement("div");
   head.className = "pedestal-head";
@@ -4672,11 +7881,17 @@ function makePocketSlotElement(slot, card) {
     e.stopPropagation();
     if (activeRecycleAnimation) return;
     cancelPendingPocketRecycle();
-    beginPocketRecycle(slot, el, card.letterId);
+    beginPocketRecycle(slot, el, card, "postcard");
   });
   recycleOverlay.addEventListener("click", (e) => e.stopPropagation());
   recycleOverlay.appendChild(confirmPocketRecycleBtn);
   imgWrap.appendChild(recycleOverlay);
+  if (isCustomPaper(card.paper)) {
+    const styleTag = document.createElement("span");
+    styleTag.className = "pocket-style-tag";
+    styleTag.textContent = "STYLE";
+    imgWrap.appendChild(styleTag);
+  }
 
   const from = document.createElement("div");
   from.className = "pocket-from";
@@ -4688,11 +7903,11 @@ function makePocketSlotElement(slot, card) {
   sendBtn.type = "button";
   sendBtn.className = "btn small primary pocket-send-btn";
   sendBtn.textContent = "Edit";
-  sendBtn.title = "Edit this postcard in the Postcard editor";
+  sendBtn.title = "Edit this postcard in the Editor";
   sendBtn.addEventListener("click", () => {
     if (activeRecycleAnimation) return;
     cancelPendingPocketRecycle();
-    socket.emit("pocket:edit", { slot });
+    socketEmitWithErrorTarget("pocketMsg", "pocket:edit", { slot });
   });
 
   const recycleBtn = document.createElement("button");
@@ -4702,18 +7917,33 @@ function makePocketSlotElement(slot, card) {
   recycleBtn.title = "Recycle this postcard for 10 RP";
   recycleBtn.addEventListener("click", () => {
     if (activeRecycleAnimation) return;
-    if (pendingPocketRecycle?.slot === slot && pendingPocketRecycle?.slotEl === el) {
+    if (
+      pendingPocketRecycle?.slot === slot &&
+      pendingPocketRecycle?.kind === "postcard" &&
+      pendingPocketRecycle?.itemId === card.letterId
+    ) {
       cancelPendingPocketRecycle();
       return;
     }
-    showPocketRecycleOverlay(slot, card.letterId, el, recycleOverlay, recycleBtn);
+    showPocketRecycleOverlay(slot, card, el, recycleOverlay, recycleBtn, "postcard");
   });
 
-  actions.append(sendBtn, recycleBtn);
+  const trashBtn = document.createElement("button");
+  trashBtn.type = "button";
+  trashBtn.className = "btn small";
+  trashBtn.textContent = "Trash";
+  trashBtn.title = "Trash this postcard";
+  trashBtn.addEventListener("click", () => {
+    if (activeRecycleAnimation) return;
+    cancelPendingPocketRecycle();
+    setMsg($("pocketMsg"), "", "");
+    socketEmitWithErrorTarget("pocketMsg", "pocket:trash", { slot });
+  });
+
+  actions.append(sendBtn, recycleBtn, trashBtn);
   el.append(head, imgWrap, from, actions);
   return el;
 }
-
 function renderPocketGrid(grid) {
   if (!grid) return;
   cancelPendingPocketRecycle();
@@ -4730,20 +7960,14 @@ function refreshPocketUI() {
   if (!info || !grid) return;
   const occupied = (pocketSlots || []).filter(Boolean).length;
   const capacity = pocketCapacity();
-  const galleryCost = gallerySubmitCost();
-  info.innerHTML = `<b>Your pocket holds up to ${capacity} postcards.</b><br><span class="muted">Click a postcard artwork to flip between its art and postage sides. Edit opens the postcard in the Postcard editor to draw over it, lift stamps (100 RP each), affix a new stamp, and send it again. Recycle turns it into RP. At the Art Gallery (YOU ARE HERE tab), pay ${galleryCost} crystals to submit a pocketed postcard for display.</span><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
-  const postcardCount = $("pocketPostcardsCount");
-  if (postcardCount) postcardCount.textContent = String(me?.postcards || 0);
-  const postcardSlot = $("pocketPostcardsSlot");
-  if (postcardSlot) postcardSlot.setAttribute("aria-label", `Blank postcards owned: ${me?.postcards || 0}`);
+  info.innerHTML = `<b>Your pocket holds up to ${capacity} items.</b><br><span class="muted">Pocket slots: <b>${occupied} / ${capacity}</b> used.</span>`;
   if (activeRecycleAnimation?.kind === "pocket") return;
   renderPocketGrid(grid);
   renderGallerySubmitPanel();
   renderPostOfficeSellPanel();
 }
-
 // ---------- Postage, stamps & 3D postcard ----------
-const RARITY_ORDER = ["common", "prime", "rare-prime"];
+const RARITY_ORDER = ["common", "uncommon", "rare", "epic", "legendary"];
 function rarityById(id) {
   return postage.rarities.find((r) => r.id === id);
 }
@@ -4801,13 +8025,22 @@ function renderPostcardGradeImprint() {
   el.setAttribute("aria-label", `Final grade: ${grade} crystals`);
 }
 
-function makeStampElement(stamp, { count = null, showName = false, showStars = false } = {}) {
+function makeStampElement(
+  stamp,
+  { count = null, showName = false, showStars = false, placeholder = false } = {}
+) {
   const div = document.createElement("div");
-  div.className = "stamp";
+  div.className = "stamp" + (placeholder ? " stamp-placeholder" : "");
   const img = document.createElement("img");
   img.className = "stamp-art";
-  img.src = stamp.art;
-  img.alt = stamp.name;
+  if (placeholder) {
+    img.dataset.placeholderDitherSrc = stamp.art;
+    img.src = getDitheredPlaceholderStampUrl(stamp.art);
+    img.alt = "";
+  } else {
+    img.src = stamp.art;
+    img.alt = stamp.name;
+  }
   img.draggable = false;
   div.appendChild(img);
   if (showName) {
@@ -5023,7 +8256,7 @@ function renderPostagePacks() {
         : "";
     btn.addEventListener("click", () => {
       setMsg($("postageMsg"), "Opening pack...", "");
-      socket.emit("postage:buy", { packId: pack.id });
+      socketEmitWithErrorTarget("postageMsg", "postage:buy", { packId: pack.id });
     });
     card.append(name, desc, cost, btn);
     wrap.appendChild(card);
@@ -5062,11 +8295,11 @@ function applyLocalPostageOrder(kind, ids) {
   if (kind === "stamps") {
     const rest = (Array.isArray(me.stampOrder) ? me.stampOrder : []).filter((id) => !visible.has(id));
     me.stampOrder = [...ids, ...rest];
-    socket.emit("postage:reorder", { kind: "stamps", ids: me.stampOrder });
+    socketEmitWithErrorTarget("postageMsg", "postage:reorder", { kind: "stamps", ids: me.stampOrder });
   } else if (kind === "cancelled") {
     const rest = (Array.isArray(me.cancelledOrder) ? me.cancelledOrder : []).filter((id) => !visible.has(id));
     me.cancelledOrder = [...ids, ...rest];
-    socket.emit("postage:reorder", { kind: "cancelled", ids: me.cancelledOrder });
+    socketEmitWithErrorTarget("postageMsg", "postage:reorder", { kind: "cancelled", ids: me.cancelledOrder });
   }
 }
 
@@ -5115,6 +8348,7 @@ function onPostageReorderMove(e) {
     d.card.classList.add("postage-dragging");
     d.grid.classList.add("postage-reordering");
     d.active = true;
+    if (activeCollectorBookId) playCollectorBookPopSfx();
     return;
   }
   d.lastX = e.clientX;
@@ -5172,6 +8406,42 @@ function endPostageReorder(e) {
   grid.classList.remove("postage-reordering");
   try { card.releasePointerCapture?.(pointerId); } catch {}
   if (!wasActive) return;
+  const dropEl = document.elementFromPoint(dropX, dropY);
+  const slotEl = dropEl?.closest?.(".collector-book-slot");
+  const bookPanel = dropEl?.closest?.("#collectorBookPanel");
+  if (slotEl || bookPanel) {
+    const sourceKind = kind === "stamps" ? "stamp" : "cancelled";
+    const sourceId = card.dataset.reorderId || "";
+    const sourceStampId = card.dataset.stampId || (kind === "stamps" ? sourceId : "");
+    if (slotEl?.dataset.filled === "1") {
+      setMsg($("collectorBookMsg"), "That collector book slot is already filled.", "error");
+      return;
+    }
+    const bookId = slotEl?.dataset.bookId || activeCollectorBookId;
+    const book = collectorBooks.find((b) => b.id === bookId);
+    let slotIndex = slotEl ? Number(slotEl.dataset.slotIndex) : null;
+    if (slotIndex == null && book) {
+      const match = (Array.isArray(book.slots) ? book.slots : []).find(
+        (slot) => !slot.filled && slot.stampId === sourceStampId
+      );
+      if (match) slotIndex = match.index;
+    }
+    if (!book || slotIndex == null || !Number.isInteger(slotIndex)) {
+      setMsg($("collectorBookMsg"), "Drop that stamp on its empty collector book slot.", "error");
+      return;
+    }
+    setMsg($("collectorBookMsg"), "", "");
+    const targetSlot = Array.isArray(book.slots) ? book.slots.find((slot) => slot.index === slotIndex) : null;
+    const targetStampId = slotEl?.dataset.stampId || targetSlot?.stampId || "";
+    socketEmitWithErrorTarget("collectorBookMsg", "collectorBook:place", {
+      bookId: book.id,
+      slotIndex,
+      sourceKind,
+      sourceId,
+    });
+    if (targetStampId === sourceStampId) playCollectorBookPopSfx();
+    return;
+  }
   const beforeIds = [...grid.querySelectorAll(":scope > .stamp-card.reorderable-stamp-card")]
     .map((el) => el.dataset.reorderId)
     .filter((id) => typeof id === "string" && id.length > 0);
@@ -5250,25 +8520,45 @@ function refreshPostageUI() {
   const odds = $("postageOdds");
   if (odds && postage.rarities.length) {
     odds.innerHTML = "";
-    const prefix = document.createElement("span");
-    prefix.textContent = "Rarity table per pack: ";
-    odds.appendChild(prefix);
-    postage.rarities.forEach((r, idx) => {
-      if (idx > 0) {
-        const sep = document.createElement("span");
-        sep.className = "rarity-odds-sep";
-        sep.textContent = " · ";
-        odds.appendChild(sep);
-      }
-      const group = document.createElement("span");
-      group.className = "rarity-odds-group";
-      group.appendChild(makeStarsElement(r.id, "rarity-stars"));
-      const count = postage.stamps.filter((s) => s.rarity === r.id).length;
-      const text = document.createElement("span");
-      text.textContent = `${r.weight}% (${count} stamps)`;
-      group.appendChild(text);
-      odds.appendChild(group);
-    });
+    const now = gameNow();
+    const discontinuedAt = Number(postage.gweirdoDiscontinuedAt);
+    const gweirdosAvailable = !Number.isFinite(discontinuedAt) || now < discontinuedAt;
+    const rarityRows = postage.rarities
+      .map((rarity) => ({
+        rarity,
+        stamps: postage.stamps.filter(
+          (stamp) =>
+            stamp.rarity === rarity.id && (stamp.playerMade || gweirdosAvailable)
+        ),
+      }))
+      .filter((row) => row.stamps.length > 0);
+    if (rarityRows.length > 0) {
+      const totalWeight = rarityRows.reduce(
+        (sum, row) => sum + Math.max(0, Number(row.rarity.weight) || 0),
+        0
+      );
+      const prefix = document.createElement("span");
+      prefix.textContent = "Rarity table per pack: ";
+      odds.appendChild(prefix);
+      rarityRows.forEach((row, idx) => {
+        if (idx > 0) {
+          const sep = document.createElement("span");
+          sep.className = "rarity-odds-sep";
+          sep.textContent = " · ";
+          odds.appendChild(sep);
+        }
+        const r = row.rarity;
+        const group = document.createElement("span");
+        group.className = "rarity-odds-group";
+        group.appendChild(makeStarsElement(r.id, "rarity-stars"));
+        const rawWeight = Math.max(0, Number(r.weight) || 0);
+        const pct = totalWeight > 0 ? Math.round((rawWeight / totalWeight) * 100) : 0;
+        const text = document.createElement("span");
+        text.textContent = `${pct}% (${row.stamps.length} stamps)`;
+        group.appendChild(text);
+        odds.appendChild(group);
+      });
+    }
   }
 
   const grid = $("stampInventory");
@@ -5296,6 +8586,7 @@ function refreshPostageUI() {
         const card = document.createElement("div");
         card.className = "stamp-card";
         const count = me.stamps[stamp.id];
+        card.dataset.stampId = stamp.id;
         card.appendChild(makeStampElement(stamp, { count, showName: true, showStars: true }));
         const stars = rarityStars(stamp.rarity);
         card.setAttribute("aria-label", `${stamp.name}, ${stars.length} star rarity, ${count} owned`);
@@ -5322,11 +8613,825 @@ function refreshPostageUI() {
     } else {
       for (const item of valid) {
         const card = makeCancelledStampCard(item);
+        card.dataset.stampId = item.stampId;
         decoratePostageReorderCard(card, item.id, "cancelled", cancelledGrid);
         cancelledGrid.appendChild(card);
       }
     }
   }
+  renderCollectorBooks();
+}
+
+const BOOK_COLOR_SCHEMES = [
+  { base: "#ff004d", light: "#ff77a8", dark: "#be1250" },
+  { base: "#ffa300", light: "#ffccaa", dark: "#742f29" },
+  { base: "#ffec27", light: "#fff1e8", dark: "#ffa300" },
+  { base: "#00e436", light: "#a8e72e", dark: "#008751" },
+  { base: "#29adff", light: "#c2c3c7", dark: "#065ab5" },
+  { base: "#83769c", light: "#c2c3c7", dark: "#754665" },
+  { base: "#ff77a8", light: "#fff1e8", dark: "#be1250" },
+  { base: "#ab5236", light: "#ffccaa", dark: "#742f29" },
+  { base: "#00b543", light: "#a8e72e", dark: "#008751" },
+  { base: "#754665", light: "#ffccaa", dark: "#422136" },
+];
+const bookArtCache = new Map();
+const bookMaskImage = new Image();
+let bookMaskReady = false;
+
+function bookHashString(value) {
+  const str = String(value || "");
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function bookArtCacheKey(seriesKey, fallbackArt) {
+  const baseKey = String(seriesKey || "book").split("#")[0];
+  return `${baseKey}|${bookHashString(fallbackArt)}`;
+}
+
+function updateBookArtDom(key, url) {
+  document.querySelectorAll("img[data-book-art-key]").forEach((img) => {
+    if (img.dataset.bookArtKey === key) img.src = url;
+  });
+}
+
+function bookHexToRgb(hex) {
+  const h = String(hex || "#000000").replace("#", "");
+  return [
+    parseInt(h.slice(0, 2), 16) || 0,
+    parseInt(h.slice(2, 4), 16) || 0,
+    parseInt(h.slice(4, 6), 16) || 0,
+  ];
+}
+
+// Stamp art used as a placeholder in collector books is reduced to a heavy
+// two-tone ordered dither so it reads as an empty slot preview, not a stamp.
+const BOOK_PLACEHOLDER_DITHER_LIGHT = [194, 195, 199];
+const BOOK_PLACEHOLDER_DITHER_DARK = [95, 87, 79];
+const BOOK_PLACEHOLDER_BAYER_4X4 = [
+  0, 8, 2, 10,
+  12, 4, 14, 6,
+  3, 11, 1, 9,
+  15, 7, 13, 5,
+];
+const bookPlaceholderArtCache = new Map();
+const BOOK_PLACEHOLDER_TRANSPARENT =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+function ditherPlaceholderImageData(imageData, width, height) {
+  const data = imageData.data;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i + 3] < 16) {
+        data[i] = 0;
+        data[i + 1] = 0;
+        data[i + 2] = 0;
+        data[i + 3] = 0;
+        continue;
+      }
+      const lum = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      const threshold = (BOOK_PLACEHOLDER_BAYER_4X4[(y % 4) * 4 + (x % 4)] + 0.5) / 16;
+      const color = lum > threshold ? BOOK_PLACEHOLDER_DITHER_LIGHT : BOOK_PLACEHOLDER_DITHER_DARK;
+      data[i] = color[0];
+      data[i + 1] = color[1];
+      data[i + 2] = color[2];
+      data[i + 3] = 255;
+    }
+  }
+  return imageData;
+}
+
+function makeDitheredPlaceholderCanvas(img, width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const c = canvas.getContext("2d");
+  if (!c) return canvas;
+  c.imageSmoothingEnabled = false;
+  c.drawImage(img, 0, 0, width, height);
+  const imageData = c.getImageData(0, 0, width, height);
+  ditherPlaceholderImageData(imageData, width, height);
+  c.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+function getDitheredPlaceholderStampUrl(src) {
+  const key = String(src || "");
+  if (!key) return BOOK_PLACEHOLDER_TRANSPARENT;
+  const cached = bookPlaceholderArtCache.get(key);
+  if (cached) return cached.url || BOOK_PLACEHOLDER_TRANSPARENT;
+  const entry = { url: "" };
+  bookPlaceholderArtCache.set(key, entry);
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const canvas = makeDitheredPlaceholderCanvas(img, 64, 64);
+      entry.url = canvas.toDataURL("image/png");
+      document.querySelectorAll("img[data-placeholder-dither-src]").forEach((el) => {
+        if (el.dataset.placeholderDitherSrc === key) el.src = entry.url;
+      });
+    } catch {}
+  };
+  img.src = key;
+  return BOOK_PLACEHOLDER_TRANSPARENT;
+}
+
+function generateBookArtDataUrl(seriesKey, stampArt) {
+  return new Promise((resolve, reject) => {
+    const stamp = new Image();
+    stamp.onerror = () => reject(new Error("Could not load stamp cover art"));
+    stamp.onload = () => {
+      try {
+        const size = 32;
+        const maskCanvas = document.createElement("canvas");
+        maskCanvas.width = size;
+        maskCanvas.height = size;
+        const mctx = maskCanvas.getContext("2d");
+        if (!mctx) return reject(new Error("No canvas context"));
+        mctx.imageSmoothingEnabled = false;
+        mctx.drawImage(bookMaskImage, 0, 0, size, size);
+        const maskData = mctx.getImageData(0, 0, size, size).data;
+
+        const scheme = BOOK_COLOR_SCHEMES[
+          bookHashString(String(seriesKey || "book").split("#")[0]) % BOOK_COLOR_SCHEMES.length
+        ];
+        const palette = {
+          outline: bookHexToRgb("#291814"),
+          base: bookHexToRgb(scheme.base),
+          light: bookHexToRgb(scheme.light),
+          dark: bookHexToRgb(scheme.dark),
+        };
+        const out = new ImageData(size, size);
+        const putPixel = (x, y, rgb) => {
+          if (x < 0 || y < 0 || x >= size || y >= size) return;
+          const i = (y * size + x) * 4;
+          out.data[i] = rgb[0];
+          out.data[i + 1] = rgb[1];
+          out.data[i + 2] = rgb[2];
+          out.data[i + 3] = 255;
+        };
+
+        // The 24x24 stamp art is placed at (4, 1), behind the book mask.
+        const artCanvas = document.createElement("canvas");
+        artCanvas.width = size;
+        artCanvas.height = size;
+        const actx = artCanvas.getContext("2d");
+        if (!actx) return reject(new Error("No canvas context"));
+        actx.imageSmoothingEnabled = false;
+        actx.drawImage(stamp, 4, 1, 24, 24);
+        const artData = actx.getImageData(0, 0, size, size).data;
+
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const i = (y * size + x) * 4;
+            const r = maskData[i];
+            const g = maskData[i + 1];
+            const b = maskData[i + 2];
+            const a = maskData[i + 3];
+            if (a < 16) {
+              // Transparent mask opening: reveal the 24x24 stamp art cover.
+              if (artData[i + 3] >= 128) {
+                putPixel(x, y, [artData[i], artData[i + 1], artData[i + 2]]);
+              }
+              continue;
+            }
+            const isGreenBackground = r <= 8 && g >= 220 && b <= 70;
+            if (isGreenBackground) continue;
+            const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+            if (hex === "#000000") putPixel(x, y, palette.outline);
+            else if (y >= 26) {
+              if (hex === "#fff1e8" || hex === "#c2c3c7") putPixel(x, y, palette.light);
+              else if (hex === "#ffccaa") putPixel(x, y, palette.base);
+              else putPixel(x, y, palette.dark);
+            } else if (hex === "#83769c") putPixel(x, y, palette.dark);
+            else if (hex === "#fff1e8" || hex === "#c2c3c7") putPixel(x, y, palette.light);
+            else putPixel(x, y, palette.dark);
+          }
+        }
+
+        const outCanvas = document.createElement("canvas");
+        outCanvas.width = size;
+        outCanvas.height = size;
+        const octx = outCanvas.getContext("2d");
+        if (!octx) return reject(new Error("No canvas context"));
+        octx.putImageData(out, 0, 0);
+        resolve(outCanvas.toDataURL("image/png"));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    stamp.src = stampArt;
+  });
+}
+
+function getBookArtUrl(seriesKey, fallbackArt) {
+  const fallback = fallbackArt || "/assets/stamp.png";
+  const key = bookArtCacheKey(seriesKey, fallback);
+  let entry = bookArtCache.get(key);
+  if (entry) return entry.url;
+  entry = { url: fallback, key };
+  bookArtCache.set(key, entry);
+  if (bookMaskReady) {
+    generateBookArtDataUrl(seriesKey, fallback)
+      .then((url) => {
+        entry.url = url;
+        updateBookArtDom(key, url);
+      })
+      .catch(() => {});
+  }
+  return entry.url;
+}
+
+bookMaskImage.onload = () => {
+  bookMaskReady = true;
+  bookArtCache.clear();
+  if (catalogModalOpen) renderCourrierCatalogModal();
+  renderCollectorBooks();
+  if (activeCollectorBookId) renderCollectorBookPanel();
+};
+bookMaskImage.src = "/assets/book-mask.png";
+
+function openCourrierCatalogModal() {
+  const modal = $("courrierCatalogModal");
+  if (!modal) return;
+  catalogModalOpen = true;
+  modal.style.display = "flex";
+  renderCourrierCatalogModal();
+  const first = modal.querySelector("#btnCatalogOrderForm");
+  (first || $("btnCloseCourrierCatalog"))?.focus();
+}
+
+function closeCourrierCatalogModal() {
+  catalogModalOpen = false;
+  catalogPendingOpen = false;
+  const modal = $("courrierCatalogModal");
+  if (modal) modal.style.display = "none";
+  const msg = $("courrierCatalogMsg");
+  if (msg) setMsg(msg, "", "");
+}
+
+function renderCourrierCatalogModal() {
+  const list = $("courrierCatalogList");
+  if (!list) return;
+  const titleEl = $("courrierCatalogTitle");
+  if (titleEl) {
+    titleEl.textContent = catalogState.issueDate
+      ? `Chippy's Mailorder Catalog - Issue ${catalogState.issueDate}`
+      : "Chippy's Mailorder Catalog";
+  }
+  const info = $("courrierCatalogInfo");
+  if (info) {
+    info.textContent = catalogState.issueDate
+      ? `Mailorder issue date: ${catalogState.issueDate} · all items cost 1 stamp each`
+      : "all items cost 1 stamp each";
+  }
+  list.innerHTML = "";
+  const items = Array.isArray(catalogState.items) ? catalogState.items : [];
+  if (items.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "courrier-catalog-empty";
+    empty.textContent = "No items are available in this mailorder issue.";
+    list.appendChild(empty);
+  }
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "courrier-catalog-item";
+    const art = document.createElement("img");
+    art.className = "courrier-catalog-art";
+    if (item.kind === "book") {
+      art.classList.add("book-art");
+      art.dataset.bookArtKey = bookArtCacheKey(item.seriesKey, item.art);
+      art.src = getBookArtUrl(item.seriesKey, item.art);
+    } else {
+      art.src = item.art || "/assets/stamp.png";
+    }
+    art.alt = "";
+    art.draggable = false;
+    const infoWrap = document.createElement("div");
+    infoWrap.className = "courrier-catalog-info";
+    const name = document.createElement("div");
+    name.className = "courrier-catalog-name";
+    name.textContent = item.formName || item.name || "Catalog Item";
+    const meta = document.createElement("div");
+    meta.className = "courrier-catalog-meta";
+    if (item.desc) {
+      meta.textContent = item.desc;
+    } else if (item.kind === "book") {
+      meta.textContent = `${Number(item.slotCount) || 0} slot collector book`;
+    } else {
+      const count = Number(item.trackCount) || 0;
+      meta.textContent = `${count} track${count === 1 ? "" : "s"} cassette`;
+    }
+    infoWrap.append(name, meta);
+    row.append(art, infoWrap);
+    list.appendChild(row);
+  }
+  const orderRow = document.createElement("div");
+  orderRow.className = "courrier-catalog-order-row";
+  if (catalogState.bizAttached) {
+    const attachedBiz = document.createElement("div");
+    attachedBiz.className = "courrier-catalog-attached-biz";
+    const attachedBizImg = document.createElement("img");
+    attachedBizImg.className = "courrier-catalog-attached-biz-img";
+    attachedBizImg.src = "/assets/postcard-biz-postage-side.png";
+    attachedBizImg.alt = "Attached Biz postcard";
+    attachedBizImg.draggable = false;
+    attachedBiz.appendChild(attachedBizImg);
+    const orderBtn = document.createElement("button");
+    orderBtn.type = "button";
+    orderBtn.id = "btnCatalogOrderForm";
+    orderBtn.className = "btn primary";
+    orderBtn.textContent = "Order";
+    orderBtn.title = "Fill out a mailorder postcard";
+    orderBtn.addEventListener("click", () => requestMailorderOrderForm(catalogState.issueDate));
+    orderRow.append(attachedBiz, orderBtn);
+  } else {
+    const note = document.createElement("div");
+    note.className = "courrier-catalog-detached-note";
+    note.textContent = "The order form has already been detached.";
+    orderRow.appendChild(note);
+  }
+  list.appendChild(orderRow);
+}
+
+function imageDataMatches(baseline) {
+  if (!baseline || !artCanvas) return true;
+  const current = artCanvas.getContext("2d").getImageData(0, 0, artCanvas.width, artCanvas.height).data;
+  const base = baseline.data;
+  if (current.length !== base.length) return false;
+  for (let i = 0; i < current.length; i += 4) {
+    if (
+      current[i] !== base[i] ||
+      current[i + 1] !== base[i + 1] ||
+      current[i + 2] !== base[i + 2] ||
+      current[i + 3] !== base[i + 3]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function postcardEditorHasEdits() {
+  if (reusedPocketCard) return true;
+  if (affixedStampId) return true;
+  if (mailorderStampSlots.some(Boolean)) return true;
+  if (activeTextEdit || polygonDraft || drawing) return true;
+  const sel = $("stationSelect");
+  if (sel && editorBaselineDestination && sel.value !== editorBaselineDestination) return true;
+  if (editorCanvasBaseline && !imageDataMatches(editorCanvasBaseline)) return true;
+  if (editorPostageBaseline && postageStyleCanvas) {
+    const current = postageStyleCanvas.getContext("2d").getImageData(0, 0, postageStyleCanvas.width, postageStyleCanvas.height).data;
+    const baseline = editorPostageBaseline.data;
+    if (current.length !== baseline.length) return true;
+    for (let i = 0; i < current.length; i += 4) {
+      if (
+        current[i] !== baseline[i] ||
+        current[i + 1] !== baseline[i + 1] ||
+        current[i + 2] !== baseline[i + 2] ||
+        current[i + 3] !== baseline[i + 3]
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function captureEditorBaseline() {
+  if (!artCanvas) return;
+  const artCtx = artCanvas.getContext("2d");
+  editorCanvasBaseline = artCtx ? artCtx.getImageData(0, 0, artCanvas.width, artCanvas.height) : null;
+  if (isPaperStyleEditorMode() && isCustomPaper(activePostcardPaper()) && postageStyleCanvas) {
+    const postageCtx = postageStyleCanvas.getContext("2d");
+    editorPostageBaseline = postageCtx
+      ? postageCtx.getImageData(0, 0, postageStyleCanvas.width, postageStyleCanvas.height)
+      : null;
+  } else {
+    editorPostageBaseline = null;
+  }
+  const sel = $("stationSelect");
+  editorBaselineDestination = sel ? sel.value : "";
+}
+
+function openEditorConflictModal() {
+  const modal = $("editorConflictModal");
+  if (!modal) return;
+  modal.style.display = "flex";
+  $("btnConflictPocket")?.focus();
+}
+
+function closeEditorConflictModal() {
+  const modal = $("editorConflictModal");
+  if (modal) modal.style.display = "none";
+}
+
+function cancelEditorConflictModal() {
+  pendingOrderFormIssueDate = "";
+  closeEditorConflictModal();
+}
+
+function selectMailorderDestination() {
+  const sel = $("stationSelect");
+  if (!sel) return;
+  const value = String(clubhouseLoc?.id ?? -4);
+  if (![...sel.options].some((opt) => opt.value === value)) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = "Chippy's Mailorder Catalog";
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+}
+
+function beginBlankPostcardEdit(slot, styleId = null, { paperStyleEditor = false } = {}) {
+  const item = Array.isArray(pocketSlots) ? pocketSlots[slot] : null;
+  const id = normalizePostcardPaper(styleId || item?.styleId || "alpha");
+  avoidAutomaticBizPaper = false;
+  if (postcardPaperStock(id) <= 0) return;
+  composerPaper = id;
+  composerBlankSlot = slot;
+  resetPostcard(true);
+  paperStyleEditorActive = !!paperStyleEditor && isCustomPaper(id);
+  setCropMarksVisible(paperStyleEditorActive);
+  prepareEditorCanvasForPaper(id);
+  refreshPostcardEditorAccess();
+  captureEditorBaseline();
+  setMsg($("letterMsg"), "", "");
+  const postcardTab = document.querySelector('.tab[data-tab="letter"]');
+  if (postcardTab && !postcardTab.classList.contains("active")) postcardTab.click();
+}
+
+function beginMailorderOrderForm(blankSlot = null) {
+  avoidAutomaticBizPaper = false;
+  const items = Array.isArray(catalogState.items) && catalogState.items.length > 0
+    ? catalogState.items.slice()
+    : currentCmcItems();
+  closeEditorConflictModal();
+  closeCourrierCatalogModal();
+  composerPaper = "biz";
+  composerBlankSlot = blankSlot != null ? blankSlot : (blankPostcardSlotsForStyle("biz")[0] ?? null);
+  resetPostcard(true);
+  mailorderFormItemIds = items.map((item) => String(item?.id || "")).filter(Boolean).slice(0, 5);
+  drawMailorderFormTemplate(items);
+  selectMailorderDestination();
+  refreshPostcardEditorAccess();
+  captureEditorBaseline();
+  setMsg($("letterMsg"), "", "");
+  const postcardTab = document.querySelector('.tab[data-tab="letter"]');
+  if (postcardTab && !postcardTab.classList.contains("active")) postcardTab.click();
+}
+
+function catalogIssueBizAttached(issueDate) {
+  const date = String(issueDate || "");
+  if (!date) return false;
+  if (catalogState.issueDate === date) return !!catalogState.bizAttached;
+  const row = Array.isArray(playerCatalogs)
+    ? playerCatalogs.find((catalog) => catalog && catalog.issueDate === date)
+    : null;
+  return !!row?.bizAttached;
+}
+
+function requestCatalogBizDetach(issueDate) {
+  const date = String(issueDate || "");
+  if (!date || pendingDetachCatalogBizIssueDate) return;
+  pendingOrderFormIssueDate = date;
+  pendingDetachCatalogBizIssueDate = date;
+  const orderBtn = $("btnCatalogOrderForm");
+  if (orderBtn) orderBtn.disabled = true;
+  socketEmitWithErrorTarget("courrierCatalogMsg", "catalog:detach-biz", { issueDate: date });
+}
+
+function requestMailorderOrderForm(issueDate = catalogState.issueDate) {
+  const date = String(issueDate || "");
+  if (!catalogIssueBizAttached(date)) return;
+  pendingOrderFormIssueDate = date;
+  if (postcardEditorHasEdits()) {
+    openEditorConflictModal();
+    return;
+  }
+  requestCatalogBizDetach(date);
+}
+
+function conflictPocketAndOpenOrderForm() {
+  closeEditorConflictModal();
+  pendingOpenOrderFormAfterPocket = true;
+  const btn = $("btnPocketPostcard");
+  if (btn && !btn.disabled) {
+    btn.click();
+  } else {
+    pendingOpenOrderFormAfterPocket = false;
+  }
+}
+
+function conflictRecycleAndOpenOrderForm() {
+  closeEditorConflictModal();
+  if (reusedPocketCard && reusedPocketCard.letterId) {
+    const slot = Number(reusedPocketCard.slot);
+    if (Number.isInteger(slot) && slot >= 0) {
+      pendingOpenOrderFormAfterRecycle = true;
+      socketEmitWithErrorTarget("letterMsg", "pocket:recycle", { slot });
+      return;
+    }
+  }
+  resetPostcard();
+  const issueDate = pendingOrderFormIssueDate;
+  if (issueDate) requestCatalogBizDetach(issueDate);
+  else beginMailorderOrderForm();
+}
+
+$("btnConflictPocket")?.addEventListener("click", conflictPocketAndOpenOrderForm);
+$("btnConflictRecycle")?.addEventListener("click", conflictRecycleAndOpenOrderForm);
+$("btnConflictCancel")?.addEventListener("click", cancelEditorConflictModal);
+$("editorConflictModal")?.addEventListener("click", (e) => {
+  if (e.target === $("editorConflictModal")) cancelEditorConflictModal();
+});
+$("btnCloseCourrierCatalog")?.addEventListener("click", closeCourrierCatalogModal);
+$("courrierCatalogModal")?.addEventListener("click", (e) => {
+  if (e.target === $("courrierCatalogModal")) closeCourrierCatalogModal();
+});
+
+function closeCatalogPickupModal() {
+  const modal = $("catalogPickupModal");
+  if (modal) modal.style.display = "none";
+}
+
+function playCatalogPickupAnimation(issueDate) {
+  const modal = $("catalogPickupModal");
+  if (!modal) return;
+  pickedCatalogIssueDate = issueDate;
+  const art = $("catalogPickupArt");
+  const text = $("catalogPickupText");
+  if (art) {
+    art.removeAttribute("data-book-art-key");
+    art.src = "/assets/cmc.png";
+    art.alt = "Chippy's Mailorder Catalog";
+  }
+  if (text) text.textContent = `Chippy's Mailorder Catalog - Issue ${issueDate}`;
+  modal.style.display = "flex";
+  const card = modal.querySelector(".catalog-pickup-card");
+  if (card) {
+    card.style.animation = "none";
+    void card.offsetWidth;
+    card.style.animation = "";
+  }
+}
+
+$("btnOpenPickedCatalog")?.addEventListener("click", () => {
+  const issueDate = pickedCatalogIssueDate;
+  closeCatalogPickupModal();
+  if (!issueDate) return;
+  catalogPendingOpen = true;
+  socketEmitWithErrorTarget("pocketMsg", "catalog:read", { issueDate });
+});
+$("btnCloseCatalogPickup")?.addEventListener("click", closeCatalogPickupModal);
+$("catalogPickupModal")?.addEventListener("click", (e) => {
+  if (e.target === $("catalogPickupModal")) closeCatalogPickupModal();
+});
+
+
+function collectorBookFilledCount(book) {
+  if (!book || !Array.isArray(book.slots)) return 0;
+  return book.slots.filter((slot) => slot && slot.filled).length;
+}
+
+function renderCollectorBooks() {
+  const list = $("collectorBooksList");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!Array.isArray(collectorBooks) || collectorBooks.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "collector-books-empty";
+    empty.textContent = "No Stamp Collector Books yet. Pick up Chippy's Mailorder Catalog at the Post Office.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const book of collectorBooks) {
+    const card = document.createElement("div");
+    card.className = "collector-book-card";
+    card.dataset.bookId = book.id;
+    const firstStampArt = stampMeta(book.stampIds?.[0])?.art || "/assets/stamp.png";
+    const bookArt = document.createElement("img");
+    bookArt.className = "collector-book-card-art";
+    bookArt.alt = "";
+    bookArt.draggable = false;
+    bookArt.dataset.bookArtKey = bookArtCacheKey(book.seriesKey, firstStampArt);
+    bookArt.src = getBookArtUrl(book.seriesKey, firstStampArt);
+    const info = document.createElement("div");
+    info.className = "collector-book-card-info";
+    const name = document.createElement("div");
+    name.className = "collector-book-card-name";
+    name.textContent = book.name || "Stamp Collector Book";
+    const progress = document.createElement("div");
+    progress.className = "collector-book-card-progress";
+    const total = Array.isArray(book.stampIds) ? book.stampIds.length : 0;
+    progress.textContent = `${collectorBookFilledCount(book)} / ${total} slots filled`;
+    info.append(name, progress);
+    const actions = document.createElement("div");
+    actions.className = "collector-book-card-actions";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small primary collector-book-open-btn";
+    const open = activeCollectorBookId === book.id;
+    btn.textContent = open ? "Close" : "Open";
+    btn.addEventListener("click", () => {
+      if (activeCollectorBookId === book.id) closeCollectorBook();
+      else openCollectorBook(book.id);
+    });
+    const unequipBtn = document.createElement("button");
+    unequipBtn.type = "button";
+    unequipBtn.className = "btn small collector-book-unequip-btn";
+    unequipBtn.textContent = "Unequip";
+    unequipBtn.title = "Unequip this collector book back to your pocket";
+    unequipBtn.addEventListener("click", () => {
+      setMsg($("collectorBookMsg"), "", "");
+      socketEmitWithErrorTarget("collectorBookMsg", "collectorBook:unequip", { bookId: book.id });
+    });
+    actions.append(btn, unequipBtn);
+    card.append(bookArt, info, actions);
+    list.appendChild(card);
+  }
+}
+
+function renderCollectorBookPanel() {
+  const panel = $("collectorBookPanel");
+  const title = $("collectorBookPanelTitle");
+  const body = $("collectorBookPanelBody");
+  if (!panel || !title || !body) return;
+  const book = collectorBooks.find((b) => b.id === activeCollectorBookId);
+  if (!book) {
+    closeCollectorBook();
+    return;
+  }
+  title.textContent = book.name || "Stamp Collector Book";
+  const panelArt = $("collectorBookPanelArt");
+  if (panelArt) {
+    const firstStampArt = stampMeta(book.stampIds?.[0])?.art || "/assets/stamp.png";
+    panelArt.dataset.bookArtKey = bookArtCacheKey(book.seriesKey, firstStampArt);
+    panelArt.src = getBookArtUrl(book.seriesKey, firstStampArt);
+  }
+  body.innerHTML = "";
+  const grid = document.createElement("div");
+  grid.className = "collector-book-slots";
+  const slots = Array.isArray(book.slots)
+    ? book.slots
+    : (Array.isArray(book.stampIds) ? book.stampIds : []).map((stampId, index) => ({
+        index,
+        stampId,
+        filled: false,
+      }));
+  for (const slot of slots) {
+    const meta = stampMeta(slot.stampId);
+    const slotEl = document.createElement("div");
+    slotEl.className = "collector-book-slot " + (slot.filled ? "filled" : "empty");
+    slotEl.dataset.bookId = book.id;
+    slotEl.dataset.slotIndex = String(slot.index);
+    slotEl.dataset.stampId = slot.stampId;
+    slotEl.dataset.filled = slot.filled ? "1" : "0";
+    const num = document.createElement("span");
+    num.className = "collector-book-slot-num";
+    num.textContent = `#${slot.index + 1}`;
+    const stampWrap = document.createElement("div");
+    stampWrap.className = "collector-book-slot-stamp";
+    if (meta) {
+      const stampEl = makeStampElement(meta, { placeholder: !slot.filled });
+      if (slot.filled && slot.kind === "cancelled" && slot.cancel) {
+        stampEl.appendChild(makeCancelMark(slot.cancel, { keep: true }));
+      }
+      stampWrap.appendChild(stampEl);
+    }
+    const name = document.createElement("span");
+    name.className = "collector-book-slot-name";
+    name.textContent = meta?.name || slot.stampId;
+    slotEl.append(num, stampWrap, name);
+    if (slot.filled) {
+      slotEl.title = `${meta?.name || slot.stampId} - drag back to the postage area to remove`;
+      slotEl.addEventListener("pointerdown", (e) => startCollectorBookSlotDrag(e, book, slot, slotEl));
+    } else {
+      slotEl.title = `Slot ${slot.index + 1}: ${meta?.name || slot.stampId} (empty)`;
+    }
+    grid.appendChild(slotEl);
+  }
+  body.appendChild(grid);
+}
+
+function openCollectorBook(bookId) {
+  if (!collectorBooks.some((book) => book.id === bookId)) return;
+  activeCollectorBookId = bookId;
+  document.getElementById("app")?.classList.add("book-open");
+  document.querySelector(".layout")?.classList.add("book-open");
+  const panel = $("collectorBookPanel");
+  if (panel) panel.style.display = "flex";
+  renderCollectorBookPanel();
+  renderCollectorBooks();
+  requestAnimationFrame(() => {
+    if (phaserScene) phaserScene.fitCamera();
+    if (selectedStationId != null) scheduleBuildingPopupPosition();
+  });
+}
+
+function closeCollectorBook() {
+  if (collectorBookDrag) cleanupCollectorBookDrag();
+  activeCollectorBookId = null;
+  document.getElementById("app")?.classList.remove("book-open");
+  document.querySelector(".layout")?.classList.remove("book-open");
+  const panel = $("collectorBookPanel");
+  if (panel) panel.style.display = "none";
+  const body = $("collectorBookPanelBody");
+  if (body) body.innerHTML = "";
+  renderCollectorBooks();
+  requestAnimationFrame(() => {
+    if (phaserScene) phaserScene.fitCamera();
+    if (selectedStationId != null) scheduleBuildingPopupPosition();
+  });
+}
+
+function cleanupCollectorBookDrag() {
+  const d = collectorBookDrag;
+  if (!d) return;
+  collectorBookDrag = null;
+  window.removeEventListener("pointermove", d.onMove);
+  window.removeEventListener("pointerup", d.onUp);
+  window.removeEventListener("pointercancel", d.onCancel);
+  if (d.ghost) d.ghost.remove();
+  if (d.slotEl) d.slotEl.classList.remove("dragging");
+}
+
+function startCollectorBookSlotDrag(e, book, slot, slotEl) {
+  if (!slot.filled) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  e.preventDefault();
+  if (collectorBookDrag) cleanupCollectorBookDrag();
+  const startX = e.clientX;
+  const startY = e.clientY;
+  const d = {
+    pointerId: e.pointerId,
+    active: false,
+    ghost: null,
+    slotEl,
+    onMove: null,
+    onUp: null,
+    onCancel: null,
+  };
+  d.onMove = (ev) => {
+    if (ev.pointerId !== d.pointerId) return;
+    if (!d.active) {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+      const stampEl = slotEl.querySelector(".collector-book-slot-stamp .stamp");
+      if (!stampEl) return;
+      const ghost = document.createElement("div");
+      ghost.className = "collector-book-drag-ghost";
+      ghost.appendChild(stampEl.cloneNode(true));
+      document.body.appendChild(ghost);
+      d.ghost = ghost;
+      d.active = true;
+      slotEl.classList.add("dragging");
+    }
+    if (d.ghost) {
+      const rect = d.ghost.getBoundingClientRect();
+      d.ghost.style.left = `${ev.clientX - rect.width / 2}px`;
+      d.ghost.style.top = `${ev.clientY - rect.height / 2}px`;
+    }
+  };
+  d.onUp = (ev) => {
+    if (ev.pointerId !== d.pointerId) return;
+    const wasActive = d.active;
+    cleanupCollectorBookDrag();
+    if (!wasActive) return;
+    const dropEl = document.elementFromPoint(ev.clientX, ev.clientY);
+    if (dropEl && dropEl.closest("#tab-postage")) {
+      setMsg($("collectorBookMsg"), "", "");
+      socketEmitWithErrorTarget("collectorBookMsg", "collectorBook:remove", {
+        bookId: book.id,
+        slotIndex: slot.index,
+      });
+    }
+  };
+  d.onCancel = (ev) => {
+    if (ev.pointerId !== d.pointerId) return;
+    cleanupCollectorBookDrag();
+  };
+  collectorBookDrag = d;
+  window.addEventListener("pointermove", d.onMove);
+  window.addEventListener("pointerup", d.onUp);
+  window.addEventListener("pointercancel", d.onCancel);
+}
+
+$("btnCloseCollectorBook")?.addEventListener("click", closeCollectorBook);
+
+const COLLECTOR_BOOK_POP_SFX = [
+  "/assets/sfx/pop-1.mp3",
+  "/assets/sfx/pop-4.mp3",
+  "/assets/sfx/pop-5.mp3",
+];
+function playCollectorBookPopSfx() {
+  const src = COLLECTOR_BOOK_POP_SFX[Math.floor(Math.random() * COLLECTOR_BOOK_POP_SFX.length)];
+  playUiSfx(src, 0.85);
 }
 
 function ownedStampsSorted() {
@@ -5359,47 +9464,83 @@ function refreshStampSelect() {
 
 function renderAffixedStamp() {
   const slot = $("postcardStampSlot");
-  if (!slot) return;
-  slot.innerHTML = "";
-  const meta = affixedStampId ? stampMeta(affixedStampId) : null;
-  const history = postcardStampStack.map((id) => stampMeta(id)).filter(Boolean);
-  const hasHistory = history.length > 0;
-  const hasCancel = postcardCancels.length > 0;
-  if (meta || hasHistory || hasCancel) {
-    const stack = buildStampStackElement(
-      postcardStampStack,
-      postcardCancels,
-      meta,
-      { showPlus: !meta && !hasHistory }
-    );
-    slot.appendChild(stack);
-  } else {
-    const plus = document.createElement("div");
-    plus.className = "stamp-slot-empty";
-    plus.setAttribute("aria-hidden", "true");
-    plus.textContent = "+";
-    slot.appendChild(plus);
+  const biz = activePostcardPaper() === "biz";
+  const styleEditor = isPaperStyleEditorMode();
+  if (slot) {
+    slot.innerHTML = "";
+    if (!biz && !styleEditor) {
+      const meta = affixedStampId ? stampMeta(affixedStampId) : null;
+      const history = postcardStampStack.map((id) => stampMeta(id)).filter(Boolean);
+      const hasHistory = history.length > 0;
+      const hasCancel = postcardCancels.length > 0;
+      if (meta || hasHistory || hasCancel) {
+        const stack = buildStampStackElement(
+          postcardStampStack,
+          postcardCancels,
+          meta,
+          { showPlus: !meta && !hasHistory }
+        );
+        slot.appendChild(stack);
+      } else {
+        const plus = document.createElement("div");
+        plus.className = "stamp-slot-empty";
+        plus.setAttribute("aria-hidden", "true");
+        plus.textContent = "+";
+        slot.appendChild(plus);
+      }
+      const topHistory = hasHistory ? history[history.length - 1] : null;
+      slot.title = meta
+        ? `Affixed: ${meta.name} - click to change`
+        : topHistory
+          ? `Previous stamp cancelled: ${topHistory.name} - click to affix a new stamp`
+          : hasCancel
+            ? "Cancelled postage marks - click to affix a new stamp"
+            : "Choose a stamp";
+    } else {
+      slot.title = "No postage necessary";
+    }
   }
-  const topHistory = hasHistory ? history[history.length - 1] : null;
-  slot.title = meta
-    ? `Affixed: ${meta.name} - click to change`
-    : topHistory
-      ? `Previous stamp cancelled: ${topHistory.name} - click to affix a new stamp`
-      : hasCancel
-        ? "Cancelled postage marks - click to affix a new stamp"
-        : "Choose a stamp";
+  const bizContainer = $("bizPostageSlots");
+  if (bizContainer) {
+    bizContainer.innerHTML = "";
+    if (biz) {
+      for (let i = 0; i < 5; i++) {
+        bizContainer.appendChild(
+          makeBizPostageSlotElement(i, mailorderStampSlots[i], {
+            interactive: true,
+            emptyPlus: true,
+            onSlotClick: (idx) => {
+              if (postcardRotation < 90) return;
+              openStampModal(idx);
+            },
+          })
+        );
+      }
+    }
+  }
   const summary = $("affixStampSummary");
   if (summary) {
-    if (meta) summary.textContent = `Affixed: ${meta.name}`;
-    else if (topHistory) summary.textContent = `Previous stamp cancelled (${topHistory.name}). Click the stamp box to affix a new stamp.`;
-    else if (hasCancel) summary.textContent = "Cancelled postage marks remain on this postcard. Click the stamp box to affix a new stamp.";
-    else summary.textContent = "Click the stamp box on the postage side to choose a stamp.";
-    if (isPostcardMaxed()) {
-      summary.textContent += ` ${POSTCARD_DAMAGED_MSG}`;
+    if (styleEditor) {
+      summary.textContent = "";
+    } else if (biz) {
+      const count = mailorderStampSlots.filter(Boolean).length;
+      summary.textContent = `Mailorder postage: ${count} / 5 affixed`;
+    } else {
+      const meta = affixedStampId ? stampMeta(affixedStampId) : null;
+      const history = postcardStampStack.map((id) => stampMeta(id)).filter(Boolean);
+      const hasHistory = history.length > 0;
+      const hasCancel = postcardCancels.length > 0;
+      const topHistory = hasHistory ? history[history.length - 1] : null;
+      if (meta) summary.textContent = `Affixed: ${meta.name}`;
+      else if (topHistory) summary.textContent = `Previous stamp cancelled (${topHistory.name}). Click the stamp box to affix a new stamp.`;
+      else if (hasCancel) summary.textContent = "Cancelled postage marks remain on this postcard. Click the stamp box to affix a new stamp.";
+      else summary.textContent = "Click the stamp box on the postage side to choose a stamp.";
+      if (isPostcardMaxed()) {
+        summary.textContent += ` ${POSTCARD_DAMAGED_MSG}`;
+      }
     }
   }
 }
-
 function currentAffixedStampMeta() {
   if (!affixedStampId) return null;
   if ((me?.stamps?.[affixedStampId] || 0) <= 0) return null;
@@ -5411,6 +9552,91 @@ function renderStampModal() {
   if (!grid) return;
   grid.innerHTML = "";
   const owned = ownedStampsSorted();
+  const modalTitle = $("stampModalTitle");
+  const modalHint = document.querySelector("#stampModal .modal-hint");
+  const bizSlot =
+    activePostcardPaper() === "biz" && stampModalBizSlot != null ? stampModalBizSlot : null;
+  const bizSlotLabel =
+    bizSlot == null ? "" : bizSlot === 4 ? "No postage necessary" : `Mailorder postage slot ${bizSlot + 1}`;
+  if (modalTitle) {
+    modalTitle.textContent = bizSlot != null ? bizSlotLabel : "Choose a stamp";
+  }
+  if (modalHint) {
+    modalHint.textContent =
+      bizSlot != null
+        ? bizSlot === 4
+          ? "Optionally affix a stamp in the no postage necessary spot."
+          : "Choose a stamp to affix in this mailorder postage slot."
+        : `Lift the latest cancelled stamp for ${STAMP_LIFT_RP_COST} RP, or pick one of your own stamps to affix atop the stack.`;
+  }
+  if (bizSlot != null) {
+    const currentId = mailorderStampSlots[bizSlot];
+    const currentMeta = currentId ? stampMeta(currentId) : null;
+    if (currentMeta) {
+      const title = document.createElement("div");
+      title.className = "modal-stamp-section-title";
+      title.textContent = `Affixed in ${bizSlotLabel.toLowerCase()}:`;
+      grid.appendChild(title);
+      const stackWrap = document.createElement("div");
+      stackWrap.className = "stamp-lift-stack";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "stamp-card stamp-lift-btn stamp-remove-top-btn";
+      btn.dataset.stampId = currentId;
+      btn.disabled = stampModalBusy;
+      btn.title = "Remove the affixed stamp";
+      btn.appendChild(makeStampElement(currentMeta, { showName: true, showStars: true }));
+      const action = document.createElement("div");
+      action.className = "stamp-lift-action";
+      action.textContent = "Remove Stamp";
+      btn.appendChild(action);
+      btn.addEventListener("click", () => {
+        if (btn.disabled || stampModalBusy) return;
+        playUiSfx(STAMP_PEEL_SFX, 0.9);
+        mailorderStampSlots[bizSlot] = null;
+        renderAffixedStamp();
+        updateSendState();
+        renderStampModal();
+      });
+      stackWrap.appendChild(btn);
+      grid.appendChild(stackWrap);
+      const title2 = document.createElement("div");
+      title2.className = "modal-stamp-section-title";
+      title2.textContent = "Affix one of your stamps in this slot:";
+      grid.appendChild(title2);
+    } else {
+      const title = document.createElement("div");
+      title.className = "modal-stamp-section-title";
+      title.textContent = `Affix a stamp in ${bizSlotLabel.toLowerCase()}:`;
+      grid.appendChild(title);
+    }
+    if (owned.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = "No stamps yet - visit the Post Office to buy packs.";
+      grid.appendChild(empty);
+      return;
+    }
+    for (const stamp of owned) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `stamp-card stamp-pick-btn${stamp.id === currentId ? " selected" : ""}`;
+      card.dataset.stampId = stamp.id;
+      card.title = `Affix ${stamp.name} in ${bizSlotLabel.toLowerCase()}`;
+      const count = me.stamps[stamp.id];
+      card.appendChild(makeStampElement(stamp, { count, showName: true, showStars: true }));
+      const stars = rarityStars(stamp.rarity);
+      card.setAttribute("aria-label", `${stamp.name}, ${stars.length} star rarity, ${count} owned`);
+      card.addEventListener("click", () => {
+        mailorderStampSlots[bizSlot] = stamp.id;
+        renderAffixedStamp();
+        updateSendState();
+        closeStampModal();
+      });
+      grid.appendChild(card);
+    }
+    return;
+  }
   const affixedMeta = currentAffixedStampMeta();
   const stackCount = postcardStampStack.length;
   const totalStackCount = stackCount + (affixedMeta ? 1 : 0);
@@ -5439,6 +9665,7 @@ function renderStampModal() {
     btn.appendChild(action);
     btn.addEventListener("click", () => {
       if (btn.disabled || stampModalBusy) return;
+      playUiSfx(STAMP_PEEL_SFX, 0.9);
       affixedStampId = null;
       renderAffixedStamp();
       updateSendState();
@@ -5474,11 +9701,11 @@ function renderStampModal() {
       btn.type = "button";
       btn.className = "stamp-card stamp-lift-btn";
       btn.dataset.stampId = topStampId;
-      const canAfford = (me?.rp || 0) >= 100;
+      const canAfford = (me?.rp || 0) >= STAMP_LIFT_RP_COST;
       btn.disabled = stampModalBusy || !canAfford;
       btn.title = canAfford
-        ? "Lift the latest cancelled stamp for 100 RP"
-        : "Need 100 RP to lift a stamp";
+        ? `Lift the latest cancelled stamp for ${STAMP_LIFT_RP_COST} RP`
+        : `Need ${STAMP_LIFT_RP_COST} RP to lift a stamp`;
       const stampEl = makeStampElement(topStamp, { showName: true, showStars: true });
       stampEl.classList.add("stamp-alpha");
       let topCancel = null;
@@ -5492,16 +9719,14 @@ function renderStampModal() {
         topCancel = postcardCancels[postcardCancels.length - 1];
       }
       if (topCancel) {
-        makeCancelledLinesCanvas(topCancel).then((canvas) => {
-          stampEl.appendChild(canvas);
-        });
+        stampEl.appendChild(makeCancelMark(topCancel, { keep: true }));
       }
       btn.appendChild(stampEl);
       const action = document.createElement("div");
       action.className = "stamp-lift-action";
       action.textContent = canAfford
-        ? "Lift Stamp (100 RP)"
-        : "Lift Stamp - need 100 RP";
+        ? `Lift Stamp (${STAMP_LIFT_RP_COST} RP)`
+        : `Lift Stamp - need ${STAMP_LIFT_RP_COST} RP`;
       btn.appendChild(action);
       btn.addEventListener("click", () => {
         if (btn.disabled || stampModalBusy || !reusedPocketCard?.letterId) return;
@@ -5598,9 +9823,9 @@ function buildStampLiftStage(topStampId, underStampIds, cancels, topCancelIndex)
     topEl.classList.add("stamp-lift-top");
     peel.appendChild(topEl);
     if (topCancelIndex >= 0 && cancels[topCancelIndex]) {
-      const topMark = makeCancelMark(cancels[topCancelIndex], { masked: false });
+      const topMark = makeCancelMark(cancels[topCancelIndex], { keep: true });
       topMark.classList.add("stamp-stack-cancel", "stamp-lift-top-cancel");
-      peel.appendChild(topMark);
+      topEl.appendChild(topMark);
     }
     stack.appendChild(peel);
   }
@@ -5630,7 +9855,7 @@ function startStampLiftAnimation(letterId) {
   if (!reusedPocketCard || reusedPocketCard.letterId !== letterId || stampLiftAnim) return false;
   const stamps = Array.isArray(postcardStampStack) ? postcardStampStack.slice() : [];
   if (stamps.length === 0) return false;
-  if ((me?.rp || 0) < 100) return false;
+  if ((me?.rp || 0) < STAMP_LIFT_RP_COST) return false;
   const modal = $("stampLiftModal");
   const stage = $("stampLiftStage");
   if (!modal || !stage) return false;
@@ -5661,15 +9886,20 @@ function startStampLiftAnimation(letterId) {
   state.timer = setTimeout(() => {
     if (stampLiftAnim !== state) return;
     state.phase = "requesting";
-    socket.emit("pocket:lift-stamp", { letterId });
+    socketEmitWithErrorTarget("letterMsg", "pocket:lift-stamp", { letterId });
   }, STAMP_LIFT_ANIM_MS);
   stampLiftAnim = state;
   return true;
 }
 
-function openStampModal() {
+function openStampModal(bizSlot = null) {
+  if (isPaperStyleEditorMode()) return;
   const modal = $("stampModal");
   if (!modal) return;
+  stampModalBizSlot =
+    bizSlot == null || !Number.isInteger(Number(bizSlot)) || Number(bizSlot) < 0 || Number(bizSlot) > 4
+      ? null
+      : Number(bizSlot);
   stampModalOpen = true;
   stampModalBusy = false;
   renderStampModal();
@@ -5684,6 +9914,7 @@ function closeStampModal() {
   const modal = $("stampModal");
   stampModalOpen = false;
   stampModalBusy = false;
+  stampModalBizSlot = null;
   if (modal) modal.style.display = "none";
 }
 
@@ -5695,6 +9926,15 @@ function refreshPostcardLabels() {
 function updateSendState() {
   const btn = $("btnSend");
   if (!btn) return;
+  if (activePostcardPaper() === "biz") {
+    const destValue = $("stationSelect")?.value || "";
+    const cmcValue = String(clubhouseLoc?.id ?? -4);
+    const toCmc = destValue === cmcValue;
+    const hasPostage = mailorderStampSlots.some(Boolean);
+    btn.disabled = !toCmc && !hasPostage;
+    btn.title = btn.disabled ? "Affix a postage stamp first" : "";
+    return;
+  }
   const hasStamp = !!(affixedStampId && (me?.stamps?.[affixedStampId] || 0) > 0);
   const maxed = isPostcardMaxed();
   btn.disabled = !hasStamp || maxed;
@@ -5723,6 +9963,14 @@ function setPostcardRotation(deg, animate = true) {
     const input = $("textInput");
     if (input) input.style.display = "none";
   }
+  if (artCanvas && postageStyleCanvas) {
+    const styleEditor = isPaperStyleEditorMode();
+    const target = styleEditor && onPostageSide ? postageStyleCanvas : artCanvas;
+    if (canvas !== target) {
+      setActiveDrawingCanvas(target);
+      updateUndoButton();
+    }
+  }
 }
 
 function resetPostcard(keepMessage = false) {
@@ -5730,19 +9978,57 @@ function resetPostcard(keepMessage = false) {
   resetDrawingToolState();
   if (postcardEditorFullscreen) setPostcardEditorFullscreen(false);
   affixedStampId = null;
+  mailorderStampSlots = [null, null, null, null, null];
+  mailorderFormItemIds = [];
   postcardStampStack = [];
   postcardCancels = [];
   reusedPocketCard = null;
+  paperStyleEditorActive = false;
+  stampModalBizSlot = null;
   renderPostcardGradeImprint();
   stampModalBusy = false;
+  const avoidBizPaper = !reusedPocketCard && resetToNonBizPaperAfterSend;
+  if (avoidBizPaper) {
+    resetToNonBizPaperAfterSend = false;
+    const nonBizStyles = availableBlankPaperStyleIds().filter((id) => id !== "biz");
+    composerPaper = nonBizStyles[0] || "alpha";
+    composerBlankSlot = nonBizStyles[0] ? (blankPostcardSlotsForStyle(composerPaper)[0] ?? null) : null;
+  }
+  ensureComposerPaperStock();
+  const paper = activePostcardPaper();
+  const bizPaper = paper === "biz";
   const hint = $("postcardHint");
-  if (hint) hint.textContent = "Draw on the art side, then spin to the postage side to affix a stamp.";
+  if (hint) {
+    hint.textContent =
+      bizPaper
+        ? "Fill in the order form, draw freely, or spin to the postage side to affix postage and send."
+        : isCustomPaper(paper)
+          ? isPaperStyleEditorMode()
+            ? "Draw your paperstyle on the art side and borders, then spin to draw the postage side."
+            : "Draw on the art side, then spin to the postage side."
+          : "Draw on the art side, then spin to the postage side to affix a stamp.";
+  }
   setPostcardRotation(0, false);
   $("postcard3d")?.classList.remove("dragging");
-  clearCanvas();
+  setCropMarksVisible(isPaperStyleEditorMode());
+  prepareEditorCanvasForPaper(paper);
+  if (bizPaper) {
+    const items = currentCmcItems();
+    mailorderFormItemIds = items.map((item) => String(item?.id || "")).filter(Boolean).slice(0, 5);
+    drawMailorderFormTemplate(items);
+    selectMailorderDestination();
+  } else {
+    const sel = $("stationSelect");
+    const cmcValue = String(clubhouseLoc?.id ?? -4);
+    if (sel && String(sel.value) === cmcValue) {
+      const first = [...sel.options].find((opt) => opt.value !== cmcValue && opt.value !== "random");
+      if (first) sel.value = first.value;
+    }
+  }
   resetUndoHistory();
   refreshStampSelect();
   refreshPostcardEditorAccess();
+  captureEditorBaseline();
   updateSendState();
   const msg = $("letterMsg");
   if (msg && !keepMessage) setMsg(msg, "", "");
@@ -5756,6 +10042,10 @@ function stopMailboxCloseAnimation() {
   if (mailboxAnimTimer) {
     clearInterval(mailboxAnimTimer);
     mailboxAnimTimer = null;
+  }
+  if (mailboxCloseSfxTimer) {
+    clearTimeout(mailboxCloseSfxTimer);
+    mailboxCloseSfxTimer = null;
   }
   $("postcardSentOverlay")?.classList.remove("show-button");
 }
@@ -5834,6 +10124,10 @@ function showPostcardSentAnimation(message) {
   tabBody.classList.add("postcard-sent");
   // Hold frame 1 until the editor/overlay entrance transition has finished.
   startMailboxCloseAnimation(420);
+  mailboxCloseSfxTimer = setTimeout(() => {
+    mailboxCloseSfxTimer = null;
+    playMailboxCloseSfx();
+  }, 600);
   postcardSentResetTimer = setTimeout(() => {
     resetPostcard();
     setMsg($("letterMsg"), message, "ok");
@@ -5868,61 +10162,101 @@ async function composePostcardImage() {
   if (activeTextEdit) commitActiveTextEdit();
   if (polygonDraft) finishPolygonDraft();
   if (spraySession) finishSprayStroke(true);
-  if (!POSTCARD_FRAME.complete || !POSTCARD_FRAME.naturalWidth) {
-    await new Promise((resolve) => {
-      if (POSTCARD_FRAME.complete) return resolve();
-      POSTCARD_FRAME.addEventListener("load", resolve, { once: true });
-      POSTCARD_FRAME.addEventListener("error", resolve, { once: true });
-      setTimeout(resolve, 1500);
-    });
-  }
+  const paper = activePostcardPaper();
+  const frame = await loadPostcardPaperImage(paper);
   const off = document.createElement("canvas");
   off.width = 296;
   off.height = 206;
   const octx = off.getContext("2d");
   octx.imageSmoothingEnabled = false;
-  if (POSTCARD_FRAME.naturalWidth) octx.drawImage(POSTCARD_FRAME, 0, 0);
+  if (frame.naturalWidth) octx.drawImage(frame, 0, 0);
   else {
-    octx.fillStyle = "#fff1e8";
+    const meta = postcardPaperMeta(paper);
+    if (paper === "biz") octx.fillStyle = "#ffccaa";
+    else if (paper === "dummy") octx.fillStyle = "#f3ef7d";
+    else octx.fillStyle = "#fff1e8";
+    void meta;
     octx.fillRect(0, 0, 296, 206);
   }
-  octx.drawImage($("drawCanvas"), 16, 16);
+  if (isPaperStyleEditorMode() && isCustomPaper(paper)) {
+    const art = $("drawCanvas");
+    if (art.width === CUSTOM_ART_CANVAS_WIDTH && art.height === CUSTOM_ART_CANVAS_HEIGHT) {
+      octx.drawImage(
+        art,
+        CUSTOM_STYLE_BLEED,
+        CUSTOM_STYLE_BLEED,
+        CUSTOM_STYLE_WIDTH,
+        CUSTOM_STYLE_HEIGHT,
+        0,
+        0,
+        CUSTOM_STYLE_WIDTH,
+        CUSTOM_STYLE_HEIGHT
+      );
+    } else {
+      octx.drawImage(art, 0, 0, art.width, art.height, 0, 0, CUSTOM_STYLE_WIDTH, CUSTOM_STYLE_HEIGHT);
+    }
+  } else {
+    octx.drawImage($("drawCanvas"), 16, 16);
+  }
   return off.toDataURL("image/png");
 }
 
-// 3D postcard controls & drag-to-spin
+async function composePostcardPostageImage() {
+  if (activeTextEdit) commitActiveTextEdit();
+  if (polygonDraft) finishPolygonDraft();
+  if (spraySession) finishSprayStroke(true);
+  const paper = activePostcardPaper();
+  if (!isPaperStyleEditorMode() || !isCustomPaper(paper)) return undefined;
+  const postage = $("postageStyleCanvas");
+  if (!postage) return undefined;
+  if (postage.width === CUSTOM_ART_CANVAS_WIDTH && postage.height === CUSTOM_ART_CANVAS_HEIGHT) {
+    const off = document.createElement("canvas");
+    off.width = CUSTOM_STYLE_WIDTH;
+    off.height = CUSTOM_STYLE_HEIGHT;
+    const octx = off.getContext("2d");
+    if (!octx) return undefined;
+    octx.imageSmoothingEnabled = false;
+    octx.drawImage(
+      postage,
+      CUSTOM_STYLE_BLEED,
+      CUSTOM_STYLE_BLEED,
+      CUSTOM_STYLE_WIDTH,
+      CUSTOM_STYLE_HEIGHT,
+      0,
+      0,
+      CUSTOM_STYLE_WIDTH,
+      CUSTOM_STYLE_HEIGHT
+    );
+    return off.toDataURL("image/png");
+  }
+  return postage.toDataURL("image/png");
+}
+
+function setCropMarksVisible(visible) {
+  cropMarksVisible = !!visible;
+  const editor = $("postcardEditor");
+  if (editor) editor.classList.toggle("show-crop-marks", cropMarksVisible);
+  const btn = $("btnCropMarks");
+  if (btn) {
+    btn.classList.toggle("active", cropMarksVisible);
+    btn.setAttribute("aria-pressed", cropMarksVisible ? "true" : "false");
+  }
+}
+
+$("btnCropMarks")?.addEventListener("click", () => {
+  setCropMarksVisible(!cropMarksVisible);
+});
+
+// 3D postcard controls
 (function setupPostcard3D() {
   const stage = $("postcardStage");
   if (!stage) return;
-  let spinDrag = null;
-  stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("#drawCanvas, #textInput, #textBoxDraft, #stationSelect, #postcardStampSlot")) return;
-    if (postcardRotation < 1 && e.target.closest(".postcard-canvas-wrap")) return;
-    spinDrag = { id: e.pointerId, startX: e.clientX, startRot: postcardRotation };
-    try {
-      stage.setPointerCapture(e.pointerId);
-    } catch {}
-    e.preventDefault();
-  });
-  stage.addEventListener("pointermove", (e) => {
-    if (!spinDrag || e.pointerId !== spinDrag.id) return;
-    const dx = spinDrag.startX - e.clientX;
-    setPostcardRotation(spinDrag.startRot + dx * 0.75, false);
-  });
-  const endSpin = (e) => {
-    if (!spinDrag) return;
-    spinDrag = null;
-    try {
-      stage.releasePointerCapture(e.pointerId);
-    } catch {}
-  };
-  stage.addEventListener("pointerup", endSpin);
-  stage.addEventListener("pointercancel", endSpin);
   $("btnSpinArt")?.addEventListener("click", () => setPostcardRotation(0, true));
   $("btnSpinPostage")?.addEventListener("click", () => setPostcardRotation(180, true));
   const stampSlot = $("postcardStampSlot");
   const openModalFromSlot = () => {
     if (postcardRotation < 90) return;
+    if (isPaperStyleEditorMode()) return;
     openStampModal();
   };
   stampSlot?.addEventListener("click", (e) => {
@@ -5961,9 +10295,16 @@ function fitPostcardEditorFullscreen() {
   const stage = $("postcardStage");
   if (!editor || !stage) return;
   const rect = stage.getBoundingClientRect();
-  const availW = Math.max(1, rect.width - 8);
+  const sideButtons = [$("btnSpinArt"), $("btnSpinPostage")].filter(Boolean);
+  const sideSpace =
+    sideButtons.reduce((sum, btn) => sum + (btn.getBoundingClientRect().width || 0), 0) +
+    (sideButtons.length > 1 ? 24 : 0);
+  const availW = Math.max(1, rect.width - 8 - sideSpace);
   const availH = Math.max(1, rect.height - 8);
-  const scale = Math.min(availW / 296, availH / 206);
+  const custom = isPaperStyleEditorMode();
+  const fitW = custom ? CUSTOM_ART_CANVAS_WIDTH : 296;
+  const fitH = custom ? CUSTOM_ART_CANVAS_HEIGHT : 206;
+  const scale = Math.min(availW / fitW, availH / fitH);
   let width = Math.floor(296 * scale);
   let height = Math.round((width * 206) / 296);
   if (height > availH) {
@@ -6023,14 +10364,15 @@ window.addEventListener("resize", () => {
 });
 
 // ---------- Drawing (MSPaint-like basic) ----------
-const canvas = $("drawCanvas");
-const ctx = canvas.getContext("2d", { willReadFrequently: true });
+artCanvas = $("drawCanvas");
+postageStyleCanvas = $("postageStyleCanvas");
 let tool = "pencil";
 let drawing = false;
 let startX = 0, startY = 0;
 let snapshot = null;
 let undoBefore = null;
 let undoAfter = null;
+let undoTarget = null;
 let undoShowingBefore = false;
 let pendingUndoBefore = null;
 let fgColor = "#000000";
@@ -6039,6 +10381,8 @@ let brushSize = 3;
 let rectShapeMode = "stroke";
 let ellipseShapeMode = "stroke";
 let polygonShapeMode = "stroke";
+let textRenderMode = "aa";
+let sprayRate = "medium";
 let drawPrimaryColor = fgColor;
 let drawSecondaryColor = bgColor;
 let drawShapeMode = "stroke";
@@ -6049,7 +10393,9 @@ let polygonLastPointer = null;
 let spraySession = null;
 let activeFreehandImage = null;
 let lastFreehandPoint = null;
-ctx.imageSmoothingEnabled = false;
+let canvasBaseImage = null;
+let canvasBaseImageKey = "";
+setActiveDrawingCanvas(artCanvas);
 
 // PICO-8 Secret Palette (policy: only these colors allowed)
 const palette = [
@@ -6059,11 +10405,29 @@ const palette = [
   "#be1250","#ff6c24","#a8e72e","#00b543","#065ab5","#754665","#ff6e59","#ff9d81"
 ];
 
+const TEXT_CONTEXT_OPTIONS = [
+  { mode: "aa", label: "Anti-aliasing", title: "Anti-aliased text edges" },
+  { mode: "hard", label: "hard-edge", title: "Hard-edged text edges" },
+];
+
+const SPRAY_RATE_OPTIONS = [
+  { id: "thin", label: "Thin", title: "Thin spray rate", density: 0.45, intervalMs: 55, waveWidth: 1 },
+  { id: "medium", label: "Medium", title: "Medium spray rate", density: 0.8, intervalMs: 40, waveWidth: 2 },
+  { id: "thick", label: "Thick", title: "Thick spray rate", density: 1.25, intervalMs: 28, waveWidth: 3 },
+  { id: "verythick", label: "Very thick", title: "Very thick spray rate", density: 1.9, intervalMs: 20, waveWidth: 4 },
+];
+const SPRAY_WAVE_PATH =
+  "M1 7 Q2.75 1 4.5 7 T8 7 T11.5 7 T15 7 T18.5 7 T22 7 T25.5 7 T29 7";
+
+function sprayRateOption(id = sprayRate) {
+  return SPRAY_RATE_OPTIONS.find((opt) => opt.id === id) || SPRAY_RATE_OPTIONS[1];
+}
+
 const SHAPE_CONTEXT_OPTIONS = {
   rect: [
     { mode: "stroke", label: "stroke only", title: "Box with foreground stroke only" },
+    { mode: "both", label: "stroke & fill", title: "Box filled with background and stroked with foreground" },
     { mode: "fill", label: "fill only", title: "Box filled with the drawing color" },
-    { mode: "both", label: "fill and stroke", title: "Box filled with background and stroked with foreground" },
   ],
   ellipse: [
     { mode: "stroke", label: "stroke only", title: "Circle with foreground stroke only" },
@@ -6110,9 +10474,11 @@ function renderShapeContextOptions() {
     container.appendChild(eraseBtn);
     return;
   }
+  const isText = tool === "text";
+  const isSpray = tool === "spray";
   const shape =
     tool === "rect" ? "rect" : tool === "ellipse" ? "ellipse" : tool === "polygon" ? "polygon" : null;
-  if (!shape) {
+  if (!shape && !isText && !isSpray) {
     container.classList.add("shape-context-empty");
     container.setAttribute("aria-hidden", "true");
     container.innerHTML = "";
@@ -6120,11 +10486,70 @@ function renderShapeContextOptions() {
   }
   container.classList.remove("shape-context-empty");
   container.removeAttribute("aria-hidden");
-  const currentMode =
-    shape === "rect" ? rectShapeMode : shape === "ellipse" ? ellipseShapeMode : polygonShapeMode;
   container.innerHTML = "";
   const label = document.createElement("span");
   label.className = "shape-context-label";
+  if (isSpray) {
+    label.textContent = "Spray";
+    container.appendChild(label);
+    for (const opt of SPRAY_RATE_OPTIONS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "shape-option-btn" + (opt.id === sprayRate ? " active" : "");
+      btn.dataset.sprayRate = opt.id;
+      btn.title = opt.title;
+      btn.setAttribute("aria-label", `${opt.label} spray rate`);
+      btn.style.setProperty("--shape-fg", fgColor);
+      const preview = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      preview.setAttribute("viewBox", "0 0 30 14");
+      preview.setAttribute("class", "shape-option-preview spray-rate-preview");
+      preview.setAttribute("aria-hidden", "true");
+      const wave = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      wave.setAttribute("d", SPRAY_WAVE_PATH);
+      wave.setAttribute("fill", "none");
+      wave.setAttribute("stroke", "var(--shape-fg)");
+      wave.setAttribute("stroke-width", String(opt.waveWidth));
+      wave.setAttribute("stroke-linecap", "round");
+      preview.appendChild(wave);
+      btn.appendChild(preview);
+      btn.addEventListener("click", () => {
+        if (isPostcardArtLocked()) return;
+        sprayRate = opt.id;
+        renderShapeContextOptions();
+      });
+      container.appendChild(btn);
+    }
+    return;
+  }
+  if (isText) {
+    label.textContent = "Text";
+    container.appendChild(label);
+    for (const opt of TEXT_CONTEXT_OPTIONS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "shape-option-btn" + (opt.mode === textRenderMode ? " active" : "");
+      btn.dataset.textMode = opt.mode;
+      btn.title = opt.title;
+      btn.style.setProperty("--shape-fg", fgColor);
+      btn.style.setProperty("--shape-bg", bgColor);
+      const preview = document.createElement("span");
+      preview.className = `text-option-preview text-mode-${opt.mode}`;
+      preview.textContent = "A";
+      preview.setAttribute("aria-hidden", "true");
+      const text = document.createElement("span");
+      text.textContent = opt.label;
+      btn.append(preview, text);
+      btn.addEventListener("click", () => {
+        if (isPostcardArtLocked()) return;
+        textRenderMode = opt.mode;
+        renderShapeContextOptions();
+      });
+      container.appendChild(btn);
+    }
+    return;
+  }
+  const currentMode =
+    shape === "rect" ? rectShapeMode : shape === "ellipse" ? ellipseShapeMode : polygonShapeMode;
   label.textContent = shape === "rect" ? "Box" : shape === "ellipse" ? "Circle" : "Polygon";
   container.appendChild(label);
   for (const opt of SHAPE_CONTEXT_OPTIONS[shape]) {
@@ -6165,6 +10590,7 @@ function renderShapeContextOptions() {
     text.textContent = opt.label;
     btn.append(preview, text);
     btn.addEventListener("click", () => {
+      if (isPostcardArtLocked()) return;
       if (shape === "rect") rectShapeMode = opt.mode;
       else if (shape === "ellipse") ellipseShapeMode = opt.mode;
       else polygonShapeMode = opt.mode;
@@ -6191,13 +10617,13 @@ function refreshColorSelector() {
 }
 
 function setFgColor(color) {
-  if (isPostcardGradeLocked()) return;
+  if (isPostcardArtLocked()) return;
   fgColor = color;
   refreshColorSelector();
 }
 
 function setBgColor(color) {
-  if (isPostcardGradeLocked()) return;
+  if (isPostcardArtLocked()) return;
   bgColor = color;
   refreshColorSelector();
 }
@@ -6228,8 +10654,10 @@ const postcardEditorEl = $("postcardEditor");
 postcardEditorEl?.addEventListener("contextmenu", (e) => {
   e.preventDefault();
 });
-canvas.addEventListener("contextmenu", (e) => {
-  e.preventDefault();
+[artCanvas, postageStyleCanvas].forEach((el) => {
+  el?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+  });
 });
 
 function clearCanvas() {
@@ -6253,8 +10681,8 @@ function captureCanvas() {
 function updateUndoButton() {
   const btn = $("btnUndo");
   if (!btn) return;
-  const locked = isPostcardGradeLocked();
-  const hasHistory = !!(undoBefore && undoAfter);
+  const locked = isPostcardArtLocked();
+  const hasHistory = !!(undoBefore && undoAfter && undoTarget === canvas);
   const isRedo = hasHistory && undoShowingBefore;
   btn.disabled = locked || !hasHistory;
   btn.classList.toggle("redo", isRedo);
@@ -6266,6 +10694,7 @@ function updateUndoButton() {
 function resetUndoHistory() {
   undoBefore = null;
   undoAfter = null;
+  undoTarget = null;
   undoShowingBefore = false;
   pendingUndoBefore = null;
   updateUndoButton();
@@ -6275,6 +10704,7 @@ function commitUndoAction(before) {
   if (!before) return;
   undoBefore = before;
   undoAfter = captureCanvas();
+  undoTarget = canvas;
   undoShowingBefore = false;
   pendingUndoBefore = null;
   updateUndoButton();
@@ -6285,7 +10715,7 @@ function toggleUndo() {
     cancelPolygonDraft();
     return;
   }
-  if (!undoBefore || !undoAfter) return;
+  if (!undoBefore || !undoAfter || undoTarget !== canvas) return;
   if (!undoShowingBefore) {
     ctx.putImageData(undoBefore, 0, 0);
     undoShowingBefore = true;
@@ -6299,20 +10729,22 @@ updateUndoButton();
 
 document.querySelectorAll(".tool[data-tool]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    if (isPostcardGradeLocked()) return;
+    if (isPostcardArtLocked()) return;
     if (activeTextEdit) commitActiveTextEdit();
     if (polygonDraft) finishPolygonDraft();
     if (spraySession) finishSprayStroke(true);
     document.querySelectorAll(".tool[data-tool]").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     tool = btn.dataset.tool;
-    canvas.style.cursor = tool === "text" ? "text" : "crosshair";
+    [artCanvas, postageStyleCanvas].forEach((el) => {
+      if (el) el.style.cursor = tool === "text" ? "text" : "crosshair";
+    });
     renderShapeContextOptions();
   });
 });
 
 $("brushSize").addEventListener("input", (e) => {
-  if (isPostcardGradeLocked()) return;
+  if (isPostcardArtLocked()) return;
   brushSize = Number(e.target.value);
   ctx.lineWidth = brushSize;
 });
@@ -6416,6 +10848,123 @@ function getBrushOffsets(size) {
 
 function stampBrushAt(data, w, h, x, y, offsets, rgb) {
   for (const [dx, dy] of offsets) setPixelRgb(data, w, h, x + dx, y + dy, rgb);
+}
+
+function canvasBaseItemsForForm() {
+  const source =
+    Array.isArray(catalogState.items) && catalogState.items.length > 0
+      ? catalogState.items
+      : currentCmcItems();
+  const byId = new Map(source.map((item) => [String(item?.id || ""), item]));
+  const ids =
+    Array.isArray(mailorderFormItemIds) && mailorderFormItemIds.length > 0
+      ? mailorderFormItemIds.slice(0, 5)
+      : source.slice(0, 5).map((item) => String(item?.id || ""));
+  const ordered = ids
+    .filter(Boolean)
+    .map((id) => byId.get(id) || { id, name: "Item", desc: "" });
+  return ordered.length > 0 ? ordered : source.slice(0, 5);
+}
+
+function getCanvasBaseImage() {
+  const paper = activePostcardPaper();
+  const custom = isCustomPaper(paper);
+  const customPostage = custom && canvas === postageStyleCanvas;
+  const items = paper === "biz" ? canvasBaseItemsForForm() : [];
+  const sideKey = custom ? (customPostage ? "postage" : "art") : "art";
+  const key =
+    `${paper}:${sideKey}:${paperStyleRevision}:${canvas.width}x${canvas.height}:` +
+    items
+      .map((item) => `${item.id || ""}:${item.formName || item.name || ""}:${item.desc || ""}`)
+      .join("|");
+  if (canvasBaseImage && canvasBaseImageKey === key) return canvasBaseImage;
+  const baseCanvas = document.createElement("canvas");
+  baseCanvas.width = canvas.width;
+  baseCanvas.height = canvas.height;
+  const bctx = baseCanvas.getContext("2d");
+  if (!bctx) return captureCanvas();
+  bctx.imageSmoothingEnabled = false;
+  if (paper === "biz") {
+    drawMailorderFormTemplate(items, bctx, baseCanvas);
+  } else if (paper === "dummy") {
+    bctx.fillStyle = "#f3ef7d";
+    bctx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
+  } else if (custom) {
+    bctx.fillStyle = "#fff1e8";
+    bctx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
+    const img = getPostcardPaperFaceImage(paper, sideKey);
+    if (img.complete && img.naturalWidth > 0) {
+      if (
+        baseCanvas.width === CUSTOM_ART_CANVAS_WIDTH &&
+        baseCanvas.height === CUSTOM_ART_CANVAS_HEIGHT
+      ) {
+        bctx.drawImage(
+          img,
+          CUSTOM_STYLE_BLEED,
+          CUSTOM_STYLE_BLEED,
+          CUSTOM_STYLE_WIDTH,
+          CUSTOM_STYLE_HEIGHT
+        );
+      } else if (
+        !isPaperStyleEditorMode() &&
+        baseCanvas.width === 264 &&
+        baseCanvas.height === 176
+      ) {
+        bctx.drawImage(img, 16, 16, 264, 176, 0, 0, baseCanvas.width, baseCanvas.height);
+      } else if (baseCanvas.width === CUSTOM_STYLE_WIDTH && baseCanvas.height === CUSTOM_STYLE_HEIGHT) {
+        bctx.drawImage(img, 0, 0, baseCanvas.width, baseCanvas.height);
+      } else {
+        const scale = Math.min(baseCanvas.width / img.naturalWidth, baseCanvas.height / img.naturalHeight);
+        const w = img.naturalWidth * scale;
+        const h = img.naturalHeight * scale;
+        bctx.drawImage(img, (baseCanvas.width - w) / 2, (baseCanvas.height - h) / 2, w, h);
+      }
+    }
+  } else {
+    bctx.fillStyle = "#fff1e8";
+    bctx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
+  }
+  canvasBaseImage = bctx.getImageData(0, 0, baseCanvas.width, baseCanvas.height);
+  canvasBaseImageKey = key;
+  return canvasBaseImage;
+}
+
+function restorePixelFromBase(data, baseData, w, h, x, y) {
+  const px = Math.round(x);
+  const py = Math.round(y);
+  if (px < 0 || py < 0 || px >= w || py >= h) return;
+  const i = (py * w + px) * 4;
+  data[i] = baseData[i];
+  data[i + 1] = baseData[i + 1];
+  data[i + 2] = baseData[i + 2];
+  data[i + 3] = baseData[i + 3];
+}
+
+function eraseBrushAt(data, baseData, w, h, x, y, offsets) {
+  for (const [dx, dy] of offsets) restorePixelFromBase(data, baseData, w, h, x + dx, y + dy);
+}
+
+function drawEraseLine(data, baseData, w, h, x1, y1, x2, y2, offsets) {
+  let x = x1;
+  let y = y1;
+  const dx = Math.abs(x2 - x1);
+  const sx = x1 < x2 ? 1 : -1;
+  const dy = -Math.abs(y2 - y1);
+  const sy = y1 < y2 ? 1 : -1;
+  let err = dx + dy;
+  while (true) {
+    eraseBrushAt(data, baseData, w, h, x, y, offsets);
+    if (x === x2 && y === y2) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y += sy;
+    }
+  }
 }
 
 function drawPixelLine(data, w, h, x1, y1, x2, y2, offsets, rgb) {
@@ -6698,8 +11247,24 @@ function drawTextBoxText(text, edit) {
   const src = octx.getImageData(0, 0, off.width, off.height).data;
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const rgb = hexToRgb(edit.color);
+  const antiAliased = textRenderMode !== "hard";
   for (let i = 0; i < src.length; i += 4) {
-    if (src[i + 3] >= 128) {
+    const alpha = src[i + 3];
+    if (antiAliased) {
+      if (alpha === 0) continue;
+      if (alpha === 255) {
+        img.data[i] = rgb[0];
+        img.data[i + 1] = rgb[1];
+        img.data[i + 2] = rgb[2];
+        img.data[i + 3] = 255;
+      } else {
+        const a = alpha / 255;
+        img.data[i] = Math.round(rgb[0] * a + img.data[i] * (1 - a));
+        img.data[i + 1] = Math.round(rgb[1] * a + img.data[i + 1] * (1 - a));
+        img.data[i + 2] = Math.round(rgb[2] * a + img.data[i + 2] * (1 - a));
+        img.data[i + 3] = 255;
+      }
+    } else if (alpha >= 128) {
       img.data[i] = rgb[0];
       img.data[i + 1] = rgb[1];
       img.data[i + 2] = rgb[2];
@@ -6822,7 +11387,7 @@ function resetDrawingToolState() {
 
 function sprayBurstAt(session, cx, cy, density = 1) {
   const radius = session.radius;
-  const count = Math.max(1, Math.round(radius * 0.55 * density));
+  const count = Math.max(1, Math.round(radius * 0.55 * density * (session.rateDensity || 1)));
   for (let i = 0; i < count; i++) {
     const angle = Math.random() * Math.PI * 2;
     const dist = radius * Math.sqrt(Math.random());
@@ -6856,6 +11421,7 @@ function startSprayStroke(p, colorHex, size) {
   if (spraySession) finishSprayStroke(true);
   drawing = true;
   pendingUndoBefore = captureCanvas();
+  const rate = sprayRateOption();
   const session = {
     img: captureCanvas(),
     x: p.x,
@@ -6864,12 +11430,13 @@ function startSprayStroke(p, colorHex, size) {
     lastY: p.y,
     rgb: hexToRgb(colorHex),
     radius: Math.max(1.5, Number(size) * 1.5),
+    rateDensity: rate.density,
     timer: null,
   };
   spraySession = session;
   sprayBurstAt(session, p.x, p.y, 1);
   ctx.putImageData(session.img, 0, 0);
-  session.timer = setInterval(sprayTick, 35);
+  session.timer = setInterval(sprayTick, rate.intervalMs);
 }
 
 function finishSprayStroke(commit = true) {
@@ -6943,8 +11510,19 @@ function cancelPolygonDraft(restore = true) {
   return true;
 }
 
-canvas.addEventListener("mousedown", (e) => {
-  if (isPostcardGradeLocked()) return;
+function handleCanvasMouseDown(e) {
+  const target = e.currentTarget;
+  if (target !== artCanvas && target !== postageStyleCanvas) return;
+  if (isPostcardArtLocked()) return;
+  const customPaper = isCustomPaper(activePostcardPaper());
+  const styleEditor = isPaperStyleEditorMode();
+  if (target === postageStyleCanvas && (!styleEditor || postcardRotation < 90)) return;
+  if (target === artCanvas && customPaper && postcardRotation >= 90) return;
+  if (canvas !== target) {
+    if (activeTextEdit) commitActiveTextEdit();
+    setActiveDrawingCanvas(target);
+    updateUndoButton();
+  }
   if (e.button !== 0 && e.button !== 2) return;
   if (e.button === 2 && isMobileEditor()) return;
   const colors = eventDrawColors(e);
@@ -6999,28 +11577,43 @@ canvas.addEventListener("mousedown", (e) => {
           ? polygonShapeMode
           : "stroke";
   pendingUndoBefore = captureCanvas();
-  ctx.strokeStyle = tool === "eraser" ? "#fff1e8" : drawPrimaryColor;
+  ctx.strokeStyle = drawPrimaryColor;
   ctx.fillStyle = drawSecondaryColor;
   ctx.lineWidth = brushSize;
   if (tool === "pencil" || tool === "eraser") {
     activeFreehandImage = captureCanvas();
     lastFreehandPoint = { x: p.x, y: p.y };
-    const rgb = hexToRgb(tool === "eraser" ? "#fff1e8" : drawPrimaryColor);
-    stampBrushAt(activeFreehandImage.data, canvas.width, canvas.height, p.x, p.y, getBrushOffsets(brushSize), rgb);
+    if (tool === "eraser") {
+      const base = getCanvasBaseImage();
+      eraseBrushAt(
+        activeFreehandImage.data,
+        base.data,
+        canvas.width,
+        canvas.height,
+        p.x,
+        p.y,
+        getBrushOffsets(brushSize)
+      );
+    } else {
+      const rgb = hexToRgb(drawPrimaryColor);
+      stampBrushAt(activeFreehandImage.data, canvas.width, canvas.height, p.x, p.y, getBrushOffsets(brushSize), rgb);
+    }
     ctx.putImageData(activeFreehandImage, 0, 0);
   } else {
     takeSnapshot();
   }
-});
+}
 
-canvas.addEventListener("dblclick", (e) => {
+function handleCanvasDblClick(e) {
+  if (e.currentTarget !== canvas) return;
   if (tool !== "polygon" || !polygonDraft) return;
   e.preventDefault();
   addPolygonPoint(pixelPointFromEvent(e));
   finishPolygonDraft();
-});
+}
 
-canvas.addEventListener("mousemove", (e) => {
+function handleCanvasMouseMove(e) {
+  if (e.currentTarget !== canvas) return;
   const raw = posFromEvent(e);
   const p = clampPixelPoint(raw);
   if (tool === "polygon" && polygonDraft) {
@@ -7042,18 +11635,33 @@ canvas.addEventListener("mousemove", (e) => {
   }
   if ((tool === "pencil" || tool === "eraser") && activeFreehandImage) {
     const from = lastFreehandPoint || p;
-    const rgb = hexToRgb(tool === "eraser" ? "#fff1e8" : drawPrimaryColor);
-    drawPixelLine(
-      activeFreehandImage.data,
-      canvas.width,
-      canvas.height,
-      from.x,
-      from.y,
-      p.x,
-      p.y,
-      getBrushOffsets(brushSize),
-      rgb
-    );
+    if (tool === "eraser") {
+      const base = getCanvasBaseImage();
+      drawEraseLine(
+        activeFreehandImage.data,
+        base.data,
+        canvas.width,
+        canvas.height,
+        from.x,
+        from.y,
+        p.x,
+        p.y,
+        getBrushOffsets(brushSize)
+      );
+    } else {
+      const rgb = hexToRgb(drawPrimaryColor);
+      drawPixelLine(
+        activeFreehandImage.data,
+        canvas.width,
+        canvas.height,
+        from.x,
+        from.y,
+        p.x,
+        p.y,
+        getBrushOffsets(brushSize),
+        rgb
+      );
+    }
     lastFreehandPoint = { x: p.x, y: p.y };
     ctx.putImageData(activeFreehandImage, 0, 0);
     return;
@@ -7083,6 +11691,13 @@ canvas.addEventListener("mousemove", (e) => {
       drawPixelLine(data, w, h, startX, startY, p.x, p.y, offsets, rgb);
     });
   }
+}
+
+[artCanvas, postageStyleCanvas].forEach((el) => {
+  if (!el) return;
+  el.addEventListener("mousedown", handleCanvasMouseDown);
+  el.addEventListener("dblclick", handleCanvasDblClick);
+  el.addEventListener("mousemove", handleCanvasMouseMove);
 });
 
 window.addEventListener("resize", scheduleBuildingPopupPosition);
@@ -7152,7 +11767,38 @@ const TRAIN_CARS = [
   { kind: "van", textureKind: "van", gap: 28, horizontalGap: 27 }, // loco -> van pivot spacing
   { kind: "van", textureKind: "van", gap: 28, horizontalGap: 26 }, // van -> van pivot spacing
 ];
-const TRAIN_TEXTURE_KINDS = [...new Set(TRAIN_CARS.map((car) => car.textureKind))];
+const BLUE_LOCO_TEXTURE_KIND = "loco_blue";
+const TRAIN_TEXTURE_KINDS = [...new Set([...TRAIN_CARS.map((car) => car.textureKind), BLUE_LOCO_TEXTURE_KIND])];
+const TRAIN_COUNT = 2;
+const MAP_PAN_OVERSCROLL_SCREENS = 16;
+const MAP_HOME_SHOW_PX = 200;
+const MAP_MIN_ZOOM = 1;
+const MAP_MAX_ZOOM = 5;
+const MAP_ZOOM_REFRESH_DELAY_MS = 140;
+const MAP_WHEEL_STEP_DELTA = 40;
+const MAP_WHEEL_MIN_INTERVAL_MS = 90;
+
+function readLdtkMapCenter(world) {
+  const levels = Array.isArray(world?.levels) ? world.levels : [];
+  for (const level of levels) {
+    for (const layer of level?.layerInstances || []) {
+      for (const ent of layer?.entityInstances || []) {
+        const identifier = String(ent?.__identifier || "");
+        const tags = Array.isArray(ent?.__tags) ? ent.__tags : [];
+        if (identifier !== "MapCenter" && !tags.includes("MapCenter")) continue;
+        const px = Array.isArray(ent.px) ? ent.px : null;
+        if (!px || px.length < 2) continue;
+        const w = Number(ent.width) || 16;
+        const h = Number(ent.height) || 16;
+        const piv = Array.isArray(ent.__pivot) ? ent.__pivot : [0, 0];
+        const x = Number(px[0]) + (0.5 - Number(piv[0] || 0)) * w;
+        const y = Number(px[1]) + (0.5 - Number(piv[1] || 0)) * h;
+        if (Number.isFinite(x) && Number.isFinite(y)) return { x, y };
+      }
+    }
+  }
+  return null;
+}
 
 class MainScene extends Phaser.Scene {
   constructor() {
@@ -7162,11 +11808,10 @@ class MainScene extends Phaser.Scene {
     this.mailNodes = [];
     this.trackPath = null;
     this.trainCars = [];
-    this.displayT = 0;
-    this.targetT = 0;
-    this.stopped = true;
+    this.trains = [];
     this.ready = false;
     this.level = null;
+    this.mapCenter = null;
     this.tilesetCols = 16;
     this.trackObstacles = [];
     this.titleRect = null;
@@ -7175,6 +11820,15 @@ class MainScene extends Phaser.Scene {
     this.galleryNode = null;
     this.idOfficeNode = null;
     this.clubhouseNode = null;
+    this.printingShopNode = null;
+    this.cameraPan = null;
+    this.panMoved = false;
+    this.mapPointers = new Map();
+    this.pinchState = null;
+    this.zoomRefreshTimer = 0;
+    this.mapWheelAccum = 0;
+    this.lastWheelZoomAt = 0;
+    this.wheelHandler = null;
   }
 
   preload() {
@@ -7219,19 +11873,25 @@ class MainScene extends Phaser.Scene {
       frameWidth: 32,
       frameHeight: 32,
     });
+    this.load.spritesheet("post-office", "/assets/post-office.png?v=5", {
+      frameWidth: 48,
+      frameHeight: 48,
+    });
+    this.load.image("station-dirt", "/assets/station-dirt.png");
+    this.load.image("station-cracks", "/assets/station-cracks.png");
     this.load.image("mailbag", "/assets/mailbag-small.png");
     this.load.image("mailbag-station", "/assets/mailbag-station.png");
-    this.load.image("post-office", "/assets/post-office.png");
     this.load.image("art-gallery", "/assets/art-gallery.png");
     this.load.image("id-office", "/assets/id-office.png");
     this.load.image("crystal-clubhouse", "/assets/crystal-clubhouse.png");
+    this.load.image("printing-shop", "/assets/printing-shop.png");
     this.load.image("ui-label-wood", "/assets/ui/wood.png");
     this.load.image("ui-label-trim", "/assets/ui/label-gold-trim.png");
     for (const textureKind of TRAIN_TEXTURE_KINDS) {
       for (const dir of TRAIN_DIRS) {
         this.load.spritesheet(
           `${textureKind}_${dir}`,
-          `/assets/vehicles/trains/${textureKind}_${dir}_32x4.png?v=6`,
+          `/assets/vehicles/trains/${textureKind}_${dir}_32x4.png?v=7`,
           { frameWidth: 32, frameHeight: 32 }
         );
       }
@@ -7273,8 +11933,25 @@ class MainScene extends Phaser.Scene {
         hideOnComplete: true,
       });
     }
+    if (!this.anims.exists("post-office-flag")) {
+      this.anims.create({
+        key: "post-office-flag",
+        frames: [
+          { key: "post-office", frame: 2 },
+          { key: "post-office", frame: 1 },
+          { key: "post-office", frame: 0 },
+        ],
+        frameRate: 6,
+        repeat: -1,
+      });
+    }
     const world = this.cache.json.get("crystal-world");
     this.level = world?.levels?.[0] || null;
+    this.mapCenter =
+      readLdtkMapCenter(world) || {
+        x: (this.level?.pxWid || 416) / 2,
+        y: (this.level?.pxHei || 288) / 2,
+      };
     this.tilesetCols = world?.defs?.tilesets?.[0]?.__cWid || 16;
     this.trackPath = buildTrackPathFromLdtk(world);
     this.createDotTextures();
@@ -7283,6 +11960,7 @@ class MainScene extends Phaser.Scene {
     this.drawLdtkDecor();
     this.createTrain();
     this.fitCamera();
+    this.setupCameraPan();
     this.createStationClockTexture();
 
     this.scale.on("resize", this.fitCamera, this);
@@ -7291,7 +11969,7 @@ class MainScene extends Phaser.Scene {
     syncSceneStations();
     this.renderPeople();
     this.renderMail();
-    this.applyServerTrainState(trainState);
+    this.applyServerTrainState(trainStates);
   }
 
   mapZoomValue() {
@@ -7308,32 +11986,337 @@ class MainScene extends Phaser.Scene {
     return { w: Number(label.width) || 0, h: Number(label.height) || 0 };
   }
 
+  cameraAreaRect() {
+    const vw = this.scale.width || window.innerWidth || 900;
+    const vh = this.scale.height || window.innerHeight || 660;
+    const panel = document.querySelector(".game-panel");
+    const rect = panel ? panel.getBoundingClientRect() : null;
+    return rect && rect.width > 0 && rect.height > 0
+      ? { x: rect.left, y: rect.top, w: rect.width, h: rect.height }
+      : { x: 0, y: 0, w: vw, h: vh };
+  }
+
+  clampCameraScroll() {
+    const cam = this.cameras.main;
+    const zoom = cam.zoom || 1;
+    const vw = this.scale.width || window.innerWidth || 900;
+    const vh = this.scale.height || window.innerHeight || 660;
+    const w = this.level?.pxWid || 416;
+    const h = this.level?.pxHei || 288;
+    const area = this.cameraAreaRect();
+    const viewW = area.w / zoom;
+    const viewH = area.h / zoom;
+    // Allow panning far past each map edge into empty grass.
+    const marginX = viewW * MAP_PAN_OVERSCROLL_SCREENS;
+    const marginY = viewH * MAP_PAN_OVERSCROLL_SCREENS;
+    const minWorldX = -marginX;
+    const maxWorldX = w + marginX;
+    const minWorldY = -marginY;
+    const maxWorldY = h + marginY;
+    // Phaser camera scroll is relative to the unzoomed viewport center.
+    const minX = minWorldX - vw / 2 - (area.x - vw / 2) / zoom;
+    const maxX = maxWorldX - vw / 2 - (area.x + area.w - vw / 2) / zoom;
+    const minY = minWorldY - vh / 2 - (area.y - vh / 2) / zoom;
+    const maxY = maxWorldY - vh / 2 - (area.y + area.h - vh / 2) / zoom;
+    cam.scrollX = Math.max(minX, Math.min(maxX, cam.scrollX));
+    cam.scrollY = Math.max(minY, Math.min(maxY, cam.scrollY));
+  }
+
+  panCameraBy(dx, dy) {
+    const cam = this.cameras.main;
+    const zoom = cam.zoom || 1;
+    cam.scrollX -= dx / zoom;
+    cam.scrollY -= dy / zoom;
+    this.clampCameraScroll();
+    this.updateMapHomeButton();
+    if (selectedStationId != null) scheduleBuildingPopupPosition();
+  }
+
+  updateMapHomeButton() {
+    const btn = this.mapHomeButton || document.getElementById("btnMapHome");
+    if (!btn) return;
+    const cam = this.cameras.main;
+    const zoom = cam.zoom || 1;
+    const home = this.cameraHomeScroll(zoom);
+    this.homeScroll = home;
+    const scrolledPx = Math.hypot(cam.scrollX - home.x, cam.scrollY - home.y) * zoom;
+    const away = !!home && scrolledPx >= MAP_HOME_SHOW_PX;
+    btn.classList.toggle("visible", away);
+    btn.setAttribute("aria-hidden", away ? "false" : "true");
+    btn.tabIndex = away ? 0 : -1;
+  }
+
+  cancelCameraHomeAnimation() {
+    if (this.cameraHomeRaf) {
+      cancelAnimationFrame(this.cameraHomeRaf);
+      this.cameraHomeRaf = 0;
+    }
+  }
+
+  goHomeCamera() {
+    const cam = this.cameras.main;
+    const home = this.cameraHomeScroll(this.cameraZoom());
+    this.homeScroll = home;
+    if (!home) return;
+    this.cancelCameraHomeAnimation();
+    const start = performance.now();
+    const fromX = cam.scrollX;
+    const fromY = cam.scrollY;
+    const dx = home.x - fromX;
+    const dy = home.y - fromY;
+    if (Math.hypot(dx, dy) < 0.5) {
+      cam.scrollX = home.x;
+      cam.scrollY = home.y;
+      this.updateMapHomeButton();
+      return;
+    }
+    const duration = 450;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const e = 1 - Math.pow(1 - t, 3);
+      cam.scrollX = fromX + dx * e;
+      cam.scrollY = fromY + dy * e;
+      if (selectedStationId != null) scheduleBuildingPopupPosition();
+      this.updateMapHomeButton();
+      if (t < 1) {
+        this.cameraHomeRaf = requestAnimationFrame(step);
+      } else {
+        this.cameraHomeRaf = 0;
+        this.updateMapHomeButton();
+      }
+    };
+    this.cameraHomeRaf = requestAnimationFrame(step);
+  }
+
+  cameraZoom() {
+    return this.cameras.main.zoom || 1;
+  }
+
+  clampMapZoom(zoom) {
+    return Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, Math.round(Number(zoom) || MAP_MIN_ZOOM)));
+  }
+
+  screenToMapWorld(sx, sy, zoom = this.cameraZoom()) {
+    const cam = this.cameras.main;
+    const centerX = cam.scrollX + cam.width / 2;
+    const centerY = cam.scrollY + cam.height / 2;
+    return {
+      x: centerX + (sx - cam.x - cam.width / 2) / zoom,
+      y: centerY + (sy - cam.y - cam.height / 2) / zoom,
+    };
+  }
+
+  mapWorldToScroll(worldX, worldY, screenX, screenY, zoom = this.cameraZoom()) {
+    const cam = this.cameras.main;
+    return {
+      x: worldX - cam.width / 2 - (screenX - cam.x - cam.width / 2) / zoom,
+      y: worldY - cam.height / 2 - (screenY - cam.y - cam.height / 2) / zoom,
+    };
+  }
+
+  cameraHomeScroll(zoom = this.cameraZoom()) {
+    const w = this.level?.pxWid || 416;
+    const h = this.level?.pxHei || 288;
+    const center = this.mapCenter || { x: w / 2, y: h / 2 };
+    const area = this.cameraAreaRect();
+    return this.mapWorldToScroll(
+      center.x,
+      center.y,
+      area.x + area.w / 2,
+      area.y + area.h / 2,
+      zoom
+    );
+  }
+
+  scheduleZoomSceneRefresh() {
+    if (this.zoomRefreshTimer) clearTimeout(this.zoomRefreshTimer);
+    this.zoomRefreshTimer = setTimeout(() => {
+      this.zoomRefreshTimer = 0;
+      if (!this.ready) return;
+      this.renderStations();
+      this.renderPeople();
+      if (selectedStationId != null) {
+        this.highlightStation(selectedStationId);
+        scheduleBuildingPopupPosition();
+      }
+    }, MAP_ZOOM_REFRESH_DELAY_MS);
+  }
+
+  setMapZoomAt(nextZoom, anchorX, anchorY) {
+    const cam = this.cameras.main;
+    const oldZoom = this.cameraZoom();
+    const zoom = this.clampMapZoom(nextZoom);
+    if (zoom === oldZoom) return false;
+    const world = this.screenToMapWorld(anchorX, anchorY, oldZoom);
+    this.cancelCameraHomeAnimation();
+    this.mapZoom = zoom;
+    cam.setZoom(zoom);
+    const scroll = this.mapWorldToScroll(world.x, world.y, anchorX, anchorY, zoom);
+    cam.scrollX = scroll.x;
+    cam.scrollY = scroll.y;
+    this.clampCameraScroll();
+    this.updateMapHomeButton();
+    if (selectedStationId != null) scheduleBuildingPopupPosition();
+    this.scheduleZoomSceneRefresh();
+    return true;
+  }
+
+  zoomMapBy(direction, anchorX, anchorY) {
+    if (isAnyModalOpen()) return false;
+    return this.setMapZoomAt(this.cameraZoom() + direction, anchorX, anchorY);
+  }
+
+  startPinch() {
+    const entries = [...this.mapPointers.entries()].slice(0, 2);
+    if (entries.length < 2) return;
+    const [id1, p1] = entries[0];
+    const [id2, p2] = entries[1];
+    const midX = (p1.x + p2.x) / 2;
+    const midY = (p1.y + p2.y) / 2;
+    const zoom = this.cameraZoom();
+    this.cancelCameraHomeAnimation();
+    this.cameraPan = null;
+    document.getElementById("game-container")?.classList.remove("map-panning");
+    this.pinchState = {
+      ids: [id1, id2],
+      startZoom: zoom,
+      startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+      anchorWorld: this.screenToMapWorld(midX, midY, zoom),
+    };
+  }
+
+  endMapPointer(pointer) {
+    this.mapPointers.delete(pointer.id);
+    if (this.pinchState) {
+      if (this.pinchState.ids.includes(pointer.id)) this.pinchState = null;
+      this.cameraPan = null;
+      document.getElementById("game-container")?.classList.remove("map-panning");
+      return;
+    }
+    if (this.cameraPan && this.cameraPan.id === pointer.id) {
+      this.cameraPan = null;
+      document.getElementById("game-container")?.classList.remove("map-panning");
+    }
+  }
+
+  setupCameraPan() {
+    this.mapHomeButton = document.getElementById("btnMapHome");
+    this.mapHomeButton?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.goHomeCamera();
+    });
+    this.updateMapHomeButton();
+
+    this.input.on("pointerdown", (pointer, currentlyOver) => {
+      if (isAnyModalOpen()) return;
+      if (pointer.button === 2 || pointer.rightButtonDown?.()) return;
+      this.mapPointers.set(pointer.id, { x: pointer.x, y: pointer.y });
+      if (this.mapPointers.size >= 2) {
+        this.startPinch();
+        return;
+      }
+      if (Array.isArray(currentlyOver) && currentlyOver.length > 0) return;
+      this.cancelCameraHomeAnimation();
+      this.cameraPan = { id: pointer.id, x: pointer.x, y: pointer.y };
+      this.panMoved = false;
+      document.getElementById("game-container")?.classList.add("map-panning");
+    });
+
+    this.input.on("pointermove", (pointer) => {
+      const tracked = this.mapPointers.get(pointer.id);
+      if (tracked) {
+        tracked.x = pointer.x;
+        tracked.y = pointer.y;
+      }
+      if (this.pinchState && this.pinchState.ids.includes(pointer.id)) {
+        const p1 = this.mapPointers.get(this.pinchState.ids[0]);
+        const p2 = this.mapPointers.get(this.pinchState.ids[1]);
+        if (!p1 || !p2) return;
+        const dist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const ratio = dist / this.pinchState.startDist;
+        const nextZoom = this.clampMapZoom(this.pinchState.startZoom * ratio);
+        const cam = this.cameras.main;
+        const changed = nextZoom !== this.cameraZoom();
+        if (changed) {
+          this.mapZoom = nextZoom;
+          cam.setZoom(nextZoom);
+          this.scheduleZoomSceneRefresh();
+        }
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const scroll = this.mapWorldToScroll(
+          this.pinchState.anchorWorld.x,
+          this.pinchState.anchorWorld.y,
+          midX,
+          midY,
+          nextZoom
+        );
+        cam.scrollX = scroll.x;
+        cam.scrollY = scroll.y;
+        this.clampCameraScroll();
+        this.updateMapHomeButton();
+        if (selectedStationId != null) scheduleBuildingPopupPosition();
+        return;
+      }
+      const pan = this.cameraPan;
+      if (!pan || pointer.id !== pan.id || !pointer.isDown) return;
+      const dx = pointer.x - pan.x;
+      const dy = pointer.y - pan.y;
+      if (!this.panMoved && Math.hypot(dx, dy) > 3) this.panMoved = true;
+      if (!this.panMoved) return;
+      pan.x = pointer.x;
+      pan.y = pointer.y;
+      this.panCameraBy(dx, dy);
+    });
+
+    const endPointer = (pointer) => this.endMapPointer(pointer);
+    this.input.on("pointerup", endPointer);
+    this.input.on("pointerupoutside", endPointer);
+    this.input.on("gameout", endPointer);
+
+    const canvas = this.game.canvas;
+    this.wheelHandler = (e) => {
+      if (isAnyModalOpen()) return;
+      e.preventDefault();
+      const delta = Number(e.deltaY) || 0;
+      if (!delta) return;
+      this.mapWheelAccum += delta;
+      if (Math.abs(this.mapWheelAccum) < MAP_WHEEL_STEP_DELTA) return;
+      const now = performance.now();
+      if (now - this.lastWheelZoomAt < MAP_WHEEL_MIN_INTERVAL_MS) return;
+      const direction = this.mapWheelAccum < 0 ? 1 : -1;
+      this.mapWheelAccum = 0;
+      this.lastWheelZoomAt = now;
+      this.setMapZoomAt(this.cameraZoom() + direction, e.clientX, e.clientY);
+    };
+    canvas.addEventListener("wheel", this.wheelHandler, { passive: false });
+    this.events.once("shutdown", () => {
+      if (this.wheelHandler) canvas.removeEventListener("wheel", this.wheelHandler);
+    });
+  }
+
   fitCamera() {
     const cam = this.cameras.main;
     const w = this.level?.pxWid || 416;
     const h = this.level?.pxHei || 288;
     const vw = this.scale.width || window.innerWidth || 900;
     const vh = this.scale.height || window.innerHeight || 660;
-    const panel = document.querySelector(".game-panel");
-    const rect = panel ? panel.getBoundingClientRect() : null;
-    const area =
-      rect && rect.width > 0 && rect.height > 0
-        ? { x: rect.left, y: rect.top, w: rect.width, h: rect.height }
-        : { x: 0, y: 0, w: vw, h: vh };
+    const area = this.cameraAreaRect();
     const fit = Math.min(area.w / w, area.h / h);
-    // Integer camera zoom fills the play area while keeping every art pixel
-    // mapped to a uniform block of screen pixels (no fractional-scale distortion).
-    const zoom = Math.max(1, Math.round(fit));
+    // Integer camera zoom keeps art pixels crisp; larger maps open at 2x
+    // desktop zoom so the player can drag around the world.
+    const zoom = this.clampMapZoom(Math.max(fit >= 1 ? 2 : 1, Math.round(fit)));
     const zoomChanged = zoom !== this.mapZoom;
     this.mapZoom = zoom;
     cam.setZoom(zoom);
-    cam.centerOn(w / 2, h / 2);
-    // Shift the view so the world center sits in the middle of the left
-    // 2/3 game column instead of the middle of the full-bleed canvas.
-    const targetX = area.x + area.w / 2;
-    const targetY = area.y + area.h / 2;
-    cam.scrollX = Math.round(cam.scrollX + (vw / 2 - targetX) / zoom);
-    cam.scrollY = Math.round(cam.scrollY + (vh / 2 - targetY) / zoom);
+    // Center the world in the left game column, then clamp to the pan range.
+    const home = this.cameraHomeScroll(zoom);
+    cam.scrollX = home.x;
+    cam.scrollY = home.y;
+    this.clampCameraScroll();
+    this.homeScroll = { x: cam.scrollX, y: cam.scrollY };
+    this.updateMapHomeButton();
     if (zoomChanged && this.ready) {
       this.renderStations();
       this.renderPeople();
@@ -7390,6 +12373,7 @@ class MainScene extends Phaser.Scene {
     makeDot("dot-gallery", 10, 2, "#ff6c24");
     makeDot("dot-idoffice", 10, 2, "#7e2553");
     makeDot("dot-clubhouse", 10, 2, "#065ab5");
+    makeDot("dot-printingshop", 10, 2, "#ffa300");
     makeDot("dot-building", 10, 2, "#ffa300");
     makeDot("dot-mine", 10, 2, "#00e436");
     makeDot("dot-active", 8, 2, "#29adff");
@@ -7552,42 +12536,72 @@ class MainScene extends Phaser.Scene {
   }
 
   createTrain() {
-    this.carriedLetters = 0;
-    this.trainCars = TRAIN_CARS.map((car) => {
-      const container = this.add.container(0, 0).setDepth(100).setVisible(false);
-      const sprite = this.add
-        .image(0, 0, `${car.textureKind}_e`, 0)
-        .setOrigin(0.5, 0.5); // pivot = pixel (16, 16) of the 32x32 frame
-      sprite.setInteractive({ useHandCursor: true });
-      sprite.on("pointerdown", (pointer) => {
-        if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
-        playTrainWhistle();
-      });
-      container.add(sprite);
-      const bags = [];
-      if (car.kind === "van") {
-        // Up to 3 mailbags can sit on each green van roof (drawn above the car).
-        for (let i = 0; i < 3; i++) {
-          const bag = this.add.image(0, 0, "mailbag").setOrigin(0.5, 0.5).setVisible(false);
-          container.add(bag);
-          bags.push(bag);
+    this.trains = [];
+    this.trainCars = [];
+    for (let trainIndex = 0; trainIndex < TRAIN_COUNT; trainIndex++) {
+      const cars = TRAIN_CARS.map((car) => {
+        const textureKind =
+          trainIndex === 1 && car.kind === "loco" ? BLUE_LOCO_TEXTURE_KIND : car.textureKind;
+        const container = this.add.container(0, 0).setDepth(100).setVisible(false);
+        const sprite = this.add
+          .image(0, 0, `${car.textureKind}_e`, 0)
+          .setOrigin(0.5, 0.5); // pivot = pixel (16, 16) of the 32x32 frame
+        sprite.setInteractive({ useHandCursor: true });
+        sprite.on("pointerdown", (pointer) => {
+          if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal, #clubhousePostcardModal", pointer)) return;
+          playTrainWhistle(trainIndex === 1 ? "blue" : "red");
+        });
+        container.add(sprite);
+        const bags = [];
+        if (car.kind === "van") {
+          // Up to 3 mailbags can sit on each green van roof (drawn above the car).
+          for (let i = 0; i < 3; i++) {
+            const bag = this.add.image(0, 0, "mailbag").setOrigin(0.5, 0.5).setVisible(false);
+            container.add(bag);
+            bags.push(bag);
+          }
         }
-      }
-      return { ...car, container, sprite, bags, riders: [], dir: "e" };
-    });
+        const carState = { ...car, textureKind, container, sprite, bags, riders: [], dir: "e", trainId: trainIndex };
+        this.trainCars.push(carState);
+        return carState;
+      });
+      this.trains.push({
+        id: trainIndex,
+        cars,
+        displayT: 0,
+        targetT: 0,
+        stopped: true,
+        carriedLetters: 0,
+      });
+    }
   }
 
   applyServerTrainState(data) {
     if (!data) return;
-    const stopped = data.stoppedAtStationId != null;
-    this.stopped = stopped;
-    if (typeof data.t === "number") this.targetT = data.t;
-    if (typeof data.carrying === "number") this.carriedLetters = data.carrying;
-    if (stopped) {
-      this.displayT = this.targetT;
-    } else {
-      const drift = ((this.targetT - this.displayT + 1.5) % 1) - 0.5;
-      if (Math.abs(drift) > 0.02) this.displayT = this.targetT;
+    const list = Array.isArray(data)
+      ? data
+      : Array.isArray(data.trains)
+        ? data.trains
+        : data.train
+          ? [data.train]
+          : typeof data.t === "number"
+            ? [data]
+            : [];
+    for (let i = 0; i < list.length; i++) {
+      const incoming = list[i];
+      if (!incoming) continue;
+      const tr = this.trains.find((item) => item.id === incoming.id) || this.trains[i];
+      if (!tr) continue;
+      const stopped = incoming.stoppedAtStationId != null;
+      tr.stopped = stopped;
+      if (typeof incoming.t === "number") tr.targetT = incoming.t;
+      if (typeof incoming.carrying === "number") tr.carriedLetters = incoming.carrying;
+      if (stopped) {
+        tr.displayT = tr.targetT;
+      } else {
+        const drift = ((tr.targetT - tr.displayT + 1.5) % 1) - 0.5;
+        if (Math.abs(drift) > 0.02) tr.displayT = tr.targetT;
+      }
     }
     if (this.ready) this.renderTrain();
   }
@@ -7595,54 +12609,55 @@ class MainScene extends Phaser.Scene {
   update(time, delta) {
     if (!this.ready) return;
     this.updateConstruction();
-    if (this.stopped) {
-      this.renderTrain();
-      return;
-    }
     const speed = Number(config.TRAIN_SPEED) || 0.00002;
     const dt = Math.min(delta || 16, 100);
-    let nextT = (this.displayT + speed * dt) % 1;
-    const drift = ((this.targetT - nextT + 1.5) % 1) - 0.5;
-    if (Math.abs(drift) > 0.03) {
-      nextT = this.targetT; // resync after stalls / tab switch
-    } else {
-      nextT = (nextT + drift * 0.08 + 1) % 1;
+    for (const tr of this.trains) {
+      if (tr.stopped) continue;
+      let nextT = (tr.displayT + speed * dt) % 1;
+      const drift = ((tr.targetT - nextT + 1.5) % 1) - 0.5;
+      if (Math.abs(drift) > 0.03) {
+        nextT = tr.targetT; // resync after stalls / tab switch
+      } else {
+        nextT = (nextT + drift * 0.08 + 1) % 1;
+      }
+      tr.displayT = nextT;
     }
-    this.displayT = nextT;
     this.renderTrain();
   }
 
   renderTrain() {
-    if (!this.trackPath || this.trainCars.length === 0) return;
-    const L = this.trackPath.length;
-    let s = this.displayT * L;
-    let frontDir = "e";
-    for (let i = 0; i < this.trainCars.length; i++) {
-      const car = this.trainCars[i];
-      if (i > 0) {
-        const gap =
-          (frontDir === "e" || frontDir === "w") && Number.isFinite(car.horizontalGap)
-            ? car.horizontalGap
-            : car.gap;
-        s = this.trackPath.backtrack(s, gap);
+    if (!this.trackPath || !this.trains.length) return;
+    for (const tr of this.trains) {
+      const L = this.trackPath.length;
+      let s = tr.displayT * L;
+      let frontDir = "e";
+      for (let i = 0; i < tr.cars.length; i++) {
+        const car = tr.cars[i];
+        if (i > 0) {
+          const gap =
+            (frontDir === "e" || frontDir === "w") && Number.isFinite(car.horizontalGap)
+              ? car.horizontalGap
+              : car.gap;
+          s = this.trackPath.backtrack(s, gap);
+        }
+        const p = this.trackPath.pointAt(s);
+        const dir = pickTrainDirection(p.dx, p.dy);
+        frontDir = dir;
+        car.dir = dir;
+        const key = `${car.textureKind}_${dir}`;
+        const spr = car.sprite;
+        if (spr.texture.key !== key) spr.setTexture(key, 0);
+        // Four-frame wheel rotation tied to distance travelled; held at frame 0
+        // while stopped at a station.
+        const wheelFrame = ((Math.floor(s / 3) % 4) + 4) % 4;
+        spr.setFrame(tr.stopped ? 0 : wheelFrame);
+        car.container.setPosition(p.x, p.y);
+        // Above every rail dot (900 + y) and regular building labels, but below
+        // stations that sit directly below a horizontal track (depth 1500);
+        // y-sorted among cars.
+        car.container.setDepth(1000 + p.y);
+        car.container.setVisible(true);
       }
-      const p = this.trackPath.pointAt(s);
-      const dir = pickTrainDirection(p.dx, p.dy);
-      frontDir = dir;
-      car.dir = dir;
-      const key = `${car.textureKind}_${dir}`;
-      const spr = car.sprite;
-      if (spr.texture.key !== key) spr.setTexture(key, 0);
-      // Four-frame wheel rotation tied to distance travelled; held at frame 0
-      // while stopped at a station.
-      const wheelFrame = ((Math.floor(s / 3) % 4) + 4) % 4;
-      spr.setFrame(this.stopped ? 0 : wheelFrame);
-      car.container.setPosition(p.x, p.y);
-      // Above every rail dot (900 + y) and regular building labels, but below
-      // stations that sit directly below a horizontal track (depth 1500);
-      // y-sorted among cars.
-      car.container.setDepth(1000 + p.y);
-      car.container.setVisible(true);
     }
     this.updateMailbags();
     this.positionRiders();
@@ -7671,24 +12686,26 @@ class MainScene extends Phaser.Scene {
   }
 
   // One mailbag per 5 letters being hauled (1-5 letters still shows 1 bag).
-  // Bags are split across the two green vans (max 3 per van).
+  // Bags are split across each train's two green vans (max 3 per van).
   updateMailbags() {
-    const letters = Math.max(0, Number(this.carriedLetters) || 0);
-    const wanted = letters > 0 ? Math.ceil(letters / 5) : 0;
-    const total = Math.min(6, wanted);
-    const vans = this.trainCars.filter((c) => c.kind === "van");
-    vans.forEach((van, vi) => {
-      const n = Math.min(3, vi === 0 ? Math.ceil(total / 2) : Math.floor(total / 2));
-      const offsets = n === 1 ? [0] : n === 2 ? [-5, 5] : [-5.5, 0, 5.5];
-      const { fx, fy } = TRAIN_DIR_VECTORS[van.dir] || TRAIN_DIR_VECTORS.e;
-      van.bags.forEach((bag, bi) => {
-        const show = bi < n;
-        bag.setVisible(show);
-        if (!show) return;
-        const off = offsets[bi];
-        bag.setPosition(fx * off, fy * off - 4);
+    for (const tr of this.trains) {
+      const letters = Math.max(0, Number(tr.carriedLetters) || 0);
+      const wanted = letters > 0 ? Math.ceil(letters / 5) : 0;
+      const total = Math.min(6, wanted);
+      const vans = tr.cars.filter((c) => c.kind === "van");
+      vans.forEach((van, vi) => {
+        const n = Math.min(3, vi === 0 ? Math.ceil(total / 2) : Math.floor(total / 2));
+        const offsets = n === 1 ? [0] : n === 2 ? [-5, 5] : [-5.5, 0, 5.5];
+        const { fx, fy } = TRAIN_DIR_VECTORS[van.dir] || TRAIN_DIR_VECTORS.e;
+        van.bags.forEach((bag, bi) => {
+          const show = bi < n;
+          bag.setVisible(show);
+          if (!show) return;
+          const off = offsets[bi];
+          bag.setPosition(fx * off, fy * off - 4);
+        });
       });
-    });
+    }
   }
 
   renderPeople() {
@@ -7807,6 +12824,7 @@ class MainScene extends Phaser.Scene {
         .setDepth((geom.belowTrack ? 1550 : 550) + py);
       const sprite = this.add.sprite(0, 0, "villagers", frame).setOrigin(0.5, 0.5);
       c.add(sprite);
+      this.bindVillagerClick(sprite, person);
       // Name tags are scene-level objects on the topmost layer so they're never
       // covered by station dots/labels or the train.
       const isSelf = !!me && person.id === me.id;
@@ -7851,6 +12869,7 @@ class MainScene extends Phaser.Scene {
       const row = Math.max(1, Math.min(10, Number(person.row) || 1));
       const frame = row * 8 + col;
       const sprite = this.add.sprite(0, 0, "villagers", frame).setOrigin(0.5, 0.5);
+      this.bindVillagerClick(sprite, person);
       const isSelf = !!me && person.id === me.id;
       const zoom = this.mapZoomValue();
       const label = this.add.text(0, 0, person.name || "Player", {
@@ -7910,16 +12929,34 @@ class MainScene extends Phaser.Scene {
     this.positionRiders();
   }
 
+  updatePostOfficeMailFlag() {
+    const building = this.postOfficeNode?.building;
+    if (!building) return;
+    const waiting = Math.max(0, Number(stationMail?.waiting?.[postOffice?.id ?? -1] || 0));
+    if (waiting > 0) {
+      if (!building.anims.isPlaying || building.anims.currentAnim?.key !== "post-office-flag") {
+        building.play("post-office-flag");
+      }
+    } else {
+      building.anims.stop();
+      building.setFrame(3);
+    }
+  }
+
   // Waiting letters are shown as mailbags piled in front of their origin station.
   renderMail() {
     for (const img of this.mailNodes) img.destroy();
     this.mailNodes = [];
-    if (!this.trackPath || !stations || !stations.length) return;
+    if (!this.trackPath || !stations || !stations.length) {
+      this.updatePostOfficeMailFlag();
+      return;
+    }
     const waiting = stationMail?.waiting || {};
     const mailLocations = [...stations];
     if (postOffice) mailLocations.push(postOffice);
     if (galleryLoc) mailLocations.push(galleryLoc);
     if (clubhouseLoc) mailLocations.push(clubhouseLoc);
+    if (printingShopLoc) mailLocations.push(printingShopLoc);
     for (const s of mailLocations) {
       const count = Math.max(0, Number(waiting[s.id] || 0));
       if (!count) continue;
@@ -7934,6 +12971,7 @@ class MainScene extends Phaser.Scene {
         this.mailNodes.push(bag);
       }
     }
+    this.updatePostOfficeMailFlag();
   }
 
   makeBuildingLabel(x, y, text, locationId) {
@@ -8009,8 +13047,17 @@ class MainScene extends Phaser.Scene {
     if (!target) return;
     target.setInteractive({ useHandCursor: true });
     target.on("pointerdown", (pointer) => {
-      if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal", pointer)) return;
+      if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal, #clubhousePostcardModal", pointer)) return;
       selectMapLocation(locationId);
+    });
+  }
+
+  bindVillagerClick(sprite, person) {
+    if (!sprite) return;
+    sprite.setInteractive({ useHandCursor: true });
+    sprite.on("pointerdown", (pointer) => {
+      if (isAnyModalOpen() || eventTargetIsInside("#buildingPopupLayer, #galleryPostcardModal, #clubhousePostcardModal", pointer)) return;
+      playVillagerLaugh(person?.voiceId);
     });
   }
 
@@ -8067,6 +13114,13 @@ class MainScene extends Phaser.Scene {
       this.clubhouseNode.container.destroy();
       this.clubhouseNode = null;
     }
+    if (this.printingShopNode) {
+      if (this.printingShopNode.label) this.printingShopNode.label.destroy();
+      if (this.printingShopNode.dot) this.printingShopNode.dot.destroy();
+      if (this.printingShopNode.selRing) this.printingShopNode.selRing.destroy();
+      this.printingShopNode.container.destroy();
+      this.printingShopNode = null;
+    }
     if (!stations || !stations.length || !this.trackPath) return;
 
     const geoms = new Map();
@@ -8075,12 +13129,13 @@ class MainScene extends Phaser.Scene {
     const galleryGeom = galleryLoc ? stationGeometry(this.trackPath, galleryLoc) : null;
     const idOfficeGeom = idOfficeLoc ? stationGeometry(this.trackPath, idOfficeLoc) : null;
     const clubhouseGeom = clubhouseLoc ? stationGeometry(this.trackPath, clubhouseLoc) : null;
+    const printingShopGeom = printingShopLoc ? stationGeometry(this.trackPath, printingShopLoc) : null;
     const buildingRects = stations.map((s) => {
       const g = geoms.get(s.id);
       return { x: g.bx - 24, y: g.by - 24, w: 48, h: 48 };
     });
     if (postOffice && poGeom) {
-      buildingRects.push({ x: poGeom.bx - 18, y: poGeom.by - 18, w: 36, h: 36 });
+      buildingRects.push({ x: poGeom.bx - 24, y: poGeom.by - 24, w: 48, h: 48 });
     }
     if (galleryLoc && galleryGeom) {
       buildingRects.push({ x: galleryGeom.bx - 16, y: galleryGeom.by - 16, w: 32, h: 32 });
@@ -8090,6 +13145,9 @@ class MainScene extends Phaser.Scene {
     }
     if (clubhouseLoc && clubhouseGeom) {
       buildingRects.push({ x: clubhouseGeom.bx - 16, y: clubhouseGeom.by - 16, w: 32, h: 32 });
+    }
+    if (printingShopLoc && printingShopGeom) {
+      buildingRects.push({ x: printingShopGeom.bx - 16, y: printingShopGeom.by - 16, w: 32, h: 32 });
     }
     const placedLabels = [];
 
@@ -8107,6 +13165,16 @@ class MainScene extends Phaser.Scene {
       const building = this.add
         .image(0, 0, stationTexture, frame)
         .setOrigin(0.5, 0.5);
+      const health = stationHealthPercent(s);
+      const showWear = stationUsesPlayerAppearance(s) && s.status === "active";
+      const dirt = this.add
+        .image(0, 0, "station-dirt")
+        .setOrigin(0.5, 0.5)
+        .setVisible(showWear && health < 66);
+      const cracks = this.add
+        .image(0, 0, "station-cracks")
+        .setOrigin(0.5, 0.5)
+        .setVisible(showWear && health < 33);
       const clock = this.add
         .image(0, 0, "station-clock-hands")
         .setOrigin(0.5, 0.5)
@@ -8135,22 +13203,22 @@ class MainScene extends Phaser.Scene {
       this.placeStationLabel(label, geom, placedLabels, buildingRects);
 
       const fireSprites = [];
-      if (s.burning) {
-        const flames = [
-          { x: -12, y: 4, scale: 0.85, frame: 0 },
-          { x: 0, y: -3, scale: 1.0, frame: 21 },
-          { x: 12, y: 4, scale: 0.85, frame: 42 },
-        ];
-        for (const f of flames) {
-          const flame = this.add
-            .sprite(f.x, f.y, "station-fire", f.frame)
-            .setOrigin(0.5, 1)
-            .setScale(f.scale);
-          flame.play({ key: "station-burn", startFrame: f.frame });
-          fireSprites.push(flame);
-        }
+      const fireVisible = !!s.burning || (showWear && health <= 0);
+      const flames = [
+        { x: -12, y: 4, scale: 0.85, frame: 0 },
+        { x: 0, y: -3, scale: 1.0, frame: 21 },
+        { x: 12, y: 4, scale: 0.85, frame: 42 },
+      ];
+      for (const f of flames) {
+        const flame = this.add
+          .sprite(f.x, f.y, "station-fire", f.frame)
+          .setOrigin(0.5, 1)
+          .setScale(f.scale)
+          .setVisible(fireVisible);
+        flame.play({ key: "station-burn", startFrame: f.frame });
+        fireSprites.push(flame);
       }
-      const children = [building, clock, ...fireSprites];
+      const children = [building, dirt, cracks, clock, ...fireSprites];
       const dustTweens = [];
       if (s.status === "building") {
         // Several dust particles puff outward in different directions while the
@@ -8194,6 +13262,9 @@ class MainScene extends Phaser.Scene {
       this.stationNodes.set(s.id, {
         container: c,
         building,
+        dirt,
+        cracks,
+        fireSprites,
         clock,
         dot,
         selRing,
@@ -8208,7 +13279,7 @@ class MainScene extends Phaser.Scene {
     if (postOffice && poGeom) {
       const { nx, ny, bx, by, belowTrack } = poGeom;
       const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
-      const building = this.add.image(0, 0, "post-office").setOrigin(0.5, 0.5);
+      const building = this.add.sprite(0, 0, "post-office", 3).setOrigin(0.5, 0.5);
       const { dot, selRing } = this.createLocationDot(
         postOffice.id,
         bx,
@@ -8218,7 +13289,7 @@ class MainScene extends Phaser.Scene {
         "dot-postoffice",
         "dot-ring-10"
       );
-      const selBox = this.add.rectangle(0, 0, 39, 39);
+      const selBox = this.add.rectangle(0, 0, 51, 51);
       selBox.setStrokeStyle(2, 0xff004d);
       selBox.setVisible(false);
       const label = this.makeBuildingLabel(bx, by, postOffice.name || "Post Office", postOffice.id);
@@ -8314,9 +13385,32 @@ class MainScene extends Phaser.Scene {
       c.add([building, selBox]);
       this.clubhouseNode = { container: c, building, label, dot, selRing, selBox, location: clubhouseLoc };
     }
+    if (printingShopLoc && printingShopGeom) {
+      const { nx, ny, bx, by, belowTrack } = printingShopGeom;
+      const c = this.add.container(bx, by).setDepth(belowTrack ? 1500 : 500);
+      const building = this.add.image(0, 0, "printing-shop").setOrigin(0.5, 0.5);
+      const { dot, selRing } = this.createLocationDot(
+        printingShopLoc.id,
+        bx,
+        by,
+        Math.round(-nx * 32),
+        Math.round(-ny * 32),
+        "dot-printingshop",
+        "dot-ring-10"
+      );
+      const selBox = this.add.rectangle(0, 0, 35, 35);
+      selBox.setStrokeStyle(2, 0xff004d);
+      selBox.setVisible(false);
+      const label = this.makeBuildingLabel(bx, by, printingShopLoc.name || "Printing Shop", printingShopLoc.id);
+      this.placeStationLabel(label, printingShopGeom, placedLabels, buildingRects);
+      this.bindLocationClick(building, printingShopLoc.id);
+      c.add([building, selBox]);
+      this.printingShopNode = { container: c, building, label, dot, selRing, selBox, location: printingShopLoc };
+    }
 
     this.stationLabelRects = placedLabels.slice();
     if (this.peopleNodes.length > 0) this.relayoutPlayerLabels();
+    this.updatePostOfficeMailFlag();
   }
 
   placeStationLabel(label, geom, placedLabels, buildingRects) {
@@ -8465,10 +13559,20 @@ class MainScene extends Phaser.Scene {
     const now = gameNow();
     for (const node of this.stationNodes.values()) {
       const s = node.station;
-      if (!s || s.status !== "building") continue;
-      const frame = stationBuildingFrame(s, now);
-      node.building.setFrame(frame);
-      node.clock?.setVisible(frame === 3);
+      if (!s) continue;
+      if (s.status === "building") {
+        const frame = stationBuildingFrame(s, now);
+        node.building.setFrame(frame);
+        node.clock?.setVisible(frame === 3);
+      }
+      const showWear = stationUsesPlayerAppearance(s) && s.status === "active";
+      const health = stationHealthPercent(s, now);
+      node.dirt?.setVisible(showWear && health < 66);
+      node.cracks?.setVisible(showWear && health < 33);
+      const fireVisible = !!s.burning || (showWear && health <= 0);
+      if (node.fireSprites) {
+        for (const flame of node.fireSprites) flame.setVisible(fireVisible);
+      }
     }
   }
 
@@ -8491,6 +13595,9 @@ class MainScene extends Phaser.Scene {
     } else if (this.clubhouseNode?.location?.id === locationId) {
       container = this.clubhouseNode.container;
       building = this.clubhouseNode.building;
+    } else if (this.printingShopNode?.location?.id === locationId) {
+      container = this.printingShopNode.container;
+      building = this.printingShopNode.building;
     }
     const cam = this.cameras?.main;
     if (!container || !building || !cam) return null;
@@ -8532,6 +13639,11 @@ class MainScene extends Phaser.Scene {
       const selected = this.clubhouseNode.location?.id === stationId;
       this.clubhouseNode.selBox?.setVisible(selected);
       this.clubhouseNode.selRing?.setVisible(selected);
+    }
+    if (this.printingShopNode) {
+      const selected = this.printingShopNode.location?.id === stationId;
+      this.printingShopNode.selBox?.setVisible(selected);
+      this.printingShopNode.selRing?.setVisible(selected);
     }
   }
 }
@@ -8696,6 +13808,9 @@ function startPhaser() {
     pixelArt: true,
     antialias: false,
     roundPixels: true,
+    input: {
+      activePointers: 3,
+    },
     scene: [MainScene],
     scale: {
       mode: Phaser.Scale.RESIZE,
@@ -8728,15 +13843,16 @@ function startPhaser() {
         get gallery() { return galleryLoc; },
         get idOffice() { return idOfficeLoc; },
         get clubhouse() { return clubhouseLoc; },
+        get printingShop() { return printingShopLoc; },
         get clubhouseState() { return clubhouseState; },
         get devEnabled() { return devEnabled; },
         get cassette() {
           return {
             status: cassetteStatus,
             cassetteId: cassetteCurrentId,
-            cassetteName: currentCassette().name,
+            cassetteName: currentCassette()?.name || "",
             trackIndex: cassetteTrackIndex,
-            track: currentCassetteTrack().src,
+            track: currentCassetteTrack()?.src || "",
             time: cassetteAudio && Number.isFinite(cassetteAudio.currentTime) ? cassetteAudio.currentTime : 0,
           };
         },
@@ -8746,7 +13862,7 @@ function startPhaser() {
       syncSceneStations();
       syncScenePeople();
       syncSceneMail();
-      updateTrainFromServer(trainState);
+      updateTrainFromServer(trainStates);
       clearInterval(iv);
     }
   }, 50);
@@ -9011,7 +14127,7 @@ function finishMgShift() {
     overlay.setAttribute("aria-hidden", "false");
   }
   playMgSound(MG_TASK_COMPLETE_SOUND, 0.85);
-  socket.emit("minigame:shift-complete");
+  socketEmitWithErrorTarget("exchangeMsg", "minigame:shift-complete");
   setMsg($("exchangeMsg"), `SHIFT COMPLETE! You earned ${mgRpEarnedTotal} RP and 1 crystal.`, "ok");
 }
 
@@ -9153,7 +14269,7 @@ async function resolveMatches() {
     // Each blue crystal in a 3+ line explodes, clearing every adjacent tile.
     if (explodedBlue.length > 0) {
       playMgSound(MG_SPARKLE_SOUND, 0.8);
-      if (explodedBlue.length >= 3) socket.emit("minigame:crystal-reward");
+      if (explodedBlue.length >= 3) socketEmitWithErrorTarget("exchangeMsg", "minigame:crystal-reward");
       for (const { r, c } of explodedBlue) {
         for (let dr = -1; dr <= 1; dr++) {
           for (let dc = -1; dc <= 1; dc++) {
@@ -9179,7 +14295,7 @@ async function resolveMatches() {
     const rpGain = Math.max(1, Math.floor((base - 2) * cfg.rpPerMatch + (combo > 1 ? cfg.bonusPerExtra : 0)));
     mgRpEarnedTotal += rpGain;
     // credit server (small increments)
-    socket.emit("minigame:reward", { rpEarned: rpGain });
+    socketEmitWithErrorTarget("exchangeMsg", "minigame:reward", { rpEarned: rpGain });
     updateMgHud();
 
     // animate pop / blue crystal explosion sheet

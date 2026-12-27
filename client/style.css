@@ -226,7 +226,51 @@ body {
   border-radius: 0;
   overflow: hidden;
 }
-#game-container canvas { display: block; margin: 0; }
+#game-container canvas { display: block; margin: 0; cursor: grab; touch-action: none; }
+#game-container.map-panning canvas { cursor: grabbing !important; }
+.map-home-btn {
+  position: fixed;
+  top: 18px;
+  left: 18px;
+  z-index: 45;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--p-white);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 var(--p-dk-brown);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.95);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease, background-color 0.12s ease, visibility 0s linear 0.18s;
+}
+.map-home-btn.visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+  transition: opacity 0.18s ease, transform 0.18s ease, background-color 0.12s ease, visibility 0s;
+}
+.map-home-btn:hover,
+.map-home-btn:focus-visible {
+  background: var(--p-peach);
+  outline: none;
+  border-color: var(--p-rust);
+}
+.map-home-btn:active { transform: translateY(1px) scale(0.98); }
+.map-home-btn img {
+  width: 24px;
+  height: 24px;
+  display: block;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
 .hint {
   padding: 6px 10px;
   font-size: 12px;
@@ -425,6 +469,31 @@ body {
 .shape-option-preview.mode-stroke { background: transparent; }
 .shape-option-preview.mode-fill { border-color: transparent; background: var(--shape-fg); }
 .shape-option-preview.mode-both { border-color: var(--shape-fg); background: var(--shape-bg); }
+.shape-option-preview.spray-rate-preview {
+  width: 30px;
+  height: 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.text-option-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 14px;
+  flex: none;
+  font-family: 'Astonpoliz', sans-serif;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--shape-fg);
+}
+.text-option-preview.text-mode-hard {
+  font-family: monospace;
+  font-weight: 700;
+  text-rendering: optimizeSpeed;
+}
 .erase-grade-edit-btn {
   display: inline-flex;
   align-items: center;
@@ -611,8 +680,13 @@ body {
   overflow: hidden;
   border: 1px solid var(--p-lt-gray);
   background-color: var(--p-white);
-  background-image: url('/assets/postcard-postage-side.png');
+  background-image: url('/assets/postcard-alpha-postage-side.png');
   transform: rotateY(180deg);
+}
+.mail-card-clickable[data-paper="biz"] .mail-card-postage,
+.mail-card-postage[data-paper="biz"] {
+  background-image: url('/assets/postcard-biz-postage-side.png');
+  background-color: #ffccaa;
 }
 .mail-modal-image {
   display: block;
@@ -627,7 +701,7 @@ body {
 .mail-card-postage .pocket-card-from {
   font-size: clamp(8px, 2.6cqw, 12px);
 }
-.mail-card-postage .mail-grade-imprint { left: 5%; top: 52%; font-size: 7.5cqw; }
+.mail-card-postage .mail-grade-imprint { left: 5%; top: 73%; font-size: 7.5cqw; }
 .recycle-art-overlay {
   position: absolute;
   inset: 0;
@@ -752,7 +826,7 @@ body {
   z-index: 6;
   display: block;
   pointer-events: none;
-  background-image: url('/assets/explosion-sheet.png');
+  background-image: url('/assets/mg-crystal-explosion-sheet.png');
   background-repeat: no-repeat;
   background-size: 600% 100%;
   background-position: 0% 50%;
@@ -842,6 +916,37 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   will-change: transform;
 }
 .postcard-3d.dragging { transition: none; }
+/* Postcard paper layouts (alpha / biz) */
+[data-paper="alpha"] {
+  --paper-to-left: 32.77%;
+  --paper-to-top: 56.8%;
+  --paper-to-width: 41.22%;
+  --paper-to-height: 10.68%;
+  --paper-from-left: 32.77%;
+  --paper-from-top: 40.78%;
+  --paper-from-width: 40.88%;
+  --paper-from-height: 9%;
+}
+[data-paper="biz"] {
+  --paper-to-left: 41.216%;
+  --paper-to-top: 61.165%;
+  --paper-to-width: 32.432%;
+  --paper-to-height: 10.68%;
+  --paper-from-left: 41.216%;
+  --paper-from-top: 41.748%;
+  --paper-from-width: 32.432%;
+  --paper-from-height: 9%;
+}
+[data-paper="dummy"] {
+  --paper-to-left: 55.74%;
+  --paper-to-top: 63%;
+  --paper-to-width: 32.43%;
+  --paper-to-height: 10%;
+  --paper-from-left: 55.74%;
+  --paper-from-top: 45%;
+  --paper-from-width: 32.43%;
+  --paper-from-height: 9%;
+}
 .postcard-face {
   position: absolute;
   inset: 0;
@@ -855,12 +960,27 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   pointer-events: none;
 }
 .postcard-front {
-  background-image: url('/assets/postcard-art-side.png');
+  background-image: url('/assets/postcard-alpha-art-side.png');
   transform: rotateY(0deg);
 }
+.postcard-3d[data-paper="biz"] .postcard-front {
+  background-image: url('/assets/postcard-biz-art-side.png');
+}
 .postcard-back {
-  background-image: url('/assets/postcard-postage-side.png');
+  background-image: url('/assets/postcard-alpha-postage-side.png');
   transform: rotateY(180deg);
+}
+.postcard-3d[data-paper="biz"] .postcard-back {
+  background-image: url('/assets/postcard-biz-postage-side.png');
+}
+.postcard-3d[data-paper="dummy"] .postcard-front {
+  background-image: url('/assets/postcard-dummy-art-side.png');
+}
+.postcard-3d[data-paper="dummy"] .postcard-back {
+  background-image: url('/assets/postcard-dummy-postage-side.png');
+}
+.postcard-3d[data-paper="biz"] .postcard-canvas-wrap {
+  visibility: visible;
 }
 .postcard-canvas-wrap {
   position: absolute;
@@ -892,12 +1012,96 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   align-items: center;
   justify-content: center;
 }
+.postcard-3d[data-paper="biz"] .postcard-stamp-slot {
+  display: none;
+}
+.biz-postage-slots {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+[data-paper="biz"] .biz-postage-slots {
+  display: block;
+}
+.biz-postage-slot {
+  position: absolute;
+  top: 9.2233%;
+  width: 15.5405%;
+  height: 22.3301%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  font: inherit;
+  color: inherit;
+  pointer-events: none;
+}
+.biz-postage-slot[data-biz-slot="0"] { left: 7.0946%; }
+.biz-postage-slot[data-biz-slot="1"] { left: 24.6622%; }
+.biz-postage-slot[data-biz-slot="2"] { left: 42.2297%; }
+.biz-postage-slot[data-biz-slot="3"] { left: 59.7973%; }
+.biz-postage-slot[data-biz-slot="4"] {
+  left: 77.703%;
+  top: 9.709%;
+  width: 14.865%;
+  height: 21.359%;
+}
+button.biz-postage-slot {
+  pointer-events: none;
+  cursor: default;
+}
+.postcard-3d.flipped button.biz-postage-slot {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.postcard-3d.flipped button.biz-postage-slot:hover {
+  filter: brightness(1.04);
+}
+.biz-postage-slot .stamp {
+  width: auto;
+  height: 100%;
+}
+.biz-postage-slot .stamp .stamp-art {
+  top: 20.146%;
+}
+.biz-postage-slot .stamp-slot-empty {
+  font-size: 18px;
+}
+.biz-postage-slot[data-biz-slot="4"] .biz-slot-plus-tiny {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 800;
+  color: var(--p-dk-gray);
+  pointer-events: none;
+}
+.postcard-3d.flipped button.biz-postage-slot[data-biz-slot="4"]:hover .biz-slot-plus-tiny,
+.postcard-3d.flipped button.biz-postage-slot[data-biz-slot="4"]:focus-visible .biz-slot-plus-tiny {
+  color: var(--p-red);
+}
+.postcard-3d.flipped button.biz-postage-slot:hover .stamp-slot-empty,
+.postcard-3d.flipped button.biz-postage-slot:focus-visible .stamp-slot-empty {
+  color: var(--p-red);
+}
+.postcard-3d[data-paper="biz"] .pocket-card-stamp-slot,
+.pocket-image-wrap[data-paper="biz"] .pocket-card-stamp-slot,
+.pocket-card-postage[data-paper="biz"] .pocket-card-stamp-slot,
+.mail-card-postage[data-paper="biz"] .pocket-card-stamp-slot,
+[data-paper="biz"] .pocket-card-stamp-slot {
+  display: none;
+}
 .postcard-select {
   position: absolute;
-  left: 49.324%;
-  top: 37.864%;
-  width: 41%;
-  height: 10.68%;
+  left: var(--paper-to-left, 32.77%);
+  top: var(--paper-to-top, 56.8%);
+  width: var(--paper-to-width, 41.22%);
+  height: var(--paper-to-height, 10.68%);
   background: transparent;
   border: none;
   outline: none;
@@ -915,10 +1119,10 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .postcard-from {
   position: absolute;
-  left: 49.324%;
-  top: 73.3%;
-  width: 41%;
-  height: 9%;
+  left: var(--paper-from-left, 32.77%);
+  top: var(--paper-from-top, 40.78%);
+  width: var(--paper-from-width, 40.88%);
+  height: var(--paper-from-height, 9%);
   display: flex;
   align-items: center;
   font-size: 12px;
@@ -1045,10 +1249,11 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 }
 .stamp .stamp-art {
   position: absolute;
-  left: 17.708%;
+  left: 50%;
   top: 11.65%;
   width: 64.583%;
   height: 60.194%;
+  transform: translateX(-50%);
   object-fit: fill;
   image-rendering: pixelated;
   z-index: 2;
@@ -1310,7 +1515,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   pointer-events: none;
 }
 .gallery-postcard-postage {
-  background-image: url('/assets/postcard-postage-side.png');
+  background-image: url('/assets/postcard-alpha-postage-side.png');
   transform: rotateY(180deg);
 }
 .gallery-postcard-postage .pocket-card-to,
@@ -1627,7 +1832,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   right: 0;
   width: 185%;
   aspect-ratio: 296 / 206;
-  background: url('/assets/postcard-postage-side.png') center / 100% 100% no-repeat;
+  background: url('/assets/postcard-alpha-postage-side.png') center / 100% 100% no-repeat;
   image-rendering: pixelated;
 }
 .postcard-stamp-slot.stamp-lift-slot {
@@ -1639,7 +1844,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   pointer-events: none;
 }
 .stamp-lift-stack { position: relative; }
-.stamp-lift-remnant { opacity: 0; }
 .stamp-lift-peel {
   position: absolute;
   inset: 0;
@@ -1657,18 +1861,11 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .stamp-lift-stage.peeling .stamp-lift-peel {
   animation: stamp-lift-peel-up 0.9s cubic-bezier(0.42, 0, 0.3, 1) forwards;
 }
-.stamp-lift-stage.peeling .stamp-lift-remnant {
-  animation: stamp-lift-remnant-in 0.25s ease-out 0.5s forwards;
-}
 @keyframes stamp-lift-peel-up {
   0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
   12% { transform: translate(3px, -3%) rotate(1.5deg); opacity: 1; }
   55% { transform: translate(10px, -58%) rotate(-4deg); opacity: 1; }
   100% { transform: translate(16px, -95%) rotate(-10deg); opacity: 0.9; }
-}
-@keyframes stamp-lift-remnant-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 /* Art Gallery */
@@ -1832,11 +2029,14 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .pocket-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  grid-auto-rows: 1fr;
+  align-items: stretch;
   gap: 10px 8px;
   margin: 10px 0;
 }
 .pocket-slot {
   min-width: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1844,6 +2044,13 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   background: var(--p-white);
   border: 2px solid var(--line);
   border-radius: 8px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pocket-slot,
+.pocket-slot * {
+  user-select: none;
+  -webkit-user-select: none;
 }
 .pocket-slot.empty {
   min-height: 64px;
@@ -1852,6 +2059,24 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   background: var(--p-peach);
   border-style: dashed;
   color: var(--ink-soft);
+}
+.pocket-slot-filler {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 14px;
+  padding: 3px 0 1px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: 0.5px;
+  text-align: center;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
 }
 .pocket-image-wrap {
   position: relative;
@@ -1888,8 +2113,18 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   background: #fff1e8;
 }
 .pocket-card-postage {
-  background-image: url('/assets/postcard-postage-side.png');
+  background-image: url('/assets/postcard-alpha-postage-side.png');
   transform: rotateY(180deg);
+}
+.pocket-image-wrap[data-paper="biz"] .pocket-card-postage,
+.pocket-card-postage[data-paper="biz"] {
+  background-image: url('/assets/postcard-biz-postage-side.png');
+  background-color: #ffccaa;
+}
+.pocket-image-wrap[data-paper="dummy"] .pocket-card-postage,
+.pocket-card-postage[data-paper="dummy"] {
+  background-image: url('/assets/postcard-dummy-postage-side.png');
+  background-color: #f3ef7d;
 }
 .pocket-postcard-img {
   display: block;
@@ -1914,9 +2149,9 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .pocket-card-to,
 .pocket-card-from {
   position: absolute;
-  left: 49.324%;
-  width: 41%;
-  height: 10%;
+  left: var(--paper-from-left, 32.77%);
+  width: var(--paper-from-width, 40.88%);
+  height: var(--paper-from-height, 9%);
   display: flex;
   align-items: center;
   font-size: 6px;
@@ -1928,8 +2163,15 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   text-overflow: ellipsis;
   pointer-events: none;
 }
-.pocket-card-to { top: 37.864%; height: 10.68%; }
-.pocket-card-from { top: 73.3%; height: 9%; }
+.pocket-card-to {
+  left: var(--paper-to-left, 32.77%);
+  top: var(--paper-to-top, 56.8%);
+  width: var(--paper-to-width, 41.22%);
+  height: var(--paper-to-height, 10.68%);
+}
+.pocket-card-from {
+  top: var(--paper-from-top, 40.78%);
+}
 .pocket-from {
   font-size: 11px;
   font-weight: 800;
@@ -2039,6 +2281,45 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   padding: 5px 4px;
   font-size: 10px;
 }
+.pocket-item-art-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff1e8;
+  border: 1px solid var(--p-lt-gray);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.pocket-cassette-img {
+  width: 78%;
+  height: 78%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.pocket-catalog-art {
+  width: 72%;
+  height: 72%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: transparent;
+  pointer-events: none;
+}
+.pocket-item-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pocket-item-meta {
+  font-size: 10px;
+  color: var(--ink-soft);
+  text-align: center;
+}
 .stamp.cancelled .stamp-art {
   opacity: 0.55;
 }
@@ -2093,6 +2374,23 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   width: calc(66.6667% - 10px);
   height: auto;
 }
+/* The lifted stamp copy keeps only the cancellation ink inside stamp.png. */
+.stamp-cancel-mark .stamp-cancel-keep {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  -webkit-mask-image: url('/assets/stamp.png');
+  mask-image: url('/assets/stamp.png');
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
 
 /* Permanent stamp stack on the postcard postage side */
 .postcard-stamp-slot .stamp-stack,
@@ -2122,19 +2420,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   justify-content: center;
 }
 
-/* Lifted cancelled stamps: cancellation lines are canvas-masked to stamp pixels */
-.stamp-cancelled-lines {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  z-index: 5;
-  pointer-events: none;
-  image-rendering: pixelated;
-  opacity: 0.6;
-  mix-blend-mode: multiply;
-}
 .cancelled-stamp-card { cursor: default; }
 
 /* Postcard sent transition + mailbox closing animation */
@@ -2169,7 +2454,6 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .postcard-editor.editor-fullscreen #postcardBuySection,
 .postcard-editor.editor-fullscreen #postcardOutOfStock,
 .postcard-editor.editor-fullscreen .postcard-editor-top,
-.postcard-editor.editor-fullscreen .postcard-controls,
 .postcard-editor.editor-fullscreen .postcard-hint,
 .postcard-editor.editor-fullscreen .send-row,
 .postcard-editor.editor-fullscreen #letterMsg {
@@ -2202,11 +2486,31 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   max-width: none;
   min-height: 120px;
   margin: 4px 0 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
+  gap: 12px;
+}
+.postcard-editor.editor-fullscreen .postcard-controls,
+.postcard-editor.editor-fullscreen .spin-controls {
+  display: contents;
+}
+.postcard-editor.editor-fullscreen #btnSpinArt {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+  white-space: nowrap;
+}
+.postcard-editor.editor-fullscreen #btnSpinPostage {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: start;
+  white-space: nowrap;
 }
 .postcard-editor.editor-fullscreen .postcard-3d {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
   flex: 0 0 auto;
   width: var(--fullscreen-stage-w, min(100%, 592px));
   height: var(--fullscreen-stage-h, auto);
@@ -2319,8 +2623,68 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   color: var(--p-dk-blue);
   letter-spacing: 0.02em;
 }
-.postcard-grade-imprint { left: 5%; top: 52%; }
-.pocket-grade-imprint { left: 4%; top: 50%; font-size: 10.5cqw; }
+.postcard-grade-imprint { left: 5%; top: 73%; }
+.pocket-grade-imprint { left: 4%; top: 72%; font-size: 10.5cqw; }
+.mailorder-error-imprint {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 5%;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18em;
+  padding: 0.34em 0.5em;
+  border: 0.13em solid var(--p-red);
+  border-radius: 0.2em;
+  background: rgba(255, 241, 232, 0.92);
+  color: var(--p-red);
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 8px;
+  font-size: 3.5cqw;
+  font-weight: 800;
+  line-height: 1.18;
+  text-align: center;
+  letter-spacing: 0;
+  text-shadow: none;
+  transform: rotate(-2deg);
+  transform-origin: center;
+  pointer-events: none;
+  white-space: normal;
+  image-rendering: pixelated;
+}
+.mailorder-error-msg {
+  display: block;
+  font-family: Arial, Helvetica, sans-serif;
+  font-weight: 800;
+}
+.mailorder-error-ratio {
+  display: block;
+  font-family: 'Dope Fortune', 'Astonpoliz', sans-serif;
+  font-size: 1.45em;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--p-red);
+}
+.mailorder-error-imprint.rts-error-imprint {
+  border-style: double;
+  border-width: 0.3em;
+  background: rgba(255, 241, 232, 0.96);
+  transform: rotate(-3deg);
+}
+.rts-error-msg {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 1.12em;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.rts-error-sub {
+  font-size: 1.02em;
+  letter-spacing: 0.08em;
+}
 
 /* ID Office */
 .id-appearance-preview-row {
@@ -2393,6 +2757,21 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   outline-offset: 1px;
   box-shadow: 0 0 0 2px var(--p-dk-brown), inset 0 0 0 1px var(--p-white);
 }
+.id-voice-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 12px;
+}
+.id-voice-btn {
+  min-height: 32px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+.id-voice-btn.active {
+  outline: 2px solid var(--p-yellow);
+  outline-offset: 1px;
+}
 .id-name-row {
   display: flex;
   align-items: center;
@@ -2454,8 +2833,8 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
 .po-sell-empty { grid-column: 1 / -1; font-weight: 700; color: var(--ink-soft); }
 
 /* Confirmation / warning modal copy */
-.regrade-confirm-card, .id-rename-warn-card, .erase-grade-card { width: min(460px, 100%); }
-.regrade-confirm-text, .id-rename-warn-text, .erase-grade-text {
+.regrade-confirm-card, .id-rename-warn-card, .erase-grade-card, .editor-conflict-card { width: min(460px, 100%); }
+.regrade-confirm-text, .id-rename-warn-text, .erase-grade-text, .editor-conflict-text {
   font-size: 14px;
   line-height: 1.5;
   font-weight: 700;
@@ -2563,14 +2942,13 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   text-align: center;
 }
 .design-cut-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 24px;
-  flex-wrap: wrap;
+  display: grid;
+  place-items: center;
 }
 .cut-card-stage {
+  grid-area: 1 / 1;
   position: relative;
+  z-index: 2;
   width: min(360px, 66vw);
   aspect-ratio: 296 / 206;
   flex: none;
@@ -2593,13 +2971,19 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   height: 40px;
   margin-left: -20px;
   margin-top: -20px;
+  background-image: url('/assets/scissors-sheet.png');
+  background-repeat: no-repeat;
+  background-size: 200% 100%;
+  background-position: 0% 0%;
   image-rendering: pixelated;
   pointer-events: none;
   z-index: 5;
   transform-origin: center;
 }
 .cut-stamp-destination {
-  flex: none;
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 1;
   width: 150px;
   display: flex;
   align-items: center;
@@ -2609,50 +2993,40 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   position: relative;
   width: 120px;
   aspect-ratio: 192 / 206;
-  opacity: 0;
-  transform: scale(0.75);
-  transition: opacity 0.25s ease, transform 0.25s ease;
 }
-.cut-stamp-wrap.visible { opacity: 1; transform: scale(1); }
 .cut-stamp-backing {
   display: block;
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
+  opacity: 0;
+  transform: scale(0.75);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.cut-stamp-wrap.visible .cut-stamp-backing {
+  opacity: 1;
+  transform: scale(1);
 }
 .cut-stamp-art-slot {
   position: absolute;
-  left: 17.708%;
+  left: 50%;
   top: 11.65%;
   width: 64.583%;
   height: 60.194%;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   justify-content: center;
 }
-.cut-stamp-art-slot img {
-  display: none;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  image-rendering: pixelated;
-}
-.cut-stamp-art-slot img.visible { display: block; }
-.cut-flight-piece {
-  position: fixed;
-  z-index: 7005;
-  overflow: hidden;
-  pointer-events: none;
-  border: 1px solid var(--p-dk-brown);
-  background: var(--p-white);
-  transform-origin: top left;
-}
-.cut-flight-piece img {
+#cutStampArtSlot .cut-keep-affixed {
+  position: absolute;
+  inset: auto;
   display: block;
-  width: 100%;
-  height: 100%;
+  max-width: none;
+  max-height: none;
   object-fit: fill;
   image-rendering: pixelated;
+  pointer-events: none;
 }
 .design-cut-msg.error { color: var(--p-rust); }
 .design-cut-msg {
@@ -3080,6 +3454,13 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border: 2px solid var(--p-dk-brown);
   border-radius: 8px;
   box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 rgba(41, 24, 20, 0.28);
+  cursor: pointer;
+}
+.clubhouse-post-card:hover,
+.clubhouse-post-card:focus-visible {
+  border-color: var(--p-rust);
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 3px 0 var(--p-dk-brown);
+  outline: none;
 }
 .clubhouse-post-expiry {
   font-size: 10px;
@@ -3156,10 +3537,35 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   font-family: inherit;
   font-weight: 800;
   text-align: left;
-  cursor: pointer;
   box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 rgba(41, 24, 20, 0.28);
 }
 .cassette-card:hover { background: var(--p-peach); }
+.cassette-card-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cassette-card-select:focus-visible {
+  outline: 2px solid var(--p-yellow);
+  outline-offset: 1px;
+}
+.cassette-card-pocket-btn {
+  flex: none;
+  align-self: center;
+  min-height: 28px;
+  padding: 0 2px;
+  border-width: 8px 12px;
+  font-size: 10px;
+}
 .cassette-card.active {
   border-color: var(--p-yellow);
   background: var(--p-pale-yellow);
@@ -3173,6 +3579,7 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   image-rendering: pixelated;
 }
 .cassette-card-info {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3358,6 +3765,10 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   border-radius: 8px;
   box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 var(--p-dk-brown);
 }
+#designSaleHandshake .handshake-stage {
+  width: 280px;
+  height: 330px;
+}
 .handshake-hands {
   position: absolute;
   left: 50%;
@@ -3366,8 +3777,31 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   height: 64px;
   margin-left: -32px;
   margin-top: -32px;
+  z-index: 3;
   will-change: transform;
 }
+#designSaleHandshake .handshake-hands { top: 78%; }
+.design-sale-stamp-burst {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  z-index: 1;
+  width: 240px;
+  height: 240px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+.design-sale-stamp-wrap {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  z-index: 2;
+  width: 128px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.design-sale-stamp-wrap .stamp { width: 100%; }
 .handshake-hand {
   position: absolute;
   left: 0;
@@ -3378,18 +3812,19 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   pointer-events: none;
   user-select: none;
   will-change: transform, opacity;
+  z-index: 1;
 }
-.handshake-hand.front { z-index: 2; }
+.handshake-hand.front { z-index: 0; }
 .handshake-papers {
   position: absolute;
   inset: 0;
-  z-index: 3;
+  z-index: 4;
   pointer-events: none;
 }
 .handshake-paper {
   position: absolute;
-  left: 50%;
-  top: 62%;
+  left: 0;
+  top: 0;
   width: 32px;
   height: 32px;
   margin-left: -16px;
@@ -3503,4 +3938,1015 @@ code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-si
   .cassette-list { grid-template-columns: 1fr; }
   .clubhouse-post-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
   .clubhouse-posts { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+}
+
+.station-owner-reminder {
+  display: inline-block;
+  margin-top: 4px;
+  font-weight: 700;
+  color: var(--p-dk-green);
+}
+
+.station-health-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+.station-health-pct {
+  min-width: 36px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+}
+.station-health-bar {
+  display: inline-flex;
+  align-items: stretch;
+  width: 96px;
+  height: 12px;
+  padding: 1px;
+  background: var(--p-dk-brown);
+  border: 1px solid var(--p-dk-brown);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.station-health-fill {
+  display: block;
+  min-width: 0;
+  height: 100%;
+  background: var(--p-green);
+  border-right: 1px solid var(--p-dk-brown);
+}
+.station-health-fill.neglected { background: var(--p-orange); }
+.station-health-fill.critical { background: var(--p-red); }
+
+.station-display-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  gap: 10px;
+  margin: 8px 0 10px;
+  padding: 8px;
+  background: var(--p-white);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 64px;
+}
+.station-display-empty {
+  grid-column: 1 / -1;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+.station-display-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px;
+  background: var(--p-peach);
+  border: 2px solid var(--line);
+  border-radius: 8px;
+}
+.station-display-item .stamp-card,
+.station-display-item .stamp {
+  width: 100%;
+}
+.station-display-postcard {
+  width: 100%;
+}
+.station-display-artist {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.station-display-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+}
+.station-display-actions .btn {
+  padding: 3px 6px;
+  font-size: 11px;
+  min-width: 0;
+}
+.station-display-owner-controls {
+  margin: 8px 0;
+  padding: 8px;
+  background: var(--p-white);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.station-display-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.station-display-add-row select {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 2px solid var(--line);
+  border-radius: 6px;
+  background: var(--p-white);
+  color: var(--ink);
+  font-family: inherit;
+}
+
+.station-display-picker-grid {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+.station-display-pick-postcard {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  outline: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.station-display-pick-postcard:hover,
+.station-display-pick-postcard:focus-visible {
+  background: var(--p-peach);
+}
+.station-display-pick-postcard-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 296 / 206;
+  object-fit: contain;
+  background: var(--p-white);
+  border: 1px solid var(--p-lt-gray);
+  border-radius: 4px;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.station-display-pick-caption {
+  width: 100%;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trash-bin-btn {
+  padding: 4px 8px;
+  line-height: 0;
+}
+.trash-bin-icon {
+  display: block;
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+/* Stamp collector books, catalog, cassette credits */
+.cassette-track-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cassette-track-credits {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.collector-books-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.collector-book-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  background: var(--p-white);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan);
+}
+.collector-book-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.collector-book-card-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+  overflow-wrap: anywhere;
+}
+.collector-book-card-progress {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.collector-books-empty { font-size: 13px; font-weight: 700; color: var(--ink-soft); }
+
+.collector-book-panel {
+  display: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--p-white);
+  background-image: linear-gradient(rgba(255, 241, 232, 0.78), rgba(255, 241, 232, 0.78)), url('/assets/ui/parchment.png');
+  background-size: auto, 256px 256px;
+  background-repeat: repeat;
+  border: 20px solid transparent;
+  border-image-source: url('/assets/ui/panel-gold-border.png');
+  border-image-slice: 20;
+  border-image-width: 20px;
+  border-image-outset: 0;
+  border-image-repeat: repeat;
+  border-radius: 0;
+  box-shadow: none;
+  image-rendering: pixelated;
+  pointer-events: auto;
+}
+.layout.book-open {
+  /* Three 1fr columns with a 7px gap keep the controls panel at its exact pre-book size. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 7px;
+}
+.layout.book-open .collector-book-panel { display: flex; }
+.collector-book-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--p-peach);
+  border-bottom: 2px solid var(--line);
+}
+.collector-book-panel-header .section-title { margin: 0; }
+.collector-book-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+.collector-book-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px;
+}
+.collector-book-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 5px 4px 4px;
+  background: var(--p-white);
+  border: 2px dashed var(--p-tan);
+  border-radius: 8px;
+  color: var(--ink-soft);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.collector-book-slot.empty { background: var(--p-peach); }
+.collector-book-slot.filled {
+  border-style: solid;
+  border-color: var(--p-dk-green);
+  cursor: grab;
+  touch-action: none;
+  box-shadow: inset 0 0 0 1px var(--p-tan);
+}
+.collector-book-slot.dragging { opacity: 0.35; }
+.collector-book-slot-num {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  line-height: 1;
+}
+.collector-book-slot-stamp {
+  width: 100%;
+  pointer-events: none;
+}
+.collector-book-slot-stamp .stamp { width: 100%; }
+.collector-book-slot.empty .collector-book-slot-stamp { opacity: 0.6; }
+.collector-book-slot.empty .stamp.stamp-placeholder {
+  background-image: url('/assets/stamp-placeholder.png');
+}
+.collector-book-slot-name {
+  width: 100%;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.collector-book-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  width: 80px;
+  pointer-events: none;
+  transform-origin: top left;
+  filter: drop-shadow(0 4px 4px rgba(41, 24, 20, 0.35));
+  opacity: 0.9;
+}
+.collector-book-drag-ghost .stamp { width: 100%; }
+
+.courrier-catalog-card { width: min(620px, 100%); }
+.courrier-catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.courrier-catalog-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--p-white);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan);
+}
+.courrier-catalog-art {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: var(--p-peach);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.courrier-catalog-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.courrier-catalog-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+  overflow-wrap: anywhere;
+}
+.courrier-catalog-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.courrier-catalog-empty {
+  padding: 12px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+.courrier-catalog-order-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 2px dashed var(--p-tan);
+}
+.courrier-catalog-attached-biz {
+  width: min(190px, 66vw);
+  padding: 4px;
+  background: var(--p-peach);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 4px;
+  box-shadow: 0 3px 0 var(--p-tan);
+}
+.courrier-catalog-attached-biz-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.courrier-catalog-order-row .btn {
+  min-width: 180px;
+  font-weight: 800;
+}
+
+@media (max-width: 820px) {
+  #app.book-open #game-container,
+  #app.book-open .game-panel { display: none; }
+  #app.book-open .layout {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    gap: 0;
+  }
+  #app.book-open .collector-book-panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 50vh;
+    height: 50dvh;
+    z-index: 4;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  #app.book-open .side-panel {
+    top: 50vh;
+    bottom: auto;
+    height: 50vh;
+    height: 50dvh;
+  }
+}
+
+.courrier-catalog-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: none;
+  min-width: 110px;
+}
+.courrier-catalog-actions .btn {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.collector-book-card-art {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.collector-book-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.collector-book-panel-art {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.courrier-catalog-art.book-art {
+  background: transparent;
+  border-color: transparent;
+}
+
+.pocket-catalogs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.pocket-catalog-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--p-white);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan);
+}
+.pocket-catalog-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.pocket-catalog-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+}
+.pocket-catalog-date {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.catalog-pickup-backdrop {
+  z-index: 7100;
+  background: rgba(17, 29, 53, 0.94);
+}
+.catalog-pickup-card {
+  width: min(430px, 100%);
+  overflow: hidden;
+  border: 3px solid var(--p-dk-brown);
+  border-radius: 10px;
+  background: var(--p-dk-blue);
+  box-shadow: inset 0 0 0 2px var(--p-yellow), 0 8px 0 var(--p-black), 0 14px 28px rgba(0, 0, 0, 0.5);
+  animation: catalog-pickup-pop 0.85s cubic-bezier(0.16, 0.84, 0.32, 1) both;
+}
+.catalog-pickup-title {
+  padding: 10px 16px;
+  border-bottom: 2px solid var(--p-black);
+  background: var(--p-dk-brown);
+  color: var(--p-yellow);
+  font-size: 15px;
+  font-weight: 800;
+  text-align: center;
+  text-shadow: 1px 1px 0 var(--p-black);
+}
+.catalog-pickup-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 190px;
+  padding: 20px;
+  background: var(--p-navy);
+}
+.catalog-pickup-art {
+  width: 128px;
+  height: 128px;
+  image-rendering: pixelated;
+}
+.catalog-pickup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 14px 15px;
+  background: var(--p-dk-blue);
+}
+.catalog-pickup-actions .btn {
+  min-width: 150px;
+}
+@keyframes catalog-pickup-pop {
+  0% { transform: translateY(26px) scale(0.62); opacity: 0; }
+  35% { transform: translateY(0) scale(1.08); opacity: 1; }
+  60% { transform: translateY(0) scale(0.98); opacity: 1; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+
+/* Paper crop marks and paper shop */
+.crop-marks-tool {
+  padding: 4px;
+}
+.crop-marks-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.postcard-editor.show-crop-marks .crop-marks-overlay { display: block; }
+.crop-mark-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--p-red);
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 0, 77, 0.62) 0 4px,
+    rgba(255, 0, 77, 0.18) 4px 8px
+  );
+}
+.crop-mark-box.crop-yellow {
+  border-color: var(--p-yellow);
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 236, 39, 0.72) 0 4px,
+    rgba(255, 236, 39, 0.22) 4px 8px
+  );
+}
+.crop-art-center {
+  left: 5.4054%;
+  top: 7.767%;
+  width: 89.1892%;
+  height: 85.4369%;
+}
+.crop-art-bleed-top,
+.crop-postage-bleed-top {
+  left: -2.7027%;
+  top: -3.8835%;
+  width: 105.4054%;
+  height: 3.8835%;
+}
+.crop-art-bleed-bottom,
+.crop-postage-bleed-bottom {
+  left: -2.7027%;
+  bottom: -3.8835%;
+  width: 105.4054%;
+  height: 3.8835%;
+}
+.crop-art-bleed-left,
+.crop-postage-bleed-left {
+  left: -2.7027%;
+  top: 0;
+  width: 2.7027%;
+  height: 100%;
+}
+.crop-art-bleed-right,
+.crop-postage-bleed-right {
+  right: -2.7027%;
+  top: 0;
+  width: 2.7027%;
+  height: 100%;
+}
+.crop-mark-stamp {
+  left: 77.703%;
+  top: 9.709%;
+  width: 14.865%;
+  height: 21.359%;
+}
+.crop-mark-grade {
+  left: 5%;
+  top: 70%;
+  width: 34%;
+  height: 15%;
+}
+.crop-mark-from {
+  left: var(--paper-from-left, 32.77%);
+  top: var(--paper-from-top, 40.78%);
+  width: var(--paper-from-width, 40.88%);
+  height: var(--paper-from-height, 9%);
+}
+.crop-mark-to {
+  left: var(--paper-to-left, 32.77%);
+  top: var(--paper-to-top, 56.8%);
+  width: var(--paper-to-width, 41.22%);
+  height: var(--paper-to-height, 10.68%);
+}
+.pocket-paper-art {
+  width: 84%;
+  height: 84%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.pocket-blank-postcard-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.pocket-blank-postcard-slot:not(.pocket-style-slot) .pocket-bundle-stack .pocket-blank-postcard-img {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.paper-shop-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.paper-shop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  background: var(--p-white);
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 rgba(41, 24, 20, 0.28);
+}
+.paper-shop-art {
+  width: 100%;
+  aspect-ratio: 296 / 206;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: var(--p-peach);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.paper-shop-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.paper-shop-price {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+
+
+.courrier-catalog-detached-note {
+  font-style: italic;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  text-align: center;
+}
+.extra-cmc-btn {
+  gap: 6px;
+  padding: 0 8px;
+}
+.extra-cmc-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+
+.postcard-editor.custom-style-editor .postcard-stamp-slot,
+.postcard-editor.custom-style-editor .postcard-select,
+.postcard-editor.custom-style-editor #affixStampSummary {
+  display: none !important;
+}
+
+
+.custom-postage-wrap {
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.postcard-editor.custom-style-editor .postcard-3d.flipped .custom-postage-wrap {
+  pointer-events: auto;
+}
+.custom-style-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: none;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: #fff1e8;
+  cursor: crosshair;
+  image-rendering: pixelated;
+  touch-action: none;
+  pointer-events: inherit;
+}
+.postcard-editor.custom-style-editor .custom-style-canvas {
+  display: block;
+}
+.postcard-editor.custom-style-editor .postcard-front .postcard-canvas-wrap {
+  left: -2.7027%;
+  top: -3.8835%;
+  width: 105.4054%;
+  height: 107.767%;
+}
+.postcard-editor.custom-style-editor .custom-postage-wrap {
+  left: -2.7027%;
+  top: -3.8835%;
+  width: 105.4054%;
+  height: 107.767%;
+}
+.postcard-editor.custom-style-editor .postcard-front,
+.postcard-editor.custom-style-editor .postcard-back {
+  overflow: visible;
+}
+.postcard-editor.custom-style-editor .postcard-stage {
+  margin-top: 18px;
+  margin-bottom: 20px;
+}
+.postcard-editor.custom-style-editor .postcard-stamp-slot,
+.postcard-editor.custom-style-editor .postcard-select,
+.postcard-editor.custom-style-editor .postcard-from,
+.postcard-editor.custom-style-editor #affixStampSummary {
+  display: none !important;
+}
+.postcard-back .text-input-overlay {
+  pointer-events: auto;
+}
+
+/* Pocket postcard bundles, Printing Shop copy bundles, station kiosk */
+.pocket-bundle-stack {
+  position: relative;
+  width: 84%;
+  aspect-ratio: 296 / 206;
+  flex: none;
+}
+.pocket-bundle-stack .pocket-blank-postcard-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 3px;
+  background: var(--p-white);
+  box-shadow: 0 1px 0 rgba(41, 24, 20, 0.35);
+}
+.pocket-bundle-stack .bundle-back2 {
+  z-index: 1;
+  transform: translate(6%, -6%) rotate(4deg) scale(0.92);
+  filter: brightness(0.84);
+}
+.pocket-bundle-stack .bundle-back1 {
+  z-index: 2;
+  transform: translate(3%, -3%) rotate(2deg) scale(0.96);
+  filter: brightness(0.92);
+}
+.pocket-bundle-stack .bundle-front { z-index: 3; }
+.pocket-bundle-count {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 4;
+  padding: 1px 5px;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 999px;
+  background: var(--p-yellow);
+  color: var(--p-dk-brown);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.25;
+  box-shadow: 0 1px 0 var(--p-dk-brown);
+}
+
+.print-design-list,
+.kiosk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.print-design-bundle,
+.kiosk-style-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px;
+  background-color: var(--p-white);
+  background-image: linear-gradient(rgba(255, 241, 232, 0.78), rgba(255, 241, 232, 0.78)), url('/assets/ui/parchment.png');
+  background-size: auto, 256px 256px;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--p-tan), 0 2px 0 rgba(41, 24, 20, 0.28);
+}
+.print-design-preview {
+  position: relative;
+  width: 118px;
+  aspect-ratio: 296 / 206;
+  flex: none;
+  margin: 9px 10px 3px 3px;
+}
+.print-design-layer,
+.kiosk-style-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  image-rendering: pixelated;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 3px;
+  background: var(--p-white);
+  box-shadow: 0 1px 0 rgba(41, 24, 20, 0.35);
+  pointer-events: none;
+}
+.print-design-layer.bundle-back2 {
+  z-index: 1;
+  transform: translate(8px, -8px) rotate(4deg);
+  filter: brightness(0.84);
+}
+.print-design-layer.bundle-back1 {
+  z-index: 2;
+  transform: translate(4px, -4px) rotate(2deg);
+  filter: brightness(0.92);
+}
+.print-design-layer.bundle-front { z-index: 3; }
+.print-design-info,
+.kiosk-style-info {
+  flex: 1 1 110px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.print-design-name,
+.kiosk-style-name {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+  overflow-wrap: anywhere;
+}
+.print-design-status,
+.kiosk-style-status {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.print-design-copy-btn { flex: none; }
+.kiosk-style-preview {
+  position: relative;
+  width: 78px;
+  aspect-ratio: 296 / 206;
+  flex: none;
+  margin: 5px 6px 2px 2px;
+}
+.kiosk-style-layer.bundle-back1 {
+  z-index: 1;
+  transform: translate(5px, -5px) rotate(3deg);
+  filter: brightness(0.86);
+}
+.kiosk-style-layer.bundle-front { z-index: 2; }
+.kiosk-style-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kiosk-price-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--p-dk-brown);
+}
+.kiosk-price-input {
+  width: 74px;
+  padding: 4px 6px;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 6px;
+  background: var(--p-white);
+  color: var(--p-dk-brown);
+  font: inherit;
+  font-weight: 800;
+}
+.kiosk-price-input:disabled { opacity: 0.55; }
+
+/* Pocket style stock visual treatment */
+.pocket-style-tag,
+.pocket-bundle-badge {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  z-index: 5;
+  padding: 1px 4px;
+  border: 2px solid var(--p-dk-brown);
+  border-radius: 3px;
+  background: var(--p-yellow);
+  color: var(--p-dk-brown);
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.4px;
+  box-shadow: 0 1px 0 var(--p-dk-brown);
+  pointer-events: none;
+}
+.pocket-bundle-badge {
+  background: var(--p-apricot);
+}
+.pocket-style-slot .pocket-bundle-stack {
+  width: 80%;
+}
+.pocket-style-slot .pocket-bundle-stack .bundle-back1 {
+  border-style: dashed;
+}
+.pocket-style-slot .pocket-bundle-stack .bundle-front {
+  opacity: 0.92;
+}
+
+/* Pocket collector books and book-card actions */
+.pocket-book-art {
+  width: 76%;
+  height: 76%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.collector-book-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
 }
