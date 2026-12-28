@@ -513,21 +513,21 @@
       "id": "postcard-pack",
       "name": "Postcard Pack",
       "stamps": 3,
-      "costCrystals": 25,
+      "costCrystals": 9,
       "description": "3 random stamps"
     },
     {
       "id": "collector-pack",
       "name": "Collector Pack",
       "stamps": 10,
-      "costCrystals": 70,
+      "costCrystals": 30,
       "description": "10 random stamps"
     },
     {
       "id": "sorting-box",
       "name": "Sorting Box",
       "stamps": 25,
-      "costCrystals": 150,
+      "costCrystals": 75,
       "description": "25 random stamps"
     }
   ]

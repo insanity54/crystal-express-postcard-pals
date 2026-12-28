@@ -443,6 +443,12 @@ const CRYSTAL_PACKS: Record<string, CrystalPack> = {
 const CRYSTAL_COST_LETTER = 48;
 const CRYSTAL_COST_STATION = 500;
 const RP_PER_TICKET = 50;
+const KRAKEN_BTC_USD_URL = "https://api.kraken.com/0/public/Ticker?pair=XBTUSD";
+const PRICE_REFRESH_MS = Math.max(
+  1_000,
+  Number(process.env.PRICE_REFRESH_MS || 12 * 60 * 60 * 1000) || 12 * 60 * 60 * 1000
+);
+const PRICE_HISTORY_LIMIT = 240;
 const BUILD_TIME_MS = 5_000;
 const TRAIN_SPEED = 0.00002; // progress per ms around loop (0..1) ~50s per full loop
 const TRAIN_BLOCKS = 12; // fixed track blocks: at most one train per occupied block
@@ -1633,6 +1639,16 @@ db.exec(`
     biz_postcard_detached_at INTEGER,
     PRIMARY KEY (player_id, issue_date)
   );
+  CREATE TABLE IF NOT EXISTS player_catalog_copies (
+    player_id TEXT NOT NULL,
+    copy_ref TEXT NOT NULL,
+    issue_date TEXT NOT NULL,
+    order_form_detached_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (player_id, copy_ref)
+  );
+  CREATE INDEX IF NOT EXISTS idx_player_catalog_copies_issue
+    ON player_catalog_copies(player_id, issue_date);
   CREATE TABLE IF NOT EXISTS player_packages (
     id TEXT PRIMARY KEY,
     player_id TEXT NOT NULL,
@@ -1700,6 +1716,14 @@ db.exec(`
     status TEXT NOT NULL,
     released_letter_id TEXT
   );
+  CREATE TABLE IF NOT EXISTS price_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fetched_at INTEGER NOT NULL,
+    btc_usd REAL NOT NULL,
+    source TEXT NOT NULL DEFAULT 'kraken'
+  );
+  CREATE INDEX IF NOT EXISTS idx_price_snapshots_fetched_at
+    ON price_snapshots(fetched_at);
   CREATE TABLE IF NOT EXISTS btcpay_invoices (
     order_id TEXT PRIMARY KEY,
     btcpay_invoice_id TEXT,
@@ -2201,8 +2225,14 @@ const pocketPlayerCatalogStmt = db.query(
 const openPlayerCatalogStmt = db.query(
   "UPDATE player_catalogs SET opened_at = ? WHERE player_id = ? AND issue_date = ?"
 );
-const detachCatalogBizPostcardStmt = db.query(
-  "UPDATE player_catalogs SET biz_postcard_detached_at = ?, free_postcard_granted_at = COALESCE(free_postcard_granted_at, ?) WHERE player_id = ? AND issue_date = ? AND pocketed_at IS NOT NULL AND recycled_at IS NULL AND trashed_at IS NULL AND biz_postcard_detached_at IS NULL AND free_postcard_granted_at IS NULL"
+const getCatalogCopyStmt = db.query(
+  "SELECT * FROM player_catalog_copies WHERE player_id = ? AND copy_ref = ?"
+);
+const insertCatalogCopyDetachedStmt = db.query(
+  "INSERT OR IGNORE INTO player_catalog_copies (player_id, copy_ref, issue_date, order_form_detached_at, created_at) VALUES (?, ?, ?, ?, ?)"
+);
+const markLegacyCatalogRowDetachedStmt = db.query(
+  "UPDATE player_catalogs SET biz_postcard_detached_at = COALESCE(biz_postcard_detached_at, ?), free_postcard_granted_at = COALESCE(free_postcard_granted_at, ?) WHERE player_id = ? AND issue_date = ?"
 );
 const recyclePlayerCatalogStmt = db.query(
   "UPDATE player_catalogs SET recycled_at = ? WHERE player_id = ? AND issue_date = ? AND pocketed_at IS NOT NULL AND trashed_at IS NULL AND recycled_at IS NULL"
@@ -2295,6 +2325,15 @@ const pendingBtcpayInvoicesStmt = db.query(
 );
 const listBtcpayInvoicesByPlayerStmt = db.query(
   "SELECT * FROM btcpay_invoices WHERE player_id = ? ORDER BY created_at DESC LIMIT 25"
+);
+const insertPriceSnapshotStmt = db.query(
+  "INSERT INTO price_snapshots (fetched_at, btc_usd, source) VALUES (?, ?, ?)"
+);
+const latestPriceSnapshotStmt = db.query(
+  "SELECT fetched_at, btc_usd FROM price_snapshots ORDER BY fetched_at DESC, id DESC LIMIT 1"
+);
+const priceHistoryStmt = db.query(
+  "SELECT fetched_at, btc_usd FROM (SELECT id, fetched_at, btc_usd FROM price_snapshots ORDER BY fetched_at DESC, id DESC LIMIT ?) ORDER BY fetched_at ASC, id ASC"
 );
 const findPlayerByIdStmt = db.query("SELECT * FROM players WHERE id = ?");
 const countPasskeyCredentialsStmt = db.query(
@@ -3457,6 +3496,15 @@ function catalogActionRow(playerId: string, issueDate: string, rawSlot: unknown)
     }
   }
   return rows.find((row) => (row.kind || "postcard") === "catalog" && catalogPocketRefMatches(row.item_ref, issueDate)) || null;
+}
+
+function catalogCopyRefForRow(row: PocketRow, issueDate: string): string {
+  const ref = String(row.item_ref || "");
+  return ref === issueDate || ref.startsWith(`extra:${issueDate}:`) ? ref : issueDate;
+}
+
+function catalogCopyIsDetached(playerId: string, copyRef: string): boolean {
+  return !!getCatalogCopyStmt.get(playerId, copyRef);
 }
 
 function pocketItemsFor(playerId: string) {
@@ -4855,8 +4903,7 @@ function catalogBizAttached(row: PlayerCatalogRow): boolean {
     row.pocketed_at != null &&
     row.recycled_at == null &&
     row.trashed_at == null &&
-    row.biz_postcard_detached_at == null &&
-    row.free_postcard_granted_at == null
+    !catalogCopyIsDetached(row.player_id, row.issue_date)
   );
 }
 
@@ -4967,6 +5014,19 @@ function migrateLegacyPocketCatalogPostcards() {
   );
 }
 
+function migrateCatalogCopyBizState() {
+  // Original copies use issue_date as their copy_ref. Extra copies start unattached
+  // and get their own row only when their order form is detached.
+  db.run(
+    `INSERT OR IGNORE INTO player_catalog_copies (player_id, copy_ref, issue_date, order_form_detached_at, created_at)
+     SELECT player_id, issue_date, issue_date,
+            COALESCE(biz_postcard_detached_at, free_postcard_granted_at),
+            COALESCE(biz_postcard_detached_at, free_postcard_granted_at, delivered_at)
+     FROM player_catalogs
+     WHERE COALESCE(biz_postcard_detached_at, free_postcard_granted_at) IS NOT NULL`
+  );
+}
+
 function ensureCurrentCatalogForPlayer(playerId: string, now = gameNow()) {
   insertPlayerCatalogStmt.run(playerId, latestTuesdayIssueDate(now), now);
 }
@@ -5023,6 +5083,7 @@ function broadcastMail() {
 
 seedAndLoadCassettes();
 migrateLegacyPocketCatalogPostcards();
+migrateCatalogCopyBizState();
 migrateLegacyBlankPostcards();
 migratePocketCardboardToCardstock();
 migrateLegacyCustomPaperStyles();
@@ -6642,6 +6703,94 @@ function renderPrometheusMetrics(): string {
   return `${blocks.join("\n")}\n`;
 }
 
+// --- BTC/USD price snapshots (Kraken, refreshed every 12 hours) ---
+function priceState() {
+  const rows = priceHistoryStmt.all(PRICE_HISTORY_LIMIT) as
+    | Array<{ fetched_at: number; btc_usd: number }>
+    | null;
+  const history = (rows || [])
+    .map((row) => ({
+      t: Number(row.fetched_at),
+      btcUsd: Number(row.btc_usd),
+    }))
+    .filter((point) => Number.isFinite(point.t) && Number.isFinite(point.btcUsd) && point.btcUsd > 0);
+  const latest = history.length > 0 ? history[history.length - 1] : null;
+  return {
+    source: "kraken",
+    btcUsd: latest ? latest.btcUsd : null,
+    updatedAt: latest ? latest.t : null,
+    refreshIntervalMs: PRICE_REFRESH_MS,
+    history,
+  };
+}
+
+async function fetchKrakenBtcUsd(): Promise<number> {
+  const res = await fetch(KRAKEN_BTC_USD_URL, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`Kraken HTTP ${res.status}`);
+  const payload: any = await res.json();
+  if (Array.isArray(payload?.error) && payload.error.length > 0) {
+    throw new Error(`Kraken error: ${payload.error.join(", ")}`);
+  }
+  const result = payload?.result && typeof payload.result === "object" ? payload.result : {};
+  const key = Object.keys(result).find((name) => /XBT|BTC/i.test(name)) || Object.keys(result)[0];
+  const entry = key ? result[key] : null;
+  const price = Number(Array.isArray(entry?.c) ? entry.c[0] : entry?.c);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new Error("Kraken response did not include a BTC/USD price");
+  }
+  return price;
+}
+
+let priceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let priceRefreshInFlight: Promise<boolean> | null = null;
+
+async function refreshBtcUsdPrice(): Promise<boolean> {
+  if (priceRefreshInFlight) return priceRefreshInFlight;
+  priceRefreshInFlight = (async () => {
+    try {
+      const btcUsd = await fetchKrakenBtcUsd();
+      const fetchedAt = Date.now();
+      insertPriceSnapshotStmt.run(fetchedAt, btcUsd, "kraken");
+      io.emit("prices:update", priceState());
+      console.log(`[prices] Kraken BTC/USD ${btcUsd} at ${new Date(fetchedAt).toISOString()}`);
+      return true;
+    } catch (err) {
+      console.error("[prices] Kraken BTC/USD refresh failed:", err instanceof Error ? err.message : err);
+      return false;
+    } finally {
+      priceRefreshInFlight = null;
+    }
+  })();
+  return priceRefreshInFlight;
+}
+
+function schedulePriceRefresh(delayMs: number): void {
+  if (priceRefreshTimer) clearTimeout(priceRefreshTimer);
+  const delay = Math.max(1_000, delayMs);
+  priceRefreshTimer = setTimeout(() => {
+    priceRefreshTimer = null;
+    void refreshBtcUsdPrice().finally(() => schedulePriceRefresh(PRICE_REFRESH_MS));
+  }, delay);
+}
+
+function startPriceRefreshLoop(): void {
+  const latest = latestPriceSnapshotStmt.get() as { fetched_at: number; btc_usd: number } | null;
+  const now = Date.now();
+  if (!latest) {
+    void refreshBtcUsdPrice().finally(() => schedulePriceRefresh(PRICE_REFRESH_MS));
+    return;
+  }
+  const elapsed = now - Number(latest.fetched_at);
+  if (!Number.isFinite(elapsed) || elapsed >= PRICE_REFRESH_MS) {
+    void refreshBtcUsdPrice().finally(() => schedulePriceRefresh(PRICE_REFRESH_MS));
+  } else {
+    schedulePriceRefresh(PRICE_REFRESH_MS - elapsed);
+  }
+}
+
 // --- Static file server ---
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -6675,6 +6824,10 @@ const httpServer = createServer(async (req, res) => {
       });
       res.end(renderPrometheusMetrics());
       return;
+    }
+
+    if (url.pathname === "/api/prices" && req.method === "GET") {
+      return sendJson(res, 200, priceState());
     }
 
     if (url.pathname === "/api/packs" && req.method === "GET") {
@@ -7036,6 +7189,7 @@ io.on("connection", (socket) => {
     paperStyles: paperStylesPayload(),
     paperShops: paperShopsPayload(),
     postage: POSTAGE,
+    prices: priceState(),
     cassettes: playerCassettesFor(player.id),
     collectorBooks: collectorBooksStateFor(player.id),
     catalogs: catalogsForPlayer(player.id),
@@ -7188,53 +7342,47 @@ io.on("connection", (socket) => {
     const now = gameNow();
     pocketPlayerCatalogStmt.run(now, p.id, date);
     savePocketItem(p.id, slot, "catalog", date);
-    socket.emit("catalog:collected", { issueDate: date });
+    socket.emit("catalog:collected", { issueDate: date, slot });
     socket.emit("catalogs:update", catalogsForPlayer(p.id));
     emitPocketUpdate(p.id);
     notifyPoBox(p.id);
   });
 
-  socket.on("catalog:read", ({ issueDate }: { issueDate?: string } = {}) => {
+  socket.on("catalog:read", ({ issueDate, slot: rawSlot }: { issueDate?: string; slot?: number } = {}) => {
     const p = socketPlayer(socket);
     const date = String(issueDate || "");
     const row = getPlayerCatalogStmt.get(p.id, date) as PlayerCatalogRow | null;
-    const hasExtra = pocketActiveRows(p.id).some(
-      (candidate) =>
-        (candidate.kind || "postcard") === "catalog" &&
-        String(candidate.item_ref || "").startsWith(`extra:${date}:`)
-    );
-    if (
-      !row ||
-      !pocketHasCatalog(p.id, date) ||
-      (!hasExtra && (row.pocketed_at == null || row.trashed_at != null || row.recycled_at != null))
-    ) {
+    const copyRow = catalogActionRow(p.id, date, rawSlot);
+    if (!row || !copyRow) {
+      return socket.emit("error:msg", "Pick up that Chippy's Mailorder Catalog issue from your PO Box first");
+    }
+    const copyRef = catalogCopyRefForRow(copyRow, date);
+    if (copyRef === date && (row.trashed_at != null || row.recycled_at != null)) {
       return socket.emit("error:msg", "Pick up that Chippy's Mailorder Catalog issue from your PO Box first");
     }
     openPlayerCatalogStmt.run(gameNow(), p.id, date);
     socket.emit("catalog:state", {
       issueDate: date,
+      slot: copyRow.slot,
+      copyRef,
       items: catalogItemsFor(p),
-      bizAttached: catalogBizAttached(row),
+      bizAttached: !catalogCopyIsDetached(p.id, copyRef),
     });
   });
 
-  socket.on("catalog:detach-biz", ({ issueDate }: { issueDate?: string } = {}) => {
+  socket.on("catalog:detach-biz", ({ issueDate, slot: rawSlot }: { issueDate?: string; slot?: number } = {}) => {
     const p = socketPlayer(socket);
     const date = String(issueDate || "");
     const row = getPlayerCatalogStmt.get(p.id, date) as PlayerCatalogRow | null;
-    const hasExtraCopy = pocketActiveRows(p.id).some(
-      (candidate) =>
-        (candidate.kind || "postcard") === "catalog" &&
-        String(candidate.item_ref || "").startsWith(`extra:${date}:`)
-    );
-    if (
-      !row ||
-      !pocketHasCatalog(p.id, date) ||
-      (!hasExtraCopy && (row.pocketed_at == null || row.trashed_at != null || row.recycled_at != null))
-    ) {
+    const copyRow = catalogActionRow(p.id, date, rawSlot);
+    if (!row || !copyRow) {
       return socket.emit("error:msg", "Pick up that Chippy's Mailorder Catalog issue from your PO Box first");
     }
-    if (!catalogBizAttached(row)) {
+    const copyRef = catalogCopyRefForRow(copyRow, date);
+    if (copyRef === date && (row.trashed_at != null || row.recycled_at != null)) {
+      return socket.emit("error:msg", "Pick up that Chippy's Mailorder Catalog issue from your PO Box first");
+    }
+    if (catalogCopyIsDetached(p.id, copyRef)) {
       return socket.emit("error:msg", "That Biz postcard is no longer attached to the catalog");
     }
     const blankSlot = firstFreePocketSlot(p.id);
@@ -7242,20 +7390,25 @@ io.on("connection", (socket) => {
       return socket.emit("error:msg", `Your pocket is full (${POCKET_SLOTS} items)`);
     }
     const now = gameNow();
-    const detached = detachCatalogBizPostcardStmt.run(now, now, p.id, date);
+    const detached = insertCatalogCopyDetachedStmt.run(p.id, copyRef, date, now, now);
     if (!detached || Number(detached.changes) < 1) {
       return socket.emit("error:msg", "That Biz postcard is no longer attached to the catalog");
     }
+    if (copyRef === date) markLegacyCatalogRowDetachedStmt.run(now, now, p.id, date);
     savePocketStack(p.id, blankSlot, "blank_postcard", PAPER_STYLE_BIZ, 1);
     emitPocketUpdate(p.id);
     socket.emit("catalogs:update", catalogsForPlayer(p.id));
     socket.emit("catalog:state", {
       issueDate: date,
+      slot: copyRow.slot,
+      copyRef,
       items: catalogItemsFor(p),
       bizAttached: false,
     });
     socket.emit("catalog:biz-detached", {
       issueDate: date,
+      slot: copyRow.slot,
+      copyRef,
       bizPostcards: p.bizPostcards,
       blankSlot,
       paper: PAPER_STYLE_BIZ,
@@ -9250,7 +9403,16 @@ io.on("connection", (socket) => {
       if (slot == null) return;
       clearCatalogTrashLocationStmt.run(ownerId, issueDate);
       insertPlayerCatalogStmt.run(p.id, issueDate, now);
-      savePocketItem(p.id, slot, "catalog", `extra:${issueDate}:${randomUUID()}`);
+      const newRef = `extra:${issueDate}:${randomUUID()}`;
+      const priorDetached =
+        p.id === ownerId
+          ? (getCatalogCopyStmt.get(p.id, issueDate) as { order_form_detached_at: number } | null)
+          : null;
+      savePocketItem(p.id, slot, "catalog", newRef);
+      if (priorDetached) {
+        const detachedAt = Number(priorDetached.order_form_detached_at) || now;
+        insertCatalogCopyDetachedStmt.run(p.id, newRef, issueDate, detachedAt, now);
+      }
       emitPocketUpdate(p.id);
       notifyTrash();
       socket.emit("trash:fetched", {
@@ -9563,6 +9725,7 @@ function scheduleDbBackup(delayOverrideMs?: number): void {
 setInterval(saveTrainT, 1000);
 setInterval(() => flushActivePlaytime(), 60_000);
 scheduleDbBackup();
+startPriceRefreshLoop();
 
 // Finalize gallery postcards whose 7-day grading run has ended, and mail
 // bulletin-board postcards whose 3-day display period has ended.

@@ -119,16 +119,18 @@ let cassettes = [];
 let collectorBooks = [];
 let activeCollectorBookId = null;
 let collectorBookDrag = null;
-let catalogState = { issueDate: "", items: [], bizAttached: false };
+let catalogState = { issueDate: "", items: [], bizAttached: false, slot: null, copyRef: "" };
 let catalogModalOpen = false;
 let catalogPendingOpen = false;
 let playerCatalogs = [];
 let pendingOrderFormIssueDate = "";
+let pendingOrderFormSlot = null;
 let pendingDetachCatalogBizIssueDate = "";
 let pendingCmcOrderFormSend = false;
 let resetToNonBizPaperAfterSend = false;
 let avoidAutomaticBizPaper = false;
 let pickedCatalogIssueDate = "";
+let pickedCatalogSlot = null;
 let postageReorderDrag = null;
 let pocketSlots = Array.from({ length: 16 }, () => null);
 let inboxStationId = null;
@@ -141,6 +143,13 @@ const mailboxLists = {
   trash: { letters: [] },
 };
 let postage = { rarities: [], stamps: [], packs: [] };
+let pricesState = {
+  source: "kraken",
+  btcUsd: null,
+  updatedAt: null,
+  refreshIntervalMs: 12 * 60 * 60 * 1000,
+  history: [],
+};
 let postcardRotation = 0;
 let postcardEditorFullscreen = false;
 let postcardFullscreenResizeObserver = null;
@@ -2302,6 +2311,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
       refreshCassetteUI();
     } else if (btn.dataset.tab === "dev") {
       updateDevTimeDisplay();
+      renderDevPriceGuide();
     }
   });
 });
@@ -2353,6 +2363,7 @@ socket.on("init", (data) => {
   printingShopConfig = data.printingShopConfig || printingShopConfig;
   paperShops = data.paperShops && typeof data.paperShops === "object" ? data.paperShops : {};
   if (Number.isFinite(Number(data.serverNow))) setServerNow(data.serverNow);
+  pricesState = normalizePricesState(data.prices);
   devEnabled = !!data.dev?.enabled;
   configureDevTab();
   galleryState = null;
@@ -2362,6 +2373,7 @@ socket.on("init", (data) => {
   clubhouseLoaded = false;
   clubhousePostingSlot = null;
   postage = data.postage || postage;
+  if (devEnabled) renderDevPriceGuide();
   config = data.config || {};
   pocketSlots = Array.isArray(data.pocket)
     ? data.pocket
@@ -2546,9 +2558,9 @@ socket.on("catalog:extra-picked", ({ issueDate } = {}) => {
   refreshExtraCmcButton();
 });
 
-socket.on("catalog:collected", ({ issueDate } = {}) => {
+socket.on("catalog:collected", ({ issueDate, slot } = {}) => {
   if (!issueDate) return;
-  playCatalogPickupAnimation(issueDate);
+  playCatalogPickupAnimation(issueDate, slot);
   if ($("poBoxMsg")) {
     setMsg($("poBoxMsg"), `Chippy's Mailorder Catalog issue ${issueDate} added to your pocket.`, "ok");
   }
@@ -2596,10 +2608,13 @@ socket.on("package:trashed", ({ name } = {}) => {
 
 socket.on("catalog:state", (state) => {
   if (!state || typeof state !== "object") return;
+  const slot = Number(state.slot);
   catalogState = {
     issueDate: String(state.issueDate || ""),
     items: Array.isArray(state.items) ? state.items : [],
     bizAttached: !!state.bizAttached,
+    slot: state.slot != null && Number.isInteger(slot) && slot >= 0 ? slot : null,
+    copyRef: String(state.copyRef || ""),
   };
   if (Array.isArray(state.items) && state.items.length > 0) {
     cmcCatalogItems = state.items.slice(0, 5);
@@ -2611,21 +2626,23 @@ socket.on("catalog:state", (state) => {
   if (catalogModalOpen) renderCourrierCatalogModal();
 });
 
-socket.on("catalog:biz-detached", ({ issueDate, blankSlot } = {}) => {
+socket.on("catalog:biz-detached", ({ issueDate, slot, blankSlot } = {}) => {
   const date = String(issueDate || "");
-  if (date && catalogState.issueDate === date) {
+  const detachedSlot = Number(slot);
+  const hasSlot = slot != null && Number.isInteger(detachedSlot) && detachedSlot >= 0;
+  if (
+    date &&
+    catalogState.issueDate === date &&
+    (!hasSlot || catalogState.slot == null || catalogState.slot === detachedSlot)
+  ) {
     catalogState = { ...catalogState, bizAttached: false };
-  }
-  if (date && Array.isArray(playerCatalogs)) {
-    for (const catalog of playerCatalogs) {
-      if (catalog && catalog.issueDate === date) catalog.bizAttached = false;
-    }
   }
   if (date && pendingDetachCatalogBizIssueDate === date) {
     pendingDetachCatalogBizIssueDate = "";
     playUiSfx("/assets/sfx/paper-tear-2.mp3", 0.9);
     if (pendingOrderFormIssueDate === date) {
       pendingOrderFormIssueDate = "";
+      pendingOrderFormSlot = null;
       pendingOpenOrderFormAfterPocket = false;
       pendingOpenOrderFormAfterRecycle = false;
       beginMailorderOrderForm(blankSlot ?? null);
@@ -2784,6 +2801,12 @@ socket.on("postage:catalog", (catalog) => {
   renderPostagePacks();
   refreshStampSelect();
   renderPostOfficeSellPanel();
+  if (devEnabled) renderDevPriceGuide();
+});
+
+socket.on("prices:update", (state) => {
+  pricesState = normalizePricesState(state);
+  if (devEnabled) renderDevPriceGuide();
 });
 
 socket.on("postoffice:design-offer", (offer) => {
@@ -2873,7 +2896,7 @@ socket.on("postcard:pocketed", ({ letterId, slot, updated }) => {
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
   updatePocketPostcardButton();
   if (openOrderForm) {
-    if (pendingOrderFormIssueDate) requestCatalogBizDetach(pendingOrderFormIssueDate);
+    if (pendingOrderFormIssueDate) requestCatalogBizDetach(pendingOrderFormIssueDate, pendingOrderFormSlot);
     else beginMailorderOrderForm();
   } else {
     document.querySelector('.tab[data-tab="pocket"]')?.click();
@@ -2900,7 +2923,7 @@ socket.on("pocket:recycled", ({ slot, rp }) => {
   }
   if (openOrderForm) {
     if (pendingOrderFormIssueDate) {
-      requestCatalogBizDetach(pendingOrderFormIssueDate);
+      requestCatalogBizDetach(pendingOrderFormIssueDate, pendingOrderFormSlot);
     } else {
       resetPostcard();
       beginMailorderOrderForm();
@@ -3373,6 +3396,7 @@ socket.on("error:msg", (m) => {
   pendingOpenOrderFormAfterPocket = false;
   pendingOpenOrderFormAfterRecycle = false;
   pendingOrderFormIssueDate = "";
+  pendingOrderFormSlot = null;
   pendingDetachCatalogBizIssueDate = "";
   pendingCmcOrderFormSend = false;
   if (catalogModalOpen) renderCourrierCatalogModal();
@@ -4110,12 +4134,191 @@ document.querySelectorAll("[data-pack]").forEach((btn) => {
 });
 
 // ---------- DEV tools (development only) ----------
+function normalizePricesState(state) {
+  const history = (Array.isArray(state?.history) ? state.history : [])
+    .map((point) => ({
+      t: Number(point?.t ?? point?.fetched_at),
+      btcUsd: Number(point?.btcUsd ?? point?.btc_usd),
+    }))
+    .filter((point) => Number.isFinite(point.t) && Number.isFinite(point.btcUsd) && point.btcUsd > 0)
+    .sort((a, b) => a.t - b.t);
+  const btcUsdRaw = Number(state?.btcUsd);
+  const btcUsd = Number.isFinite(btcUsdRaw) && btcUsdRaw > 0 ? btcUsdRaw : null;
+  const updatedRaw = Number(state?.updatedAt);
+  const updatedAt = Number.isFinite(updatedRaw) && updatedRaw > 0 ? updatedRaw : null;
+  const refreshRaw = Number(state?.refreshIntervalMs);
+  return {
+    source: String(state?.source || "kraken"),
+    btcUsd,
+    updatedAt,
+    refreshIntervalMs: Number.isFinite(refreshRaw) && refreshRaw >= 1000 ? refreshRaw : 12 * 60 * 60 * 1000,
+    history,
+  };
+}
+
+function formatPriceUsd(value, digits = 2) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "?";
+  return `$${n.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+}
+
+function formatPriceSats(value, digits = 0) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "?";
+  return `${n.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })} sats`;
+}
+
+function formatChartDate(timestamp) {
+  const date = new Date(Number(timestamp));
+  if (!Number.isFinite(date.getTime())) return "";
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function renderDevPriceChart(container, state) {
+  if (!container) return;
+  const history = Array.isArray(state?.history) ? state.history : [];
+  if (history.length === 0) {
+    container.innerHTML = `<div class="muted small">No BTC/USD price history yet. The server records a Kraken snapshot every 12 hours.</div>`;
+    container.setAttribute("aria-label", "BTC/USD exchange rate history chart with no data yet");
+    return;
+  }
+  const width = 560;
+  const height = 220;
+  const padL = 62;
+  const padR = 16;
+  const padT = 16;
+  const padB = 30;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const values = history.map((point) => point.btcUsd);
+  let minVal = Math.min(...values);
+  let maxVal = Math.max(...values);
+  if (minVal === maxVal) {
+    const spread = Math.max(1, minVal * 0.005);
+    minVal -= spread;
+    maxVal += spread;
+  }
+  const xAt = (index) =>
+    history.length === 1 ? padL + plotW / 2 : padL + (index / (history.length - 1)) * plotW;
+  const yAt = (value) => padT + ((maxVal - value) / (maxVal - minVal)) * plotH;
+  const points = history
+    .map((point, index) => `${xAt(index).toFixed(1)},${yAt(point.btcUsd).toFixed(1)}`)
+    .join(" ");
+  const parts = [
+    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="BTC/USD exchange rate over time from Kraken">`,
+    `<title>BTC/USD exchange rate over time from Kraken</title>`,
+  ];
+  for (let i = 0; i <= 4; i++) {
+    const value = maxVal - ((maxVal - minVal) * i) / 4;
+    const y = padT + (plotH * i) / 4;
+    parts.push(
+      `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}" stroke="#a28879" stroke-width="1" stroke-dasharray="${i === 4 ? "0" : "4 4"}"/>`
+    );
+    parts.push(
+      `<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#291814">${formatPriceUsd(value, value >= 1000 ? 0 : 2)}</text>`
+    );
+  }
+  parts.push(
+    `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#291814" stroke-width="1"/>`
+  );
+  parts.push(
+    `<line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="#291814" stroke-width="1"/>`
+  );
+  if (history.length > 1) {
+    parts.push(
+      `<polyline points="${points}" fill="none" stroke="#29adff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+    );
+  }
+  const lastIndex = history.length - 1;
+  const lastPoint = history[lastIndex];
+  parts.push(
+    `<circle cx="${xAt(lastIndex).toFixed(1)}" cy="${yAt(lastPoint.btcUsd).toFixed(1)}" r="4" fill="#ff004d" stroke="#291814" stroke-width="1"/>`
+  );
+  parts.push(
+    `<text x="${padL}" y="${height - 8}" font-size="10" fill="#291814">${escapeHtml(formatChartDate(history[0].t))}</text>`
+  );
+  if (history.length > 1) {
+    parts.push(
+      `<text x="${width - padR}" y="${height - 8}" text-anchor="end" font-size="10" fill="#291814">${escapeHtml(formatChartDate(lastPoint.t))}</text>`
+    );
+  }
+  parts.push(`</svg>`);
+  container.innerHTML = parts.join("");
+  container.setAttribute(
+    "aria-label",
+    `BTC/USD exchange rate history chart, latest ${formatPriceUsd(lastPoint.btcUsd)}`
+  );
+}
+
+function renderDevPriceGuide() {
+  const guide = $("devPriceGuide");
+  if (!guide) {
+    renderDevPriceChart($("devPriceChart"), pricesState);
+    return;
+  }
+  const state = pricesState;
+  const btcUsd = Number(state?.btcUsd);
+  const valid = Number.isFinite(btcUsd) && btcUsd > 0;
+  const rows = [];
+  const addRow = (label, value) => {
+    rows.push(
+      `<div class="dev-price-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`
+    );
+  };
+  if (valid) {
+    const satsPerUsd = 100_000_000 / btcUsd;
+    const crystalUsd = 1 / 300;
+    const postageUsd = 0.01;
+    const crystalSats = satsPerUsd * crystalUsd;
+    const postageSats = satsPerUsd * postageUsd;
+    const updated = state.updatedAt ? new Date(state.updatedAt).toLocaleString() : "unknown";
+    addRow("BTC/USD (Kraken)", formatPriceUsd(btcUsd));
+    addRow("$1 USD", formatPriceSats(satsPerUsd, 2));
+    addRow("1 Crystal (1/300 USD)", `${formatPriceUsd(crystalUsd, 4)} = ${formatPriceSats(crystalSats, 2)}`);
+    addRow("300 Crystals", `$1.00 = ${formatPriceSats(satsPerUsd, 2)}`);
+    addRow("1 Postage", `3 Crystals = $0.01 = ${formatPriceSats(postageSats, 2)}`);
+    addRow("1 Ticket", "50 RP");
+    addRow("CMC item", `1 Postage = $0.01 = ${formatPriceSats(postageSats, 2)}`);
+    const packs = Array.isArray(postage.packs) ? postage.packs : [];
+    for (const pack of packs) {
+      const costCrystals = Math.max(0, Number(pack?.costCrystals) || 0);
+      const stamps = Math.max(0, Number(pack?.stamps) || 0);
+      const usd = costCrystals * crystalUsd;
+      const sats = satsPerUsd * usd;
+      addRow(
+        `${pack?.name || "Pack"} (${stamps} postage)`,
+        `${costCrystals} Crystals = ${formatPriceUsd(usd)} = ${formatPriceSats(sats, 2)}`
+      );
+    }
+    addRow("Updated", updated);
+  } else {
+    addRow("BTC/USD (Kraken)", "Waiting for first snapshot");
+    addRow("1 Crystal (1/300 USD)", formatPriceUsd(1 / 300, 4));
+    addRow("1 Postage", "3 Crystals = $0.01");
+    addRow("1 Ticket", "50 RP");
+  }
+  guide.innerHTML = rows.join("");
+  renderDevPriceChart($("devPriceChart"), state);
+}
+
 function configureDevTab() {
   const btn = $("tabBtnDev");
   if (btn) btn.style.display = devEnabled ? "" : "none";
   const body = $("tab-dev");
   if (!devEnabled && body) body.classList.remove("active");
   updateDevTimeDisplay();
+  renderDevPriceGuide();
 }
 
 function updateDevTimeDisplay() {
@@ -8948,7 +9151,9 @@ function renderCourrierCatalogModal() {
     orderBtn.className = "btn primary";
     orderBtn.textContent = "Order";
     orderBtn.title = "Fill out a mailorder postcard";
-    orderBtn.addEventListener("click", () => requestMailorderOrderForm(catalogState.issueDate));
+    orderBtn.addEventListener("click", () =>
+      requestMailorderOrderForm(catalogState.issueDate, catalogState.slot)
+    );
     orderRow.append(attachedBiz, orderBtn);
   } else {
     const note = document.createElement("div");
@@ -9033,6 +9238,7 @@ function closeEditorConflictModal() {
 
 function cancelEditorConflictModal() {
   pendingOrderFormIssueDate = "";
+  pendingOrderFormSlot = null;
   closeEditorConflictModal();
 }
 
@@ -9087,35 +9293,39 @@ function beginMailorderOrderForm(blankSlot = null) {
   if (postcardTab && !postcardTab.classList.contains("active")) postcardTab.click();
 }
 
-function catalogIssueBizAttached(issueDate) {
+function catalogIssueBizAttached(issueDate, slot = catalogState.slot) {
   const date = String(issueDate || "");
   if (!date) return false;
-  if (catalogState.issueDate === date) return !!catalogState.bizAttached;
-  const row = Array.isArray(playerCatalogs)
-    ? playerCatalogs.find((catalog) => catalog && catalog.issueDate === date)
-    : null;
-  return !!row?.bizAttached;
+  if (catalogState.issueDate !== date) return false;
+  if (slot != null && catalogState.slot != null && Number(slot) !== catalogState.slot) return false;
+  return !!catalogState.bizAttached;
 }
 
-function requestCatalogBizDetach(issueDate) {
+function requestCatalogBizDetach(issueDate, slot = catalogState.slot) {
   const date = String(issueDate || "");
   if (!date || pendingDetachCatalogBizIssueDate) return;
+  const slotValue = slot != null && Number.isInteger(Number(slot)) ? Number(slot) : null;
   pendingOrderFormIssueDate = date;
+  pendingOrderFormSlot = slotValue;
   pendingDetachCatalogBizIssueDate = date;
   const orderBtn = $("btnCatalogOrderForm");
   if (orderBtn) orderBtn.disabled = true;
-  socketEmitWithErrorTarget("courrierCatalogMsg", "catalog:detach-biz", { issueDate: date });
+  socketEmitWithErrorTarget("courrierCatalogMsg", "catalog:detach-biz", {
+    issueDate: date,
+    ...(slotValue != null ? { slot: slotValue } : {}),
+  });
 }
 
-function requestMailorderOrderForm(issueDate = catalogState.issueDate) {
+function requestMailorderOrderForm(issueDate = catalogState.issueDate, slot = catalogState.slot) {
   const date = String(issueDate || "");
-  if (!catalogIssueBizAttached(date)) return;
+  if (!catalogIssueBizAttached(date, slot)) return;
   pendingOrderFormIssueDate = date;
+  pendingOrderFormSlot = slot != null && Number.isInteger(Number(slot)) ? Number(slot) : null;
   if (postcardEditorHasEdits()) {
     openEditorConflictModal();
     return;
   }
-  requestCatalogBizDetach(date);
+  requestCatalogBizDetach(date, pendingOrderFormSlot);
 }
 
 function conflictPocketAndOpenOrderForm() {
@@ -9141,7 +9351,7 @@ function conflictRecycleAndOpenOrderForm() {
   }
   resetPostcard();
   const issueDate = pendingOrderFormIssueDate;
-  if (issueDate) requestCatalogBizDetach(issueDate);
+  if (issueDate) requestCatalogBizDetach(issueDate, pendingOrderFormSlot);
   else beginMailorderOrderForm();
 }
 
@@ -9161,10 +9371,11 @@ function closeCatalogPickupModal() {
   if (modal) modal.style.display = "none";
 }
 
-function playCatalogPickupAnimation(issueDate) {
+function playCatalogPickupAnimation(issueDate, slot = null) {
   const modal = $("catalogPickupModal");
   if (!modal) return;
   pickedCatalogIssueDate = issueDate;
+  pickedCatalogSlot = slot != null && Number.isInteger(Number(slot)) ? Number(slot) : null;
   const art = $("catalogPickupArt");
   const text = $("catalogPickupText");
   if (art) {
@@ -9184,10 +9395,14 @@ function playCatalogPickupAnimation(issueDate) {
 
 $("btnOpenPickedCatalog")?.addEventListener("click", () => {
   const issueDate = pickedCatalogIssueDate;
+  const slot = pickedCatalogSlot;
   closeCatalogPickupModal();
   if (!issueDate) return;
   catalogPendingOpen = true;
-  socketEmitWithErrorTarget("pocketMsg", "catalog:read", { issueDate });
+  socketEmitWithErrorTarget("pocketMsg", "catalog:read", {
+    issueDate,
+    ...(slot != null ? { slot } : {}),
+  });
 });
 $("btnCloseCatalogPickup")?.addEventListener("click", closeCatalogPickupModal);
 $("catalogPickupModal")?.addEventListener("click", (e) => {
@@ -9446,6 +9661,21 @@ function ownedStampsSorted() {
     });
 }
 
+function mailorderRemainingStampCounts(excludeSlot = null) {
+  const used = new Map();
+  mailorderStampSlots.forEach((stampId, index) => {
+    if (!stampId || index === excludeSlot) return;
+    used.set(stampId, (used.get(stampId) || 0) + 1);
+  });
+  const remaining = new Map();
+  for (const stamp of ownedStampsSorted()) {
+    const have = Math.max(0, Number(me?.stamps?.[stamp.id]) || 0);
+    const available = Math.max(0, have - (used.get(stamp.id) || 0));
+    if (available > 0) remaining.set(stamp.id, available);
+  }
+  return remaining;
+}
+
 let stampModalOpen = false;
 let stampLiftAnim = null;
 const STAMP_PEEL_SFX = "/assets/sfx/sticker-peel.mp3";
@@ -9617,17 +9847,29 @@ function renderStampModal() {
       grid.appendChild(empty);
       return;
     }
-    for (const stamp of owned) {
+    const remainingCounts = mailorderRemainingStampCounts(bizSlot);
+    const available = owned.filter((stamp) => (remainingCounts.get(stamp.id) || 0) > 0);
+    if (available.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent =
+        "All of your stamps are already affixed to this postcard. Remove one from another slot first.";
+      grid.appendChild(empty);
+      return;
+    }
+    for (const stamp of available) {
       const card = document.createElement("button");
       card.type = "button";
       card.className = `stamp-card stamp-pick-btn${stamp.id === currentId ? " selected" : ""}`;
       card.dataset.stampId = stamp.id;
       card.title = `Affix ${stamp.name} in ${bizSlotLabel.toLowerCase()}`;
-      const count = me.stamps[stamp.id];
+      const count = remainingCounts.get(stamp.id) || 0;
       card.appendChild(makeStampElement(stamp, { count, showName: true, showStars: true }));
       const stars = rarityStars(stamp.rarity);
-      card.setAttribute("aria-label", `${stamp.name}, ${stars.length} star rarity, ${count} owned`);
+      card.setAttribute("aria-label", `${stamp.name}, ${stars.length} star rarity, ${count} available`);
       card.addEventListener("click", () => {
+        const currentRemaining = mailorderRemainingStampCounts(bizSlot);
+        if ((currentRemaining.get(stamp.id) || 0) <= 0) return;
         mailorderStampSlots[bizSlot] = stamp.id;
         renderAffixedStamp();
         updateSendState();

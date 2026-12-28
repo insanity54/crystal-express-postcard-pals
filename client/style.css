@@ -3477,6 +3477,35 @@ button.biz-postage-slot {
   margin: 8px 0 10px;
 }
 .dev-time-row .btn { flex: 1 1 100px; }
+.dev-price-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.dev-price-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  border-bottom: 1px dashed var(--p-tan);
+  padding-bottom: 3px;
+}
+.dev-price-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.dev-price-row span { color: var(--ink-soft); }
+.dev-price-row b { color: var(--p-dk-brown); font-weight: 800; }
+.dev-price-chart {
+  padding: 10px;
+  background: var(--p-white);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.dev-price-chart svg { display: block; width: 100%; height: auto; }
+.dev-price-chart .muted { margin: 0; }
 .tab.dev-tab { color: var(--p-orange); }
 .tab.dev-tab.active { color: var(--p-yellow); }
 
