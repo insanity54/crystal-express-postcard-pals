@@ -368,6 +368,8 @@ const BTCPAY_API_KEY = (process.env.BTCPAY_API_KEY || "").trim();
 const BTCPAY_WEBHOOK_SECRET = (process.env.BTCPAY_WEBHOOK_SECRET || "").trim();
 const BTCPAY_POLL_MS = Math.max(5_000, Number(process.env.BTCPAY_POLL_MS || 60_000) || 60_000);
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.APP_URL || "").replace(/\/+$/, "");
+const BUNNY_PULL_ZONE_ID = Math.max(0, Number(process.env.BUNNY_PULL_ZONE_ID || 7277765) || 0);
+const BUNNY_API_KEY = (process.env.BUNNY_API_KEY || "").trim();
 
 // --- Automatic SQLite database backups to Backblaze B2 (S3 API) ---
 const B2_BACKUP_BUCKET = (process.env.B2_BUCKET || "cepp2026").trim();
@@ -6791,6 +6793,97 @@ function startPriceRefreshLoop(): void {
   }
 }
 
+// --- Static asset versioning and BunnyCDN cache purging ---
+const MAIN_JS_FILE = join(CLIENT_DIR, "main.js");
+const STYLE_CSS_FILE = join(CLIENT_DIR, "style.css");
+
+function fileAssetVersion(path: string): string {
+  try {
+    return createHash("sha256").update(readFileSync(path)).digest("hex").slice(0, 12);
+  } catch {
+    return "";
+  }
+}
+
+const ASSET_VERSIONS = {
+  mainJs: fileAssetVersion(MAIN_JS_FILE),
+  styleCss: fileAssetVersion(STYLE_CSS_FILE),
+};
+
+function renderVersionedIndexHtml(raw: string): string {
+  let html = raw;
+  if (ASSET_VERSIONS.styleCss) {
+    html = html.replace(
+      /href="\/style\.css(?:\?[^"]*)?"/,
+      `href="/style.css?v=${ASSET_VERSIONS.styleCss}"`
+    );
+  }
+  if (ASSET_VERSIONS.mainJs) {
+    html = html.replace(
+      /src="\/main\.js(?:\?[^"]*)?"/,
+      `src="/main.js?v=${ASSET_VERSIONS.mainJs}"`
+    );
+  }
+  return html;
+}
+
+let bunnyPurgeStarted = false;
+
+async function purgeBunnyPullZone(reason: string): Promise<boolean> {
+  if (!BUNNY_API_KEY || !BUNNY_PULL_ZONE_ID) {
+    console.warn("[bunny] purge skipped: BUNNY_API_KEY or BUNNY_PULL_ZONE_ID is not configured");
+    return false;
+  }
+  try {
+    const res = await fetch(
+      `https://api.bunny.net/pullzone/${BUNNY_PULL_ZONE_ID}/purgeCache`,
+      {
+        method: "POST",
+        headers: {
+          AccessKey: BUNNY_API_KEY,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(15_000),
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    console.log(`[bunny] purged pull zone ${BUNNY_PULL_ZONE_ID} (${reason})`);
+    return true;
+  } catch (err) {
+    console.error(
+      `[bunny] purge failed (${reason}):`,
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  }
+}
+
+function maybePurgeBunnyOnDeploy(): void {
+  if (bunnyPurgeStarted || IS_DEV) return;
+  bunnyPurgeStarted = true;
+  void purgeBunnyPullZone("deploy");
+}
+
+function staticCacheControl(pathname: string, searchParams: URLSearchParams): string {
+  if (pathname === "/" || pathname === "/index.html") {
+    return "no-cache, max-age=0, must-revalidate";
+  }
+  if (pathname === "/main.js" || pathname === "/style.css") {
+    const expected = pathname === "/main.js" ? ASSET_VERSIONS.mainJs : ASSET_VERSIONS.styleCss;
+    if (expected && searchParams.get("v") === expected) {
+      return "public, max-age=31536000, immutable";
+    }
+    return "no-cache, max-age=0, must-revalidate";
+  }
+  if (pathname.startsWith("/assets/") || pathname.startsWith("/vendor/")) {
+    return IS_DEV ? "no-cache" : "public, max-age=86400";
+  }
+  return "no-cache, max-age=0, must-revalidate";
+}
+
 // --- Static file server ---
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -7087,7 +7180,14 @@ const httpServer = createServer(async (req, res) => {
     const safePath = join(isVendor ? VENDOR_DIR : CLIENT_DIR, filePath.replace(/\.\./g, ""));
     if (existsSync(safePath) && statSync(safePath).isFile()) {
       const ext = extname(safePath);
-      res.writeHead(200, { "content-type": mime[ext] || "application/octet-stream" });
+      res.writeHead(200, {
+        "content-type": mime[ext] || "application/octet-stream",
+        "cache-control": staticCacheControl(url.pathname, url.searchParams),
+      });
+      if (url.pathname === "/" || url.pathname === "/index.html") {
+        res.end(renderVersionedIndexHtml(readFileSync(safePath, "utf8")));
+        return;
+      }
       res.end(readFileSync(safePath));
       return;
     }
@@ -9750,4 +9850,5 @@ setInterval(() => {
 httpServer.listen(PORT, () => {
   console.log(`Crystal Express: Postcard Pals running on http://localhost:${PORT}`);
   void pollPendingBtcpayInvoices();
+  maybePurgeBunnyOnDeploy();
 });
