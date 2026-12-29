@@ -13098,14 +13098,25 @@ class MainScene extends Phaser.Scene {
       });
     }
 
-    // Players who are aboard the train ride visibly on the two green vans.
-    const vans = this.trainCars.filter((car) => car.kind === "van");
+    // Players who are aboard a train ride visibly on that train's two green vans.
+    const vansByTrain = new Map();
+    for (const car of this.trainCars) {
+      if (car.kind !== "van") continue;
+      if (!vansByTrain.has(car.trainId)) vansByTrain.set(car.trainId, []);
+      vansByTrain.get(car.trainId).push(car);
+    }
     const riding = people
       .filter((p) => p.aboard)
       .slice()
       .sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    riding.forEach((person, i) => {
-      const van = vans[i % vans.length];
+    const riderCounts = new Map();
+    riding.forEach((person) => {
+      const trainId = Number(person.trainId) === 1 ? 1 : 0;
+      const vans = vansByTrain.get(trainId) || vansByTrain.get(0) || [];
+      if (vans.length === 0) return;
+      const riderIndex = riderCounts.get(trainId) || 0;
+      riderCounts.set(trainId, riderIndex + 1);
+      const van = vans[riderIndex % vans.length];
       if (!van) return;
       const col = Math.max(0, Math.min(7, Number(person.col) || 0));
       const row = Math.max(1, Math.min(10, Number(person.row) || 1));

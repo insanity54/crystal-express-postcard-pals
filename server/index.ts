@@ -620,6 +620,7 @@ type Player = {
   stationId: number;
   ridingTo: number | null;
   aboard: boolean;
+  ridingTrainId: number | null;
   stamps: Record<string, number>; // postage stamp inventory (stampId -> count)
   cancelledStamps: CancelledStamp[]; // lifted collectible cancelled stamps
   soldDesigns: number; // postage designs sold under the current identity (max 999)
@@ -671,6 +672,7 @@ type Person = {
   stationId: number; // station where the player stands (last station when aboard)
   ridingTo: number | null; // destination station while waiting/riding, else null
   aboard: boolean; // true while the player is on the train
+  trainId: number | null; // train the player is aboard (0 red, 1 blue), else null
 };
 
 // --- World setup ---
@@ -1503,6 +1505,7 @@ db.exec(`
     station_id INTEGER NOT NULL,
     riding_to INTEGER,
     aboard INTEGER NOT NULL DEFAULT 0,
+    riding_train_id INTEGER,
     sold_designs INTEGER NOT NULL DEFAULT 0,
     last_name_change_at INTEGER NOT NULL DEFAULT 0,
     stamp_order_json TEXT NOT NULL DEFAULT '[]',
@@ -1804,6 +1807,7 @@ for (const [col, def] of [
   ["playtime_ms", "INTEGER NOT NULL DEFAULT 0"],
   ["biz_postcards", "INTEGER NOT NULL DEFAULT 0"],
   ["voice_id", "INTEGER NOT NULL DEFAULT 1"],
+  ["riding_train_id", "INTEGER"],
 ] as const) {
   if (!playerCols.some((c) => c.name === col)) {
     db.exec(`ALTER TABLE players ADD COLUMN ${col} ${def}`);
@@ -1912,6 +1916,7 @@ type PlayerRow = {
   station_id: number;
   riding_to: number | null;
   aboard: number;
+  riding_train_id: number | null;
   sold_designs: number;
   last_name_change_at: number;
   stamp_order_json: string;
@@ -2105,11 +2110,11 @@ type PasskeySessionRow = {
 
 const findPlayerBySessionStmt = db.query("SELECT * FROM players WHERE session_id = ?");
 const insertPlayerStmt = db.query(
-  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, biz_postcards, col, row, voice_id, station_id, riding_to, aboard, sold_designs, last_name_change_at, stamp_order_json, cancelled_order_json, cassette_autoplay, catalog_pickup_day, created_at, last_seen_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  `INSERT INTO players (id, session_id, name, crystals, rp, tickets, postcards, biz_postcards, col, row, voice_id, station_id, riding_to, aboard, riding_train_id, sold_designs, last_name_change_at, stamp_order_json, cancelled_order_json, cassette_autoplay, catalog_pickup_day, created_at, last_seen_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 );
 const updatePlayerStmt = db.query(
-  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, biz_postcards = ?, col = ?, row = ?, voice_id = ?, station_id = ?, riding_to = ?, aboard = ?, sold_designs = ?, last_name_change_at = ?, stamp_order_json = ?, cancelled_order_json = ?, cassette_autoplay = ?, catalog_pickup_day = ?, last_seen_at = ?
+  `UPDATE players SET name = ?, crystals = ?, rp = ?, tickets = ?, postcards = ?, biz_postcards = ?, col = ?, row = ?, voice_id = ?, station_id = ?, riding_to = ?, aboard = ?, riding_train_id = ?, sold_designs = ?, last_name_change_at = ?, stamp_order_json = ?, cancelled_order_json = ?, cassette_autoplay = ?, catalog_pickup_day = ?, last_seen_at = ?
    WHERE id = ?`
 );
 const addPlayerPlaytimeStmt = db.query(
@@ -2826,6 +2831,7 @@ function savePlayer(p: Player) {
     p.stationId,
     p.ridingTo,
     p.aboard ? 1 : 0,
+    p.aboard && (p.ridingTrainId === 0 || p.ridingTrainId === 1) ? p.ridingTrainId : null,
     Math.max(0, Math.floor(Number(p.soldDesigns) || 0)),
     Math.max(0, Number(p.lastNameChangeAt) || 0),
     JSON.stringify(Array.isArray(p.stampOrder) ? p.stampOrder : []),
@@ -4150,6 +4156,7 @@ function personFromPlayer(p: Player): Person {
     stationId: p.stationId,
     ridingTo: p.ridingTo,
     aboard: p.aboard,
+    trainId: p.aboard ? p.ridingTrainId : null,
   };
 }
 
@@ -4163,6 +4170,7 @@ function persistPerson(person: Person) {
   p.stationId = person.stationId;
   p.ridingTo = person.ridingTo;
   p.aboard = person.aboard;
+  p.ridingTrainId = person.aboard ? person.trainId : null;
   savePlayer(p);
   markOwnerStationVisit(person, { force: true });
 }
@@ -4194,6 +4202,12 @@ function playerFromRow(row: PlayerRow): Player {
   if (ridingTo != null && !placeById(ridingTo)) ridingTo = null;
   let aboard = !!row.aboard;
   if (aboard && ridingTo == null) aboard = false;
+  let ridingTrainId = row.riding_train_id == null ? null : Number(row.riding_train_id);
+  if (!Number.isInteger(ridingTrainId) || (ridingTrainId !== 0 && ridingTrainId !== 1)) {
+    ridingTrainId = null;
+  }
+  if (aboard && ridingTrainId == null) ridingTrainId = 0;
+  if (!aboard) ridingTrainId = null;
   const stamps: Record<string, number> = {};
   for (const sr of getPlayerStampsStmt.all(row.id) as { stamp_id: string; count: number }[]) {
     if (sr.count > 0 && stampById.has(sr.stamp_id)) stamps[sr.stamp_id] = sr.count;
@@ -4214,6 +4228,7 @@ function playerFromRow(row: PlayerRow): Player {
     stationId,
     ridingTo,
     aboard,
+    ridingTrainId,
     stamps,
     cancelledStamps: cancelledStampsFor(row.id),
     soldDesigns: Math.max(0, Math.floor(Number(row.sold_designs) || 0)),
@@ -4256,6 +4271,7 @@ function createPlayer(sessionId: string | null): Player {
     stationId: start?.id ?? 0,
     ridingTo: null,
     aboard: false,
+    ridingTrainId: null,
     stamps: {},
     cancelledStamps: [],
     soldDesigns: 0,
@@ -4282,6 +4298,7 @@ function createPlayer(sessionId: string | null): Player {
     p.stationId,
     p.ridingTo,
     p.aboard ? 1 : 0,
+    p.aboard && (p.ridingTrainId === 0 || p.ridingTrainId === 1) ? p.ridingTrainId : null,
     p.soldDesigns,
     p.lastNameChangeAt,
     JSON.stringify(p.stampOrder),
@@ -5618,17 +5635,19 @@ function handleTrainStop(stationId: number, tr: TrainState) {
   const stationName = placeName(stationId);
   let peopleChanged = false;
   for (const person of people.values()) {
-    if (person.aboard && person.ridingTo === stationId) {
-      // Arrived at their destination station.
+    if (person.aboard && person.trainId === tr.id && person.ridingTo === stationId) {
+      // Arrived at their destination station on the train they boarded.
       person.stationId = stationId;
       person.ridingTo = null;
       person.aboard = false;
+      person.trainId = null;
       persistPerson(person);
       peopleChanged = true;
       io.to(playerRoom(person.id)).emit("travel:update", { message: `Arrived at ${stationName}!` });
     } else if (!person.aboard && person.ridingTo != null && person.stationId === stationId) {
-      // Boarding the train at their current station.
+      // Boarding this train at their current station.
       person.aboard = true;
+      person.trainId = tr.id;
       persistPerson(person);
       peopleChanged = true;
       const destName = placeName(person.ridingTo);
@@ -5707,7 +5726,9 @@ function tickTrain(tr: TrainState, now: number, dt: number, stopPoints: StopPoin
       letters.some((l) => l.status === "waiting" && l.fromStationId === loc.id) ||
       packages.some((pkg) => pkg.status === "waiting" && pkg.fromStationId === loc.id);
     const hasRiders = Array.from(people.values()).some((p) =>
-      p.aboard ? p.ridingTo === loc.id : p.ridingTo != null && p.stationId === loc.id
+      p.aboard
+        ? p.trainId === tr.id && p.ridingTo === loc.id
+        : p.ridingTo != null && p.stationId === loc.id
     );
     const isActive = loc.station
       ? loc.station.status === "gm" || loc.station.status === "active" || loc.station.status === "building"
