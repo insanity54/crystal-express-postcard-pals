@@ -5,6 +5,7 @@ import { join, extname, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { S3Client } from "bun";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { inflateSync } from "node:zlib";
 import { Database } from "bun:sqlite";
 import {
@@ -6906,6 +6907,23 @@ function renderPrometheusMetrics(): string {
 
   const blocks = [
     promMetric(
+      "crystal_express_build_info",
+      "Build version and source hashes of the running server (always 1).",
+      "gauge",
+      [
+        {
+          labels: {
+            version: BUILD_INFO.version,
+            commit: BUILD_INFO.commit,
+            server: BUILD_INFO.server,
+            main_js: BUILD_INFO.mainJs,
+            style_css: BUILD_INFO.styleCss,
+          },
+          value: 1,
+        },
+      ]
+    ),
+    promMetric(
       "crystal_express_players_online",
       "Number of distinct players currently connected.",
       "gauge",
@@ -7258,6 +7276,53 @@ function fileAssetVersion(path: string): string {
 const ASSET_VERSIONS = {
   mainJs: fileAssetVersion(MAIN_JS_FILE),
   styleCss: fileAssetVersion(STYLE_CSS_FILE),
+};
+
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")) as {
+      version?: unknown;
+    };
+    return typeof pkg.version === "string" ? pkg.version.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+function resolveBuildCommit(): string {
+  const envCommit = [
+    process.env.GIT_COMMIT,
+    process.env.SOURCE_COMMIT,
+    process.env.SOURCE_COMMIT_SHA,
+    process.env.COOLIFY_COMMIT,
+    process.env.COOLIFY_SOURCE_COMMIT,
+    process.env.COOLIFY_COMMIT_SHA,
+    process.env.GITHUB_SHA,
+    process.env.COMMIT_SHA,
+  ]
+    .map((value) => (value || "").trim())
+    .find(Boolean);
+  if (envCommit) return envCommit.slice(0, 64);
+  try {
+    const out = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {
+      cwd: join(import.meta.dir, ".."),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2000,
+    }).trim();
+    return out ? out.slice(0, 64) : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+const BUILD_INFO = {
+  version:
+    (process.env.APP_VERSION || readPackageVersion()).trim().slice(0, 64) || "unknown",
+  commit: resolveBuildCommit(),
+  server: fileAssetVersion(join(import.meta.dir, "index.ts")) || "unknown",
+  mainJs: ASSET_VERSIONS.mainJs || "unknown",
+  styleCss: ASSET_VERSIONS.styleCss || "unknown",
 };
 
 function renderVersionedIndexHtml(raw: string): string {
