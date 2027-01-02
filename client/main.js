@@ -254,6 +254,7 @@ function setPaperStylesFromServer(list) {
       finalized: row.finalized !== undefined ? !!row.finalized : true,
       finalizedAt: row.finalizedAt ?? null,
       listed: !!row.listed,
+      inventory: Math.max(0, Math.floor(Number(row.inventory) || 0)),
     });
   }
   paperStyleCatalog = next;
@@ -856,8 +857,29 @@ function postcardPaperStock(paper) {
   return blankPostcardCountForStyle(paper);
 }
 
+function pocketPaperStyleItemFor(styleId) {
+  const id = normalizePostcardPaper(styleId);
+  const list = Array.isArray(pocketSlots) ? pocketSlots : [];
+  return (
+    list.find(
+      (item) =>
+        item &&
+        item.kind === "paper_style" &&
+        normalizePostcardPaper(item.styleId) === id
+    ) || null
+  );
+}
+
 function ensureComposerPaperStock() {
   if (reusedPocketCard) return false;
+  const styleItem = pocketPaperStyleItemFor(composerPaper);
+  if (
+    styleItem &&
+    (paperStyleEditorActive || Number(styleItem.slot) === Number(composerBlankSlot))
+  ) {
+    composerBlankSlot = Number(styleItem.slot);
+    return false;
+  }
   const allStyles = availableBlankPaperStyleIds();
   const styles = avoidAutomaticBizPaper ? allStyles.filter((id) => id !== "biz") : allStyles;
   const before = composerPaper;
@@ -1085,7 +1107,8 @@ function refreshPostcardEditorAccess() {
   }
   const hasStock = postcardPaperStock(activePaper) > 0;
   const editingExisting = !!reusedPocketCard;
-  const canEdit = hasStock || editingExisting;
+  const editingStyle = isPaperStyleEditorMode() && !!pocketPaperStyleItemFor(activePaper);
+  const canEdit = hasStock || editingExisting || editingStyle;
   const body = $("postcardEditorBody");
   const out = $("postcardOutOfStock");
   if (body) body.style.display = canEdit ? "" : "none";
@@ -1925,32 +1948,18 @@ function customOwnedStyleDesignsInPocket() {
   const designs = new Map();
   const list = Array.isArray(pocketSlots) ? pocketSlots : [];
   for (const item of list) {
-    if (!item) continue;
-    let styleId = "";
-    let art = "";
-    let sourceSlot = null;
-    if (item.kind === "postcard" && isCustomPaper(item.paper)) {
-      styleId = normalizePostcardPaper(item.paper);
-      art = item.imageData || "";
-      sourceSlot = item.slot;
-    } else if (item.kind === "blank_postcard" && isCustomPaper(item.styleId)) {
-      styleId = normalizePostcardPaper(item.styleId);
-      sourceSlot = item.slot;
-    } else {
-      continue;
-    }
+    if (!item || item.kind !== "paper_style") continue;
+    const styleId = normalizePostcardPaper(item.styleId);
+    if (!isCustomPaper(styleId)) continue;
     const meta = postcardPaperMeta(styleId);
     if (!meta.custom || String(meta.ownerId || "") !== String(me.id || "")) continue;
-    const existing = designs.get(styleId);
-    if (!existing || (item.kind === "postcard" && !existing.fromPostcard)) {
-      designs.set(styleId, {
-        styleId,
-        meta,
-        art: art || meta.art,
-        fromPostcard: item.kind === "postcard",
-        sourceSlot,
-      });
-    }
+    if (designs.has(styleId)) continue;
+    designs.set(styleId, {
+      styleId,
+      meta,
+      art: meta.art,
+      sourceSlot: item.slot,
+    });
   }
   return Array.from(designs.values());
 }
@@ -1990,11 +1999,12 @@ function renderPrintingShopDesigns() {
     name.textContent = design.meta.label;
     const status = document.createElement("div");
     status.className = "print-design-status";
+    const inventory = Math.max(0, Math.floor(Number(design.meta.inventory) || 0));
     status.textContent = design.meta.finalized
       ? design.meta.listed
-        ? `Finalized - Postcard kiosk ${design.meta.priceRp} RP`
-        : "Finalized"
-      : "Draft";
+        ? `Finalized - Postcard kiosk ${design.meta.priceRp} RP - Inventory: ${inventory}`
+        : `Finalized - Inventory: ${inventory}`
+      : `Draft - Inventory: ${inventory}`;
     info.append(name, status);
     const btn = document.createElement("button");
     btn.type = "button";
@@ -2072,10 +2082,11 @@ function renderStationKiosk(station) {
     name.textContent = meta.label;
     const status = document.createElement("div");
     status.className = "kiosk-style-status";
+    const inventory = Math.max(0, Math.floor(Number(meta.inventory) || 0));
     status.textContent = meta.finalized
       ? meta.listed
-        ? `Listed - ${meta.priceRp} RP`
-        : "Finalized"
+        ? `Listed - ${meta.priceRp} RP - Inventory: ${inventory}`
+        : `Finalized - Inventory: ${inventory}`
       : "Draft";
     info.append(name, status);
     const controls = document.createElement("div");
@@ -2167,15 +2178,25 @@ function refreshPaperShopUI() {
     const price = document.createElement("div");
     price.className = "paper-shop-price";
     price.textContent = `${Math.max(0, Number(offer.priceRp) || 0)} RP`;
+    const inventory = Math.max(0, Math.floor(Number(offer.inventory) || 0));
+    const soldOut = !!offer.custom && inventory <= 0;
+    const stock = document.createElement("div");
+    stock.className = "paper-shop-stock muted small";
+    if (offer.custom) {
+      stock.textContent = soldOut ? "Sold out" : `${inventory} in stock`;
+    }
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn small primary";
-    btn.textContent = "Buy";
+    btn.textContent = soldOut ? "Sold out" : "Buy";
+    btn.disabled = soldOut;
     btn.addEventListener("click", () => {
       setMsg($("paperShopMsg"), "", "");
       socketEmitWithErrorTarget("paperShopMsg", "paper:buy-blank", { styleId: offer.styleId });
     });
-    card.append(img, name, price, btn);
+    card.append(img, name, price);
+    if (offer.custom) card.appendChild(stock);
+    card.appendChild(btn);
     list.appendChild(card);
   }
 }
@@ -2527,6 +2548,7 @@ socket.on("paper:custom-created", ({ style, slot } = {}) => {
         finalized: meta.finalized,
         finalizedAt: meta.finalizedAt,
         listed: meta.listed,
+        inventory: meta.inventory,
       })),
       style,
     ];
@@ -2884,13 +2906,15 @@ socket.on("pocket:update", (slots) => {
   if (isAtPrintingShop()) refreshPrintingShopPanel();
 });
 
-socket.on("postcard:pocketed", ({ letterId, slot, updated }) => {
+socket.on("postcard:pocketed", ({ letterId, slot, updated, paperStyle } = {}) => {
   const openOrderForm = pendingOpenOrderFormAfterPocket;
   pendingOpenOrderFormAfterPocket = false;
   pocketingPostcard = false;
   playUiSfx(PICKUP_SFX, 0.9);
   resetPostcard();
-  const text = `Postcard ${updated ? "saved" : "pocketed"} in slot ${Number(slot) + 1}. Edits kept.`;
+  const text = paperStyle
+    ? `Paper style ${updated ? "saved" : "pocketed"} in slot ${Number(slot) + 1}.`
+    : `Postcard ${updated ? "saved" : "pocketed"} in slot ${Number(slot) + 1}. Edits kept.`;
   if ($("postcardShopMsg")) setMsg($("postcardShopMsg"), text, "ok");
   if ($("letterMsg")) setMsg($("letterMsg"), text, "ok");
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
@@ -2981,7 +3005,7 @@ async function loadPocketPostcardIntoEditor(card) {
         ? currentCmcItemIds()
         : [];
   reusedPocketCard = card;
-  paperStyleEditorActive = isCustomPaper(card.paper);
+  paperStyleEditorActive = false;
   renderPostcardGradeImprint();
   const destSel = $("stationSelect");
   if (activePostcardPaper() === "biz") {
@@ -2992,7 +3016,6 @@ async function loadPocketPostcardIntoEditor(card) {
   }
   pocketingPostcard = false;
   const paper = activePostcardPaper();
-  const custom = isCustomPaper(paper);
   prepareEditorCanvasForPaper(paper);
   refreshPostcardEditorAccess();
   const hint = $("postcardHint");
@@ -3001,54 +3024,33 @@ async function loadPocketPostcardIntoEditor(card) {
     hint.textContent =
       paper === "biz"
         ? "Loaded pocketed postcard. Spin to the postage side and send it again."
-        : custom
-          ? "Loaded pocketed custom style. Draw on the art and borders or spin to draw the postage side."
-          : "Draw over the existing postcard, then spin to the postage side, affix a new stamp, and send it again.";
+        : "Draw over the existing postcard, then spin to the postage side, affix a new stamp, and send it again.";
   }
   setPostcardRotation(0, false);
   refreshStampSelect();
   updateSendState();
 
-  if (custom) {
+  if (isCustomPaper(paper)) {
     await Promise.all([loadPostcardPaperImage(paper), loadPostcardPaperPostageImage(paper)]);
-    setActiveDrawingCanvas(artCanvas);
-    fillCanvasDirect(artCanvas, "#fff1e8");
-    const artCtx = artCanvas.getContext("2d");
-    const img = new Image();
-    await new Promise((resolve) => {
-      img.onload = resolve;
-      img.onerror = resolve;
-      img.src = card.imageData;
-    });
-    if (artCtx && img.naturalWidth > 0) {
-      artCtx.imageSmoothingEnabled = false;
-      artCtx.drawImage(
-        img,
-        CUSTOM_STYLE_BLEED,
-        CUSTOM_STYLE_BLEED,
-        CUSTOM_STYLE_WIDTH,
-        CUSTOM_STYLE_HEIGHT
-      );
-    }
-  } else {
-    ctx.fillStyle = "#fff1e8";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = false;
-    const img = new Image();
-    await new Promise((resolve) => {
-      img.onload = resolve;
-      img.onerror = resolve;
-      img.src = card.imageData;
-    });
-    if (img.naturalWidth > 0) {
-      if (img.naturalWidth === 296 && img.naturalHeight === 206) {
-        ctx.drawImage(img, 16, 16, 264, 176, 0, 0, 264, 176);
-      } else {
-        const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
-        const w = img.naturalWidth * scale;
-        const h = img.naturalHeight * scale;
-        ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-      }
+  }
+  setActiveDrawingCanvas(artCanvas);
+  fillCanvasDirect(artCanvas, "#fff1e8");
+  const artCtx = artCanvas.getContext("2d");
+  const img = new Image();
+  await new Promise((resolve) => {
+    img.onload = resolve;
+    img.onerror = resolve;
+    img.src = card.imageData;
+  });
+  if (artCtx && img.naturalWidth > 0) {
+    artCtx.imageSmoothingEnabled = false;
+    if (img.naturalWidth === 296 && img.naturalHeight === 206) {
+      artCtx.drawImage(img, 16, 16, 264, 176, 0, 0, 264, 176);
+    } else {
+      const scale = Math.min(artCanvas.width / img.naturalWidth, artCanvas.height / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      artCtx.drawImage(img, (artCanvas.width - w) / 2, (artCanvas.height - h) / 2, w, h);
     }
   }
   editorCanvasPaperId = paper;
@@ -3352,9 +3354,11 @@ socket.on("trash:fetched", ({ kind, name, message } = {}) => {
         ? "Fetched postcard from the trash."
         : kind === "paper"
           ? "Fetched blank paper from the trash."
-          : kind === "blank_postcard"
-            ? "Fetched postcards from the trash."
-            : "Fetched item from the trash.");
+          : kind === "paper_style"
+            ? "Fetched paper style from the trash."
+            : kind === "blank_postcard"
+              ? "Fetched postcards from the trash."
+              : "Fetched item from the trash.");
   if ($(target)) setMsg($(target), text, "ok");
   if ($("pocketMsg")) setMsg($("pocketMsg"), text, "ok");
 });
@@ -7628,6 +7632,7 @@ function pocketItemKind(item) {
     item.kind === "cassette" ||
     item.kind === "catalog" ||
     item.kind === "paper" ||
+    item.kind === "paper_style" ||
     item.kind === "blank_postcard" ||
     item.kind === "book"
   ) {
@@ -7754,6 +7759,62 @@ function makePocketSlotElement(slot, item) {
     });
     actions.append(createBtn, recycleBtn, trashBtn);
     el.append(head, artWrap, name, meta, actions);
+    return el;
+  }
+  if (kind === "paper_style") {
+    const styleId = normalizePostcardPaper(item.styleId || "alpha");
+    const styleMeta = postcardPaperMeta(styleId);
+    el.className = "pocket-slot occupied pocket-paper-style-slot pocket-style-slot";
+    const head = document.createElement("div");
+    head.className = "pedestal-head";
+    const num = document.createElement("span");
+    num.className = "pedestal-num";
+    num.textContent = `Slot ${slot + 1}`;
+    head.appendChild(num);
+    const artWrap = document.createElement("div");
+    artWrap.className = "pocket-item-art-wrap";
+    const stack = document.createElement("div");
+    stack.className = "pocket-bundle-stack pocket-style-stack";
+    for (const layer of ["bundle-back1", "bundle-front"]) {
+      const layerImg = document.createElement("img");
+      layerImg.className = `pocket-blank-postcard-img ${layer}`;
+      layerImg.src = styleMeta.art;
+      layerImg.alt = layer === "bundle-front" ? `${postcardPaperLabel(styleId)} paper style` : "";
+      layerImg.draggable = false;
+      stack.appendChild(layerImg);
+    }
+    const styleTag = document.createElement("span");
+    styleTag.className = "pocket-style-tag";
+    styleTag.textContent = "STYLE";
+    artWrap.append(stack, styleTag);
+    const name = document.createElement("div");
+    name.className = "pocket-item-name";
+    name.textContent = postcardPaperLabel(styleId);
+    const meta = document.createElement("div");
+    meta.className = "pocket-item-meta";
+    meta.textContent = "Paper style";
+    const actions = document.createElement("div");
+    actions.className = "pocket-actions";
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn small primary";
+    editBtn.textContent = "Edit";
+    editBtn.title = "Edit this paper style";
+    editBtn.addEventListener("click", () => {
+      beginBlankPostcardEdit(slot, styleId, { paperStyleEditor: true });
+    });
+    const trashBtn = document.createElement("button");
+    trashBtn.type = "button";
+    trashBtn.className = "btn small";
+    trashBtn.textContent = "Trash";
+    trashBtn.title = "Trash this paper style";
+    trashBtn.addEventListener("click", () => {
+      setMsg($("pocketMsg"), "", "");
+      socketEmitWithErrorTarget("pocketMsg", "paperStyle:trash", { slot });
+    });
+    actions.append(editBtn, trashBtn);
+    el.append(head, artWrap, name, meta, actions);
+    el.appendChild(makePocketSlotFiller());
     return el;
   }
   if (kind === "blank_postcard") {
@@ -8089,12 +8150,6 @@ function makePocketSlotElement(slot, item) {
   recycleOverlay.addEventListener("click", (e) => e.stopPropagation());
   recycleOverlay.appendChild(confirmPocketRecycleBtn);
   imgWrap.appendChild(recycleOverlay);
-  if (isCustomPaper(card.paper)) {
-    const styleTag = document.createElement("span");
-    styleTag.className = "pocket-style-tag";
-    styleTag.textContent = "STYLE";
-    imgWrap.appendChild(styleTag);
-  }
 
   const from = document.createElement("div");
   from.className = "pocket-from";
@@ -9259,7 +9314,18 @@ function beginBlankPostcardEdit(slot, styleId = null, { paperStyleEditor = false
   const item = Array.isArray(pocketSlots) ? pocketSlots[slot] : null;
   const id = normalizePostcardPaper(styleId || item?.styleId || "alpha");
   avoidAutomaticBizPaper = false;
-  if (postcardPaperStock(id) <= 0) return;
+  const editingStyle = !!paperStyleEditor && isCustomPaper(id);
+  if (editingStyle) {
+    if (
+      !item ||
+      item.kind !== "paper_style" ||
+      normalizePostcardPaper(item.styleId) !== id
+    ) {
+      return;
+    }
+  } else if (postcardPaperStock(id) <= 0) {
+    return;
+  }
   composerPaper = id;
   composerBlankSlot = slot;
   resetPostcard(true);
@@ -10168,6 +10234,11 @@ function refreshPostcardLabels() {
 function updateSendState() {
   const btn = $("btnSend");
   if (!btn) return;
+  if (isPaperStyleEditorMode()) {
+    btn.disabled = true;
+    btn.title = "Pocket this paper style to keep editing it later";
+    return;
+  }
   if (activePostcardPaper() === "biz") {
     const destValue = $("stationSelect")?.value || "";
     const cmcValue = String(clubhouseLoc?.id ?? -4);
@@ -11128,6 +11199,16 @@ function getCanvasBaseImage() {
   bctx.imageSmoothingEnabled = false;
   if (paper === "biz") {
     drawMailorderFormTemplate(items, bctx, baseCanvas);
+  } else if (
+    baseCanvas.width === CUSTOM_STYLE_WIDTH &&
+    baseCanvas.height === CUSTOM_STYLE_HEIGHT
+  ) {
+    bctx.fillStyle = "#fff1e8";
+    bctx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);
+    const img = getPostcardPaperFaceImage(paper, "art");
+    if (img.complete && img.naturalWidth > 0) {
+      bctx.drawImage(img, 0, 0, baseCanvas.width, baseCanvas.height);
+    }
   } else if (paper === "dummy") {
     bctx.fillStyle = "#f3ef7d";
     bctx.fillRect(0, 0, baseCanvas.width, baseCanvas.height);

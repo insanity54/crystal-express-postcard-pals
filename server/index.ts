@@ -57,7 +57,7 @@ const BLANK_POSTCARD_PRICE_RP = 12;
 const CUSTOM_PAPER_PRICE_RP = 25;
 const PRINT_BATCH_POSTCARDS = 8;
 const PRINT_BATCH_RP_COST = 25;
-const BLANK_POSTCARD_BUNDLE_MAX = 64;
+const BLANK_POSTCARD_BUNDLE_MAX = 9999;
 const KIOSK_PRICE_MAX_RP = 1000000;
 const BOOK_RECYCLE_RP = 10;
 const ID_VOICE_IDS = [1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16] as const;
@@ -2981,6 +2981,7 @@ function customPaperStyleView(row: PaperStyleRow) {
     finalized: row.finalized_at != null,
     finalizedAt: row.finalized_at ?? null,
     listed: !!row.kiosk_listed,
+    inventory: blankPostcardInventoryCount(row.owner_id, row.id),
   };
 }
 
@@ -3086,6 +3087,7 @@ function paperShopOffersForLocation(locationId: number) {
         priceRp: meta.priceRp,
         ownerId: meta.ownerId,
         custom: true,
+        inventory: meta.inventory,
       });
     }
   }
@@ -3113,6 +3115,17 @@ function emitPaperCatalogUpdate() {
 const XEROX_SFX_DURATION_MS = 1660;
 const styleCopyNextAt = new Map<string, number>();
 
+function consumePaperStyleItems(playerId: string, styleId: string): boolean {
+  let changed = false;
+  for (const row of pocketActiveRows(playerId)) {
+    if ((row.kind || "postcard") !== "paper_style") continue;
+    if (String(row.item_ref || "") !== styleId) continue;
+    clearPocketSlot(playerId, row.slot);
+    changed = true;
+  }
+  return changed;
+}
+
 function completeStyleCopyJob(playerId: string, styleId: string) {
   const p = players.get(playerId) || loadPlayerById(playerId);
   if (!p) return;
@@ -3126,6 +3139,7 @@ function completeStyleCopyJob(playerId: string, styleId: string) {
   }
   const now = gameNow();
   finalizePaperStyleStmt.run(now, now, styleId, p.id);
+  const consumedStyle = consumePaperStyleItems(p.id, styleId);
   const person = people.get(p.id);
   const atPrintingShop = !!person && !person.aboard && person.stationId === PRINTING_SHOP_ID;
   const added = atPrintingShop ? addBlankPostcardBatch(p.id, styleId, PRINT_BATCH_POSTCARDS) : null;
@@ -3154,6 +3168,7 @@ function completeStyleCopyJob(playerId: string, styleId: string) {
     PRINTING_SHOP_ID,
     now
   );
+  if (consumedStyle) emitPocketUpdate(p.id);
   emitPaperCatalogUpdate();
   notifyTrash();
   const message = atPrintingShop
@@ -3222,7 +3237,7 @@ function addPaperSheetToPocket(playerId: string): number {
   return slot;
 }
 
-function pocketStackRow(p: Player, rawSlot: unknown, kind: "paper" | "blank_postcard") {
+function pocketStackRow(p: Player, rawSlot: unknown, kind: "paper" | "blank_postcard" | "paper_style") {
   const slot = Number(rawSlot);
   if (!Number.isInteger(slot) || slot < 0 || slot >= POCKET_SLOTS) return null;
   const row = pocketRowAt(p.id, slot);
@@ -3287,6 +3302,29 @@ function consumeBlankPostcardRow(playerId: string, row: PocketRow) {
   } else {
     clearPocketSlot(playerId, row.slot);
   }
+}
+
+function blankPostcardRowsForStyle(playerId: string, styleId: string): PocketRow[] {
+  return pocketActiveRows(playerId).filter(
+    (row) =>
+      (row.kind || "postcard") === "blank_postcard" &&
+      String(row.item_ref || "alpha") === styleId &&
+      blankPostcardStackCount(row) > 0
+  );
+}
+
+function blankPostcardInventoryCount(playerId: string, styleId: string): number {
+  return blankPostcardRowsForStyle(playerId, styleId).reduce(
+    (sum, row) => sum + blankPostcardStackCount(row),
+    0
+  );
+}
+
+function consumeOneBlankPostcardOfStyle(playerId: string, styleId: string): boolean {
+  const rows = blankPostcardRowsForStyle(playerId, styleId);
+  if (rows.length === 0) return false;
+  consumeBlankPostcardRow(playerId, rows[0]);
+  return true;
 }
 
 function addBlankPostcardBatch(playerId: string, styleId: string, amount: number): { slot: number } | null {
@@ -3381,21 +3419,11 @@ function resolveTrashedBlankStyleId(itemRef: unknown, detail: unknown): string |
 }
 
 function playerPocketHasStyleDesign(playerId: string, styleId: string): boolean {
-  for (const row of pocketActiveRows(playerId)) {
-    const kind = row.kind || "postcard";
-    if (kind === "blank_postcard" && String(row.item_ref || "") === styleId) return true;
-    if (kind === "postcard" && row.letter_id) {
-      const letter = letters.find((entry) => entry.id === row.letter_id);
-      if (
-        letter &&
-        letter.status === "pocketed" &&
-        normalizePostcardPaper(letter.paper) === styleId
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return pocketActiveRows(playerId).some(
+    (row) =>
+      (row.kind || "postcard") === "paper_style" &&
+      String(row.item_ref || "") === styleId
+  );
 }
 
 function ownedActiveStationForPlayer(p: Player): Station | null {
@@ -3597,6 +3625,17 @@ function pocketItemsFor(playerId: string) {
       };
       continue;
     }
+    if (kind === "paper_style") {
+      const styleId = String(row.item_ref || "");
+      if (!styleId || !paperStyleViewById(styleId)) continue;
+      slots[row.slot] = {
+        kind: "paper_style",
+        slot: row.slot,
+        styleId,
+        updatedAt: row.updated_at,
+      };
+      continue;
+    }
     if (kind === "blank_postcard") {
       const styleId = String(row.item_ref || "alpha");
       if (!paperStyleViewById(styleId)) continue;
@@ -3627,7 +3666,7 @@ function savePocketItem(playerId: string, slot: number, kind: "cassette" | "cata
 function savePocketStack(
   playerId: string,
   slot: number,
-  kind: "paper" | "blank_postcard",
+  kind: "paper" | "blank_postcard" | "paper_style",
   refId: string | null,
   count: number
 ) {
@@ -4989,6 +5028,31 @@ function migratePaperStylesFinalization() {
   setWorldStmt.run("paper_styles_finalization_v1", String(now));
 }
 
+function serializedPaperStyleName(ownerName: string, serial: number): string {
+  const raw = Math.max(0, Math.floor(Number(serial) || 0));
+  const n = raw % 1000;
+  return `${ownerName} paper ${String(n).padStart(3, "0")}`;
+}
+
+function migratePaperStyleSerialNames() {
+  const marker = getWorldStmt.get("paper_style_serial_names_v1") as { value: string } | null;
+  if (marker) return;
+  const rows = db
+    .query("SELECT id, owner_id FROM paper_styles ORDER BY owner_id ASC, created_at ASC, id ASC")
+    .all() as Array<{ id: string; owner_id: string }>;
+  const ownerNameStmt = db.query("SELECT name FROM players WHERE id = ?");
+  const updateNameStmt = db.query("UPDATE paper_styles SET name = ? WHERE id = ?");
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const count = (counts.get(row.owner_id) || 0) + 1;
+    counts.set(row.owner_id, count);
+    const owner = ownerNameStmt.get(row.owner_id) as { name: string } | null;
+    const ownerName = String(owner?.name || "Player").trim() || "Player";
+    updateNameStmt.run(serializedPaperStyleName(ownerName, count), row.id);
+  }
+  setWorldStmt.run("paper_style_serial_names_v1", String(gameNow()));
+}
+
 function migratePocketCardboardToCardstock() {
   const rows = db
     .query(
@@ -5107,6 +5171,7 @@ migrateLegacyBlankPostcards();
 migratePocketCardboardToCardstock();
 migrateLegacyCustomPaperStyles();
 migratePaperStylesFinalization();
+migratePaperStyleSerialNames();
 deliverWeeklyCatalogs(gameNow(), false);
 syncStationsWithDb();
 ensureBuiltinPaperAssignments();
@@ -8753,6 +8818,7 @@ io.on("connection", (socket) => {
     let pocketDirty = false;
     if (blankRow) {
       consumeBlankPostcardRow(p.id, blankRow);
+      emitPaperCatalogUpdate();
       pocketDirty = true;
     }
     if (reusedLetter && reusedSlot >= 0) {
@@ -8762,7 +8828,7 @@ io.on("connection", (socket) => {
       pocketDirty = true;
     }
     if (pocketDirty) emitPocketUpdate(p.id);
-    if (paperStyleEdit !== false) {
+    if (paperStyleEdit === true) {
       updateCustomPaperStyleFromLetter(p, chosenPaper, imageData, postageImageData);
     }
     savePlayer(p);
@@ -8923,6 +8989,56 @@ io.on("connection", (socket) => {
       return socket.emit("error:msg", "Draw a postcard first");
     }
     const requestedPaper = normalizePostcardPaper(paper);
+    if (
+      paperStyleEdit === true &&
+      !reusedLetterId &&
+      requestedPaper.startsWith(CUSTOM_PAPER_PREFIX)
+    ) {
+      const styleRow = getPaperStyleStmt.get(requestedPaper) as PaperStyleRow | null;
+      if (!styleRow || !styleRow.active || styleRow.owner_id !== p.id) {
+        return socket.emit("error:msg", "That paper style is no longer available");
+      }
+      updateCustomPaperStyleFromLetter(p, requestedPaper, imageData, postageImageData);
+      const rows = pocketActiveRows(p.id);
+      const existingStyle = rows.find(
+        (row) =>
+          (row.kind || "postcard") === "paper_style" &&
+          String(row.item_ref || "") === requestedPaper
+      );
+      let targetSlot = existingStyle ? existingStyle.slot : -1;
+      if (targetSlot < 0) {
+        const requestedSlot = Number(blankSlot);
+        if (
+          Number.isInteger(requestedSlot) &&
+          requestedSlot >= 0 &&
+          requestedSlot < POCKET_SLOTS &&
+          !pocketRowAt(p.id, requestedSlot)
+        ) {
+          targetSlot = requestedSlot;
+        }
+      }
+      if (targetSlot < 0) targetSlot = firstFreePocketSlot(p.id);
+      if (targetSlot < 0) {
+        return socket.emit("error:msg", `Your pocket is full (${POCKET_SLOTS} items)`);
+      }
+      savePocketStack(p.id, targetSlot, "paper_style", requestedPaper, 1);
+      emitPocketUpdate(p.id);
+      emitPaperCatalogUpdate();
+      socket.emit("postcard:pocketed", {
+        letterId: null,
+        slot: targetSlot,
+        updated: !!existingStyle,
+        paperStyle: true,
+        styleId: requestedPaper,
+        paper: requestedPaper,
+        postcards: p.postcards,
+        bizPostcards: p.bizPostcards,
+        postageSlots: [null, null, null, null, null],
+        mailorderForm: [],
+        mailorderError: null,
+      });
+      return;
+    }
     const requestedSlots = normalizePostageSlots(postageSlots);
     let requestedMailorderForm = parseMailorderForm(mailorderForm);
     if (requestedPaper === "biz" && requestedMailorderForm.length === 0) {
@@ -8994,6 +9110,7 @@ io.on("connection", (socket) => {
       saveLetter(letter);
       if (slotIdx !== blankRow.slot) consumeBlankPostcardRow(p.id, blankRow);
       savePocketSlot(p.id, slotIdx, letter.id, true);
+      emitPaperCatalogUpdate();
     }
     if (reused && letter) {
       letter.imageData = imageData;
@@ -9010,7 +9127,7 @@ io.on("connection", (socket) => {
       }
       saveLetter(letter);
     }
-    if (letter && paperStyleEdit !== false) {
+    if (letter && paperStyleEdit === true) {
       updateCustomPaperStyleFromLetter(p, letter.paper, imageData, postageImageData);
     }
     if (!reused) socket.emit("player:update", p);
@@ -9095,8 +9212,12 @@ io.on("connection", (socket) => {
     if (targetSlot < 0) return socket.emit("error:msg", `Your pocket is full (${POCKET_SLOTS} items)`);
     const now = gameNow();
     const existing = ownerPaperStylesStmt.all(p.id) as unknown as PaperStyleRow[];
+    const totalStyles =
+      (db.query("SELECT COUNT(*) AS count FROM paper_styles WHERE owner_id = ?").get(p.id) as
+        | { count: number }
+        | null)?.count || existing.length;
     const styleId = `${CUSTOM_PAPER_PREFIX}${randomUUID()}`;
-    const name = `${p.name}'s Paper${existing.length > 0 ? ` ${existing.length + 1}` : ""}`;
+    const name = serializedPaperStyleName(p.name, totalStyles + 1);
     insertPaperStyleStmt.run(
       styleId,
       p.id,
@@ -9108,10 +9229,10 @@ io.on("connection", (socket) => {
       now
     );
     if (left === 0) {
-      savePocketStack(p.id, row.slot, "blank_postcard", styleId, 1);
+      savePocketStack(p.id, row.slot, "paper_style", styleId, 1);
     } else {
       savePocketStack(p.id, row.slot, "paper", null, left);
-      savePocketStack(p.id, targetSlot, "blank_postcard", styleId, 1);
+      savePocketStack(p.id, targetSlot, "paper_style", styleId, 1);
     }
     const created = getPaperStyleStmt.get(styleId) as PaperStyleRow | null;
     emitPocketUpdate(p.id);
@@ -9122,6 +9243,25 @@ io.on("connection", (socket) => {
       cardstockSlot: row.slot,
       cardstockCount: left,
     });
+  });
+
+  socket.on("paperStyle:trash", ({ slot }: { slot?: number } = {}) => {
+    const p = socketPlayer(socket);
+    const row = pocketStackRow(p, slot, "paper_style");
+    if (!row) return socket.emit("error:msg", "Choose a paper style from your pocket");
+    const styleId = String(row.item_ref || "");
+    const style = paperStyleViewById(styleId);
+    trashPocketStack(
+      p,
+      row,
+      "paper_style",
+      style?.name || "Paper style",
+      "Paper style",
+      1,
+      styleId
+    );
+    emitPaperCatalogUpdate();
+    socket.emit("paper:trashed", { kind: "paper_style", message: "Trashed paper style." });
   });
 
   socket.on("blank:trash", ({ slot }: { slot?: number } = {}) => {
@@ -9139,6 +9279,7 @@ io.on("connection", (socket) => {
       count,
       String(row.item_ref || "alpha")
     );
+    emitPaperCatalogUpdate();
     socket.emit("paper:trashed", {
       kind: "blank_postcard",
       message: count > 1 ? `Trashed ${count} postcards.` : "Trashed postcard.",
@@ -9155,18 +9296,28 @@ io.on("connection", (socket) => {
     const offers = paperShopOffersForLocation(person.stationId);
     const offer = offers.find((entry) => String(entry.styleId || "") === id);
     if (!offer) return socket.emit("error:msg", "That paper style is not sold here");
+    const ownerId = offer.ownerId ? String(offer.ownerId) : "";
+    const isCustomOffer = !!offer.custom && !!ownerId;
+    if (isCustomOffer && blankPostcardInventoryCount(ownerId, id) <= 0) {
+      return socket.emit("error:msg", "That postcard style is sold out");
+    }
     const price = Math.max(0, Number(offer.priceRp) || 0);
     if (p.rp < price) return socket.emit("error:msg", `Need ${price} RP to buy a postcard`);
     const slot = firstFreePocketSlot(p.id);
     if (slot < 0) return socket.emit("error:msg", `Your pocket is full (${POCKET_SLOTS} items)`);
+    if (isCustomOffer && !consumeOneBlankPostcardOfStyle(ownerId, id)) {
+      return socket.emit("error:msg", "That postcard style is sold out");
+    }
     p.rp -= price;
     savePlayer(p);
     savePocketStack(p.id, slot, "blank_postcard", id, 1);
-    if (offer.ownerId && String(offer.ownerId) !== p.id) {
-      creditPlayerRp(String(offer.ownerId), price);
+    if (ownerId && ownerId !== p.id) {
+      creditPlayerRp(ownerId, price);
     }
+    if (isCustomOffer) emitPocketUpdate(ownerId);
     socket.emit("player:update", p);
     emitPocketUpdate(p.id);
+    emitPaperCatalogUpdate();
     socket.emit("paper:purchased", {
       styleId: id,
       name: String(offer.name || "Postcard"),
@@ -9641,6 +9792,7 @@ io.on("connection", (socket) => {
       }
       markPocketTrashRestoredStmt.run(now, row.id);
       emitPocketUpdate(p.id);
+      emitPaperCatalogUpdate();
       notifyTrash();
       const style = paperStyleViewById(styleId);
       socket.emit("trash:fetched", {
@@ -9648,6 +9800,45 @@ io.on("connection", (socket) => {
         name: style?.name || "Blank Postcard",
         count,
         message: `Fetched ${count} blank postcard${count === 1 ? "" : "s"} from the trash.`,
+      });
+      return;
+    }
+
+    if (itemKind === "paper_style") {
+      const row = getPocketTrashStmt.get(itemId) as
+        | {
+            id: string;
+            kind: string;
+            item_ref: string | null;
+            trash_location_id: number | null;
+            restored_at: number | null;
+          }
+        | null;
+      if (
+        !row ||
+        row.kind !== "paper_style" ||
+        row.trash_location_id !== person.stationId ||
+        row.restored_at != null
+      ) {
+        return socket.emit("error:msg", "That paper style is no longer in the trash");
+      }
+      const styleId = String(row.item_ref || "");
+      const style = styleId ? paperStyleViewById(styleId) : null;
+      if (!styleId || !style) {
+        return socket.emit("error:msg", "That paper style is no longer available");
+      }
+      const slot = requireFreeSlot();
+      if (slot == null) return;
+      markPocketTrashRestoredStmt.run(now, row.id);
+      savePocketStack(p.id, slot, "paper_style", styleId, 1);
+      emitPocketUpdate(p.id);
+      emitPaperCatalogUpdate();
+      notifyTrash();
+      socket.emit("trash:fetched", {
+        kind: "paper_style",
+        name: style.name || "Paper style",
+        slot,
+        message: "Fetched paper style from the trash.",
       });
       return;
     }
