@@ -870,8 +870,11 @@ body {
   text-align: center;
 }
 .shop-card.featured { border-color: var(--p-yellow); background: var(--p-pale-yellow); box-shadow: 0 0 0 2px var(--p-orange) inset; }
+.shop-card .btn { width: 100%; }
+.shop-card .btn + .btn { margin-top: 8px; }
 .shop-amt { font-size: 24px; font-weight: 800; color: var(--p-dk-purple); margin-bottom: 4px; }
-.shop-name { font-weight: 800; margin-bottom: 12px; color: var(--ink-soft); }
+.shop-name { font-weight: 800; margin-bottom: 6px; color: var(--ink-soft); }
+.shop-price { font-size: 11px; font-weight: 700; color: var(--p-dk-purple); margin-bottom: 10px; line-height: 1.35; }
 .muted { color: var(--ink-soft); font-size: 13px; line-height: 1.5; }
 .muted.small { font-size: 12px; }
 code { background: var(--p-peach); padding: 1px 4px; border-radius: 4px; font-size: 0.95em; }
@@ -3370,14 +3373,25 @@ button.biz-postage-slot {
   color: var(--p-white);
 }
 .history-order { margin-top: 4px; }
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
 .history-link {
   display: inline-block;
-  margin-top: 6px;
   font-size: 12px;
   font-weight: 800;
   color: var(--p-dk-blue);
 }
 .history-link:hover { color: var(--p-red); }
+.history-cancel-btn {
+  min-height: 28px;
+  padding: 0 6px;
+  font-size: 11px;
+}
 .clubhouse-contact {
   display: flex;
   flex-wrap: wrap;

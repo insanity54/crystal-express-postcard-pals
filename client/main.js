@@ -66,9 +66,21 @@ function bufferToBase64Url(value) {
 }
 const invoiceParams = new URLSearchParams(window.location.search);
 let pendingInvoiceOrderId = invoiceParams.get("invoice");
-if (pendingInvoiceOrderId) {
-  pendingInvoiceOrderId = pendingInvoiceOrderId.slice(0, 128);
-  invoiceParams.delete("invoice");
+let pendingPaypalOrderId = invoiceParams.get("paypal_order");
+let pendingPaypalCancelled = invoiceParams.get("paypal_cancel");
+if (pendingInvoiceOrderId || pendingPaypalOrderId || pendingPaypalCancelled) {
+  if (pendingInvoiceOrderId) {
+    pendingInvoiceOrderId = pendingInvoiceOrderId.slice(0, 128);
+    invoiceParams.delete("invoice");
+  }
+  if (pendingPaypalOrderId) {
+    pendingPaypalOrderId = pendingPaypalOrderId.slice(0, 128);
+    invoiceParams.delete("paypal_order");
+  }
+  if (pendingPaypalCancelled) {
+    pendingPaypalCancelled = pendingPaypalCancelled.slice(0, 128);
+    invoiceParams.delete("paypal_cancel");
+  }
   const remaining = invoiceParams.toString();
   window.history.replaceState(
     null,
@@ -80,6 +92,10 @@ let trackedInvoiceOrderId = null;
 const finishedInvoiceOrders = new Set();
 let invoicePollTimer = null;
 let invoicePollGeneration = 0;
+let trackedPaypalOrderId = null;
+const finishedPaypalOrders = new Set();
+let paypalPollTimer = null;
+let paypalPollGeneration = 0;
 let stations = [];
 let people = []; // connected players' villagers (server-assigned)
 let stationMail = { waiting: {} }; // waiting postcards per origin station
@@ -2435,6 +2451,15 @@ socket.on("init", (data) => {
     pendingInvoiceOrderId = null;
     startInvoiceTracking(orderId);
   }
+  if (pendingPaypalOrderId) {
+    const orderId = pendingPaypalOrderId;
+    pendingPaypalOrderId = null;
+    startPaypalTracking(orderId);
+  }
+  if (pendingPaypalCancelled) {
+    pendingPaypalCancelled = null;
+    setMsg($("shopMsg"), "PayPal checkout cancelled. No crystals were added.", "error");
+  }
 });
 
 socket.on("time:update", ({ serverNow, skippedDays } = {}) => {
@@ -2751,6 +2776,19 @@ socket.on("btcpay:credited", (payload) => {
   if (orderId) {
     finishedInvoiceOrders.add(orderId);
     if (trackedInvoiceOrderId === orderId) stopInvoicePolling();
+  }
+  if (Number.isFinite(crystals) && crystals > 0) {
+    setMsg($("shopMsg"), `Payment settled! +${crystals} crystals added.`, "ok");
+  }
+  markInvoiceHistoryStale();
+});
+
+socket.on("paypal:credited", (payload) => {
+  const orderId = typeof payload?.orderId === "string" ? payload.orderId : "";
+  const crystals = Number(payload?.crystals);
+  if (orderId) {
+    finishedPaypalOrders.add(orderId);
+    if (trackedPaypalOrderId === orderId) stopPaypalPolling();
   }
   if (Number.isFinite(crystals) && crystals > 0) {
     setMsg($("shopMsg"), `Payment settled! +${crystals} crystals added.`, "ok");
@@ -4098,16 +4136,153 @@ function startInvoiceTracking(orderId) {
   void check();
 }
 
+function stopPaypalPolling() {
+  paypalPollGeneration += 1;
+  if (paypalPollTimer) {
+    clearTimeout(paypalPollTimer);
+    paypalPollTimer = null;
+  }
+  trackedPaypalOrderId = null;
+}
+
+function startPaypalTracking(orderId) {
+  if (
+    !orderId ||
+    !me ||
+    finishedPaypalOrders.has(orderId) ||
+    trackedPaypalOrderId === orderId
+  ) {
+    return;
+  }
+  if (trackedPaypalOrderId) stopPaypalPolling();
+  trackedPaypalOrderId = orderId;
+  const token = ++paypalPollGeneration;
+  let attempts = 0;
+  let lastStatus = "";
+
+  const schedule = (delay) => {
+    if (token !== paypalPollGeneration) return;
+    paypalPollTimer = setTimeout(check, delay);
+  };
+
+  const check = async () => {
+    if (token !== paypalPollGeneration) return;
+    if (!me) {
+      schedule(1000);
+      return;
+    }
+    try {
+      const res = await authFetch(`/api/paypal/order/${encodeURIComponent(orderId)}`, {
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (token !== paypalPollGeneration) return;
+      if (!res.ok || !data.ok) {
+        setMsg($("shopMsg"), data.error || "Could not check PayPal payment status", "error");
+        finishedPaypalOrders.add(orderId);
+        stopPaypalPolling();
+        return;
+      }
+      if (data.status && data.status !== lastStatus) {
+        lastStatus = String(data.status);
+        markInvoiceHistoryStale();
+      }
+      if (data.credited || data.status === "COMPLETED") {
+        setMsg($("shopMsg"), `Payment settled! +${data.crystals} crystals added.`, "ok");
+        finishedPaypalOrders.add(orderId);
+        stopPaypalPolling();
+        return;
+      }
+      if (data.status === "VOIDED" || data.status === "EXPIRED") {
+        setMsg($("shopMsg"), "PayPal order expired or was cancelled. No crystals were added.", "error");
+        finishedPaypalOrders.add(orderId);
+        stopPaypalPolling();
+        return;
+      }
+      attempts += 1;
+      if (attempts >= 180) {
+        setMsg(
+          $("shopMsg"),
+          "Still waiting for PayPal payment confirmation. Crystals will be added automatically when the payment completes.",
+          ""
+        );
+        stopPaypalPolling();
+        return;
+      }
+      setMsg(
+        $("shopMsg"),
+        data.status === "APPROVED"
+          ? "PayPal payment approved - capturing payment..."
+          : "Waiting for PayPal payment confirmation...",
+        ""
+      );
+      schedule(attempts < 12 ? 4000 : 10000);
+    } catch {
+      if (token !== paypalPollGeneration) return;
+      attempts += 1;
+      if (attempts >= 180) {
+        stopPaypalPolling();
+        return;
+      }
+      setMsg($("shopMsg"), "Waiting for PayPal payment confirmation...", "");
+      schedule(10000);
+    }
+  };
+
+  void check();
+}
+
 let crystalInvoiceCreating = false;
+let paypalOrderCreating = false;
+function setCheckoutButtonsDisabled(disabled) {
+  document.querySelectorAll("[data-pack], [data-paypal-pack]").forEach((b) => {
+    b.disabled = disabled;
+  });
+}
+
+function openCheckoutTab() {
+  let tab = null;
+  try {
+    tab = window.open("about:blank", "_blank");
+  } catch {
+    tab = null;
+  }
+  if (tab) {
+    try {
+      tab.opener = null;
+    } catch {}
+  }
+  return tab;
+}
+
+function closeCheckoutTab(tab) {
+  if (!tab) return;
+  try {
+    tab.close();
+  } catch {}
+}
+
+function openCheckoutUrl(tab, url) {
+  if (tab) {
+    try {
+      tab.location.href = url;
+      return true;
+    } catch {}
+  }
+  try {
+    return !!window.open(url, "_blank", "noopener");
+  } catch {
+    return false;
+  }
+}
+
 document.querySelectorAll("[data-pack]").forEach((btn) => {
   btn.addEventListener("click", async () => {
-    if (!me || crystalInvoiceCreating) return;
+    if (!me || crystalInvoiceCreating || paypalOrderCreating) return;
     const packId = btn.dataset.pack;
+    const checkoutTab = openCheckoutTab();
     crystalInvoiceCreating = true;
-    const buttons = Array.from(document.querySelectorAll("[data-pack]"));
-    buttons.forEach((b) => {
-      b.disabled = true;
-    });
+    setCheckoutButtonsDisabled(true);
     setMsg($("shopMsg"), "Creating BTCPay invoice...", "");
     try {
       const res = await authFetch("/api/btcpay/create-invoice", {
@@ -4117,22 +4292,62 @@ document.querySelectorAll("[data-pack]").forEach((btn) => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok || !data.checkoutLink) {
+        closeCheckoutTab(checkoutTab);
         setMsg($("shopMsg"), data.error || "Purchase failed", "error");
         return;
       }
       setMsg(
         $("shopMsg"),
-        `Opening BTCPay checkout ($${data.amount} ${data.currency} for ${data.crystals} crystals)...`,
+        `Opening BTCPay checkout ($${data.amount} ${data.currency}${data.discountPercent ? `, ${data.discountPercent}% Bitcoin discount` : ""} for ${data.crystals} crystals)...`,
         "ok"
       );
-      window.location.assign(data.checkoutLink);
+      if (!openCheckoutUrl(checkoutTab, data.checkoutLink)) {
+        setMsg($("shopMsg"), "Checkout popup was blocked. Allow popups to open checkout.", "error");
+      }
     } catch {
+      closeCheckoutTab(checkoutTab);
       setMsg($("shopMsg"), "Network error", "error");
     } finally {
       crystalInvoiceCreating = false;
-      buttons.forEach((b) => {
-        b.disabled = false;
+      setCheckoutButtonsDisabled(false);
+    }
+  });
+});
+
+document.querySelectorAll("[data-paypal-pack]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    if (!me || crystalInvoiceCreating || paypalOrderCreating) return;
+    const packId = btn.dataset.paypalPack;
+    const checkoutTab = openCheckoutTab();
+    paypalOrderCreating = true;
+    setCheckoutButtonsDisabled(true);
+    setMsg($("shopMsg"), "Creating PayPal order...", "");
+    try {
+      const res = await authFetch("/api/paypal/create-order", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ packId }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.checkoutLink) {
+        closeCheckoutTab(checkoutTab);
+        setMsg($("shopMsg"), data.error || "Purchase failed", "error");
+        return;
+      }
+      setMsg(
+        $("shopMsg"),
+        `Opening PayPal checkout ($${data.amount} ${data.currency} for ${data.crystals} crystals)...`,
+        "ok"
+      );
+      if (!openCheckoutUrl(checkoutTab, data.checkoutLink)) {
+        setMsg($("shopMsg"), "Checkout popup was blocked. Allow popups to open checkout.", "error");
+      }
+    } catch {
+      closeCheckoutTab(checkoutTab);
+      setMsg($("shopMsg"), "Network error", "error");
+    } finally {
+      paypalOrderCreating = false;
+      setCheckoutButtonsDisabled(false);
     }
   });
 });
@@ -5369,6 +5584,20 @@ function invoiceStatusDisplay(inv) {
     return { text: `Credited +${inv.crystals} crystals`, cls: "ok" };
   }
   const status = String(inv.status || "");
+  if (inv.provider === "paypal") {
+    if (status === "COMPLETED") return { text: "Paid - crediting crystals", cls: "ok" };
+    if (status === "APPROVED") return { text: "Payment approved - capturing", cls: "pending" };
+    if (status === "CREATED" || status === "SAVED" || status === "PAYER_ACTION_REQUIRED") {
+      return { text: "Awaiting payment", cls: "pending" };
+    }
+    if (status === "CANCELLED") {
+      return { text: "Cancelled - no payment credited", cls: "error" };
+    }
+    if (status === "VOIDED" || status === "EXPIRED") {
+      return { text: "Expired - no payment credited", cls: "error" };
+    }
+    return { text: status || "Unknown", cls: "" };
+  }
   if (status === "Settled") return { text: "Paid - crediting crystals", cls: "ok" };
   if (status === "Processing") {
     return { text: "Payment detected - waiting for confirmation", cls: "pending" };
@@ -5432,17 +5661,92 @@ function renderClubhouseHistory() {
     meta.append(date, status);
     const order = document.createElement("div");
     order.className = "history-order muted small";
-    order.textContent = `Order ${String(inv.orderId || "").slice(0, 8)}`;
+    const providerLabel = inv.provider === "paypal" ? "PayPal" : "Bitcoin";
+    order.textContent = `Order ${String(inv.orderId || "").slice(0, 8)} · ${providerLabel}`;
     row.append(head, meta, order);
-    if (!inv.credited && (inv.status === "New" || inv.status === "Processing") && inv.checkoutLink) {
+    const openable =
+      inv.status === "New" ||
+      inv.status === "Processing" ||
+      inv.status === "CREATED" ||
+      inv.status === "SAVED" ||
+      inv.status === "APPROVED" ||
+      inv.status === "PAYER_ACTION_REQUIRED";
+    const canCancel =
+      !inv.credited &&
+      !!inv.orderId &&
+      (inv.provider === "paypal"
+        ? inv.status === "CREATED" ||
+          inv.status === "SAVED" ||
+          inv.status === "PAYER_ACTION_REQUIRED"
+        : inv.status === "New");
+    const actions = document.createElement("div");
+    actions.className = "history-actions";
+    if (!inv.credited && openable && inv.checkoutLink) {
       const link = document.createElement("a");
       link.className = "history-link";
       link.href = inv.checkoutLink;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = inv.status === "New" ? "Open checkout" : "View payment";
-      row.appendChild(link);
+      link.textContent =
+        inv.status === "New" ||
+        inv.status === "CREATED" ||
+        inv.status === "SAVED" ||
+        inv.status === "PAYER_ACTION_REQUIRED"
+          ? "Open checkout"
+          : "View payment";
+      actions.appendChild(link);
     }
+    if (canCancel) {
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn small history-cancel-btn";
+      cancelBtn.textContent = "Cancel Order";
+      cancelBtn.title = "Cancel this unpaid order";
+      cancelBtn.addEventListener("click", async () => {
+        if (cancelBtn.disabled) return;
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = "Cancelling...";
+        setMsg($("shopMsg"), "Cancelling order...", "");
+        const provider = inv.provider === "paypal" ? "paypal" : "btcpay";
+        const endpoint =
+          provider === "paypal"
+            ? `/api/paypal/order/${encodeURIComponent(inv.orderId)}/cancel`
+            : `/api/btcpay/order/${encodeURIComponent(inv.orderId)}/cancel`;
+        try {
+          const res = await authFetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            setMsg($("shopMsg"), data.error || "Could not cancel order", "error");
+            cancelBtn.disabled = false;
+            cancelBtn.textContent = "Cancel Order";
+            return;
+          }
+          if (provider === "paypal") {
+            finishedPaypalOrders.add(inv.orderId);
+            if (trackedPaypalOrderId === inv.orderId) stopPaypalPolling();
+          } else {
+            finishedInvoiceOrders.add(inv.orderId);
+            if (trackedInvoiceOrderId === inv.orderId) stopInvoicePolling();
+          }
+          setMsg(
+            $("shopMsg"),
+            data.message || "Order cancelled. No crystals were added.",
+            "ok"
+          );
+          markInvoiceHistoryStale();
+        } catch {
+          setMsg($("shopMsg"), "Network error", "error");
+          cancelBtn.disabled = false;
+          cancelBtn.textContent = "Cancel Order";
+        }
+      });
+      actions.appendChild(cancelBtn);
+    }
+    if (actions.children.length > 0) row.appendChild(actions);
     container.appendChild(row);
   }
 }
@@ -5455,13 +5759,27 @@ async function loadClubhouseHistory(force = false) {
   invoiceHistoryError = "";
   if (isAtClubhouse()) renderClubhouseHistory();
   try {
-    const res = await authFetch("/api/btcpay/invoices", { cache: "no-store" });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.ok) {
-      invoiceHistory = Array.isArray(data.invoices) ? data.invoices : [];
+    const [btcRes, paypalRes] = await Promise.all([
+      authFetch("/api/btcpay/invoices", { cache: "no-store" }),
+      authFetch("/api/paypal/orders", { cache: "no-store" }),
+    ]);
+    const btcData = await btcRes.json().catch(() => ({}));
+    const paypalData = await paypalRes.json().catch(() => ({}));
+    const btcOk = btcRes.ok && btcData.ok;
+    const paypalOk = paypalRes.ok && paypalData.ok;
+    if (btcOk || paypalOk) {
+      const btcInvoices = (
+        btcOk && Array.isArray(btcData.invoices) ? btcData.invoices : []
+      ).map((invoice) => ({ ...invoice, provider: "bitcoin" }));
+      const paypalOrders =
+        paypalOk && Array.isArray(paypalData.orders) ? paypalData.orders : [];
+      invoiceHistory = [...btcInvoices, ...paypalOrders].sort(
+        (a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)
+      );
       invoiceHistoryLoaded = true;
     } else {
-      invoiceHistoryError = data.error || "Could not load transaction history";
+      invoiceHistoryError =
+        btcData.error || paypalData.error || "Could not load transaction history";
     }
   } catch {
     invoiceHistoryError = "Network error loading transaction history";

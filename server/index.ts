@@ -367,6 +367,16 @@ const BTCPAY_STORE_ID =
 const BTCPAY_API_KEY = (process.env.BTCPAY_API_KEY || "").trim();
 const BTCPAY_WEBHOOK_SECRET = (process.env.BTCPAY_WEBHOOK_SECRET || "").trim();
 const BTCPAY_POLL_MS = Math.max(5_000, Number(process.env.BTCPAY_POLL_MS || 60_000) || 60_000);
+const PAYPAL_API_BASE = (
+  process.env.PAYPAL_API_BASE ||
+  (process.env.PAYPAL_ENV === "sandbox" || process.env.PAYPAL_MODE === "sandbox"
+    ? "https://api-m.sandbox.paypal.com"
+    : "https://api-m.paypal.com")
+).replace(/\/+$/, "");
+const PAYPAL_CLIENT_ID = (process.env.PAYPAL_CLIENT_ID || "").trim();
+const PAYPAL_CLIENT_SECRET = (process.env.PAYPAL_CLIENT_SECRET || "").trim();
+const PAYPAL_POLL_MS = Math.max(5_000, Number(process.env.PAYPAL_POLL_MS || 60_000) || 60_000);
+const PAYPAL_ORDER_TTL_MS = 3 * 60 * 60 * 1000;
 const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.APP_URL || "").replace(/\/+$/, "");
 const BUNNY_PULL_ZONE_ID = Math.max(0, Number(process.env.BUNNY_PULL_ZONE_ID || 7277765) || 0);
 const BUNNY_API_KEY = (process.env.BUNNY_API_KEY || "").trim();
@@ -440,6 +450,12 @@ const CRYSTAL_PACKS: Record<string, CrystalPack> = {
   p3000: { id: "p3000", crystals: 3000, amount: "5.00", currency: "USD", label: "Conductor Pack" },
   p30000: { id: "p30000", crystals: 30000, amount: "25.00", currency: "USD", label: "Rail Baron Pack" },
 };
+const BITCOIN_DISCOUNT_PERCENT = 15;
+function bitcoinDiscountedAmount(amount: string): string {
+  const numeric = Number(amount);
+  if (!Number.isFinite(numeric)) return amount;
+  return (Math.round(numeric * (100 - BITCOIN_DISCOUNT_PERCENT)) / 100).toFixed(2);
+}
 
 // --- Config ---
 const CRYSTAL_COST_LETTER = 48;
@@ -1750,6 +1766,26 @@ db.exec(`
     ON btcpay_invoices(btcpay_invoice_id);
   CREATE INDEX IF NOT EXISTS idx_btcpay_invoices_pending
     ON btcpay_invoices(status, monitoring_expires_at);
+  CREATE TABLE IF NOT EXISTS paypal_orders (
+    order_id TEXT PRIMARY KEY,
+    paypal_order_id TEXT,
+    player_id TEXT NOT NULL,
+    pack_id TEXT NOT NULL,
+    crystals INTEGER NOT NULL,
+    amount TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    status TEXT NOT NULL,
+    approve_link TEXT,
+    capture_id TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    settled_at INTEGER,
+    credited_at INTEGER
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_paypal_orders_paypal_id
+    ON paypal_orders(paypal_order_id);
+  CREATE INDEX IF NOT EXISTS idx_paypal_orders_pending
+    ON paypal_orders(status, credited_at);
   CREATE TABLE IF NOT EXISTS passkey_credentials (
     id TEXT PRIMARY KEY,
     player_id TEXT NOT NULL,
@@ -2088,6 +2124,22 @@ type BtcpayInvoiceRow = {
   settled_at: number | null;
   credited_at: number | null;
 };
+type PaypalOrderRow = {
+  order_id: string;
+  paypal_order_id: string | null;
+  player_id: string;
+  pack_id: string;
+  crystals: number;
+  amount: string;
+  currency: string;
+  status: string;
+  approve_link: string | null;
+  capture_id: string | null;
+  created_at: number;
+  expires_at: number | null;
+  settled_at: number | null;
+  credited_at: number | null;
+};
 type PasskeyCredentialRow = {
   id: string;
   player_id: string;
@@ -2332,6 +2384,26 @@ const pendingBtcpayInvoicesStmt = db.query(
 );
 const listBtcpayInvoicesByPlayerStmt = db.query(
   "SELECT * FROM btcpay_invoices WHERE player_id = ? ORDER BY created_at DESC LIMIT 25"
+);
+const insertPaypalOrderStmt = db.query(
+  `INSERT INTO paypal_orders (order_id, paypal_order_id, player_id, pack_id, crystals, amount, currency, status, approve_link, capture_id, created_at, expires_at, settled_at, credited_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, NULL)`
+);
+const getPaypalOrderStmt = db.query("SELECT * FROM paypal_orders WHERE order_id = ?");
+const updatePaypalOrderStateStmt = db.query(
+  "UPDATE paypal_orders SET status = ?, approve_link = COALESCE(?, approve_link) WHERE order_id = ?"
+);
+const completePaypalOrderStmt = db.query(
+  "UPDATE paypal_orders SET status = 'COMPLETED', settled_at = COALESCE(settled_at, ?), capture_id = COALESCE(?, capture_id) WHERE order_id = ?"
+);
+const creditPaypalOrderStmt = db.query(
+  "UPDATE paypal_orders SET status = 'COMPLETED', settled_at = COALESCE(settled_at, ?), credited_at = ? WHERE order_id = ? AND credited_at IS NULL"
+);
+const pendingPaypalOrdersStmt = db.query(
+  "SELECT * FROM paypal_orders WHERE credited_at IS NULL AND paypal_order_id IS NOT NULL AND status NOT IN ('VOIDED', 'EXPIRED', 'CANCELLED') AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at ASC"
+);
+const listPaypalOrdersByPlayerStmt = db.query(
+  "SELECT * FROM paypal_orders WHERE player_id = ? ORDER BY created_at DESC LIMIT 25"
 );
 const insertPriceSnapshotStmt = db.query(
   "INSERT INTO price_snapshots (fetched_at, btc_usd, source) VALUES (?, ?, ?)"
@@ -5930,6 +6002,12 @@ function fetchBtcpayInvoice(apiInvoiceId: string): Promise<BtcpayInvoiceApi> {
   );
 }
 
+function markBtcpayInvoiceInvalid(apiInvoiceId: string): Promise<BtcpayInvoiceApi> {
+  return btcpayRequest(`/invoices/${encodeURIComponent(apiInvoiceId)}/status`, "POST", {
+    status: "Invalid",
+  });
+}
+
 function applyInvoiceCredit(row: BtcpayInvoiceRow, settledAtMs: number): boolean {
   const creditTx = db.transaction(
     (orderId: string, playerId: string, crystals: number, settledAt: number) => {
@@ -6015,6 +6093,292 @@ async function pollPendingBtcpayInvoices(): Promise<void> {
   } finally {
     btcpayPollBusy = false;
   }
+}
+
+// --- PayPal checkout ---
+type PaypalOrderApi = {
+  id?: string;
+  status?: string;
+  links?: Array<{ rel?: string; href?: string }>;
+  purchase_units?: Array<{
+    payments?: { captures?: Array<{ id?: string; status?: string }> };
+  }>;
+};
+
+function paypalConfigured(): boolean {
+  return !!(PAYPAL_CLIENT_ID && PAYPAL_CLIENT_SECRET);
+}
+
+let paypalTokenCache: { token: string; expiresAt: number } = { token: "", expiresAt: 0 };
+
+async function paypalAccessToken(force = false): Promise<string> {
+  if (!paypalConfigured()) throw new Error("PayPal is not configured");
+  if (!force && paypalTokenCache.token && Date.now() < paypalTokenCache.expiresAt - 30_000) {
+    return paypalTokenCache.token;
+  }
+  const basic = Buffer.from(`${PAYPAL_CLIENT_ID}:${PAYPAL_CLIENT_SECRET}`).toString("base64");
+  const res = await fetch(`${PAYPAL_API_BASE}/v1/oauth2/token`, {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${basic}`,
+      Accept: "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: "grant_type=client_credentials",
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await res.text().catch(() => "");
+  if (!res.ok) throw new Error(`PayPal auth HTTP ${res.status}: ${text.slice(0, 300)}`);
+  let data: any = null;
+  try {
+    data = JSON.parse(text || "{}");
+  } catch {
+    data = null;
+  }
+  const token = typeof data?.access_token === "string" ? data.access_token : "";
+  if (!token) throw new Error("PayPal auth response missing access_token");
+  const expiresIn = Math.max(60, Number(data?.expires_in) || 3600);
+  paypalTokenCache = { token, expiresAt: Date.now() + expiresIn * 1000 };
+  return token;
+}
+
+async function paypalRequest(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  extraHeaders: Record<string, string> = {}
+): Promise<any> {
+  if (!paypalConfigured()) throw new Error("PayPal is not configured");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await paypalAccessToken(attempt > 0);
+    const res = await fetch(`${PAYPAL_API_BASE}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...extraHeaders,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const text = await res.text().catch(() => "");
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (res.status === 401 && attempt === 0) continue;
+    if (!res.ok) throw new Error(`PayPal HTTP ${res.status}: ${text.slice(0, 300)}`);
+    return data;
+  }
+  throw new Error("PayPal request failed");
+}
+
+function paypalApprovalLink(order: PaypalOrderApi | null): string {
+  const links = Array.isArray(order?.links) ? order.links : [];
+  const link = links.find(
+    (entry) =>
+      entry &&
+      (entry.rel === "approve" || entry.rel === "payer-action") &&
+      typeof entry.href === "string" &&
+      entry.href
+  );
+  return link ? String(link.href) : "";
+}
+
+function paypalCaptureId(order: PaypalOrderApi | null): string | null {
+  const captures = order?.purchase_units?.[0]?.payments?.captures;
+  if (Array.isArray(captures)) {
+    for (const capture of captures) {
+      if (capture && typeof capture.id === "string" && capture.id) return capture.id;
+    }
+  }
+  return null;
+}
+
+function createPaypalOrderApi(input: {
+  pack: CrystalPack;
+  orderId: string;
+  returnURL: string;
+  cancelURL: string;
+}): Promise<PaypalOrderApi> {
+  return paypalRequest(
+    "/v2/checkout/orders",
+    "POST",
+    {
+      intent: "CAPTURE",
+      purchase_units: [
+        {
+          reference_id: input.orderId,
+          custom_id: input.orderId,
+          invoice_id: input.orderId,
+          description: `${input.pack.label} - ${input.pack.crystals} crystals`,
+          amount: {
+            currency_code: input.pack.currency,
+            value: input.pack.amount,
+          },
+        },
+      ],
+      application_context: {
+        brand_name: "Crystal Express: Postcard Pals",
+        locale: "en-US",
+        shipping_preference: "NO_SHIPPING",
+        user_action: "PAY_NOW",
+        return_url: input.returnURL,
+        cancel_url: input.cancelURL,
+      },
+    },
+    { "PayPal-Request-Id": input.orderId }
+  );
+}
+
+function fetchPaypalOrderApi(apiOrderId: string): Promise<PaypalOrderApi> {
+  return paypalRequest(`/v2/checkout/orders/${encodeURIComponent(apiOrderId)}`);
+}
+
+function capturePaypalOrderApi(apiOrderId: string, requestId: string): Promise<PaypalOrderApi> {
+  return paypalRequest(
+    `/v2/checkout/orders/${encodeURIComponent(apiOrderId)}/capture`,
+    "POST",
+    {},
+    { "PayPal-Request-Id": requestId }
+  );
+}
+
+function applyPaypalCredit(row: PaypalOrderRow, settledAtMs: number): boolean {
+  const creditTx = db.transaction(
+    (orderId: string, playerId: string, crystals: number, settledAt: number) => {
+      const orderChange = creditPaypalOrderStmt.run(settledAt, Date.now(), orderId);
+      if (orderChange.changes === 0) return false;
+      const playerChange = addPlayerCrystalsStmt.run(crystals, playerId);
+      if (playerChange.changes === 0) {
+        throw new Error(`Player not found while crediting PayPal order ${orderId}`);
+      }
+      return true;
+    }
+  );
+  const applied = creditTx(row.order_id, row.player_id, row.crystals, settledAtMs);
+  if (!applied) return false;
+  const p = players.get(row.player_id);
+  if (p) {
+    p.crystals += row.crystals;
+    io.to(playerRoom(p.id)).emit("player:update", p);
+    io.to(playerRoom(p.id)).emit("paypal:credited", {
+      orderId: row.order_id,
+      packId: row.pack_id,
+      crystals: row.crystals,
+      amount: row.amount,
+      currency: row.currency,
+      balance: p.crystals,
+    });
+  }
+  return true;
+}
+
+const paypalSyncInFlight = new Map<string, Promise<PaypalOrderRow | null>>();
+
+function syncPaypalOrder(orderId: string): Promise<PaypalOrderRow | null> {
+  const inflight = paypalSyncInFlight.get(orderId);
+  if (inflight) return inflight;
+  const task = (async () => {
+    const row = getPaypalOrderStmt.get(orderId) as PaypalOrderRow | null;
+    if (!row) return null;
+    if (
+      !paypalConfigured() ||
+      row.credited_at ||
+      !row.paypal_order_id ||
+      row.status === "VOIDED" ||
+      row.status === "EXPIRED" ||
+      row.status === "CANCELLED"
+    ) {
+      return row;
+    }
+    if (row.expires_at && row.expires_at <= Date.now() && row.status !== "APPROVED") {
+      return row;
+    }
+    try {
+      let apiOrder = await fetchPaypalOrderApi(row.paypal_order_id);
+      let status =
+        typeof apiOrder?.status === "string" && apiOrder.status ? apiOrder.status : row.status;
+      let captureId = paypalCaptureId(apiOrder);
+      if (status === "APPROVED") {
+        try {
+          apiOrder = await capturePaypalOrderApi(row.paypal_order_id, row.order_id);
+          if (typeof apiOrder?.status === "string" && apiOrder.status) status = apiOrder.status;
+          captureId = paypalCaptureId(apiOrder) || captureId;
+        } catch (err) {
+          const refreshed = await fetchPaypalOrderApi(row.paypal_order_id);
+          const refreshedStatus =
+            typeof refreshed?.status === "string" && refreshed.status
+              ? refreshed.status
+              : status;
+          if (refreshedStatus !== "COMPLETED") throw err;
+          apiOrder = refreshed;
+          status = refreshedStatus;
+          captureId = paypalCaptureId(refreshed) || captureId;
+        }
+      }
+      if (status === "COMPLETED") {
+        const now = Date.now();
+        completePaypalOrderStmt.run(now, captureId, row.order_id);
+        applyPaypalCredit(row, now);
+      } else {
+        const approvalLink = paypalApprovalLink(apiOrder) || row.approve_link;
+        if (
+          status !== row.status ||
+          (approvalLink && approvalLink !== (row.approve_link || ""))
+        ) {
+          updatePaypalOrderStateStmt.run(status, approvalLink, row.order_id);
+        }
+      }
+    } catch (err) {
+      console.error(
+        `PayPal order sync failed for ${orderId}:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+    return (getPaypalOrderStmt.get(orderId) as PaypalOrderRow | null) || row;
+  })().finally(() => {
+    paypalSyncInFlight.delete(orderId);
+  });
+  paypalSyncInFlight.set(orderId, task);
+  return task;
+}
+
+let paypalPollBusy = false;
+async function pollPendingPaypalOrders(): Promise<void> {
+  if (paypalPollBusy || !paypalConfigured()) return;
+  paypalPollBusy = true;
+  try {
+    const rows = pendingPaypalOrdersStmt.all(Date.now()) as PaypalOrderRow[];
+    for (const row of rows) {
+      await syncPaypalOrder(row.order_id);
+    }
+  } catch (err) {
+    console.error("PayPal pending order poll failed:", err instanceof Error ? err.message : err);
+  } finally {
+    paypalPollBusy = false;
+  }
+}
+
+function paypalStatusPayload(row: PaypalOrderRow) {
+  return {
+    ok: true,
+    provider: "paypal",
+    orderId: row.order_id,
+    paypalOrderId: row.paypal_order_id,
+    packId: row.pack_id,
+    status: row.status,
+    credited: !!row.credited_at,
+    crystals: row.crystals,
+    amount: row.amount,
+    currency: row.currency,
+    settledAt: row.settled_at,
+    creditedAt: row.credited_at,
+    checkoutLink: row.approve_link,
+  };
 }
 
 function invoiceStatusPayload(row: BtcpayInvoiceRow) {
@@ -7018,8 +7382,11 @@ const httpServer = createServer(async (req, res) => {
           name: p.label,
           amount: p.amount,
           currency: p.currency,
+          bitcoinAmount: bitcoinDiscountedAmount(p.amount),
+          bitcoinDiscountPercent: BITCOIN_DISCOUNT_PERCENT,
         })),
         btcpay: BTCPAY_URL,
+        paypal: paypalConfigured(),
       });
     }
 
@@ -7056,9 +7423,15 @@ const httpServer = createServer(async (req, res) => {
       }
       const orderId = randomUUID();
       const redirectURL = `${requestOrigin(req)}/?invoice=${encodeURIComponent(orderId)}`;
+      const btcpayAmount = bitcoinDiscountedAmount(pack.amount);
       let created: BtcpayInvoiceApi;
       try {
-        created = await createBtcpayInvoice({ pack, playerId: player.id, orderId, redirectURL });
+        created = await createBtcpayInvoice({
+          pack: { ...pack, amount: btcpayAmount },
+          playerId: player.id,
+          orderId,
+          redirectURL,
+        });
       } catch (err) {
         console.error(
           "BTCPay create invoice failed:",
@@ -7093,7 +7466,7 @@ const httpServer = createServer(async (req, res) => {
           player.id,
           pack.id,
           pack.crystals,
-          pack.amount,
+          btcpayAmount,
           pack.currency,
           created.checkoutLink,
           initialStatus,
@@ -7115,7 +7488,9 @@ const httpServer = createServer(async (req, res) => {
         checkoutLink: created.checkoutLink,
         packId: pack.id,
         crystals: pack.crystals,
-        amount: pack.amount,
+        amount: btcpayAmount,
+        regularAmount: pack.amount,
+        discountPercent: BITCOIN_DISCOUNT_PERCENT,
         currency: pack.currency,
         status: initialStatus,
       });
@@ -7183,6 +7558,287 @@ const httpServer = createServer(async (req, res) => {
       const synced = await syncBtcpayInvoice(orderId);
       if (!synced) return sendJson(res, 404, { error: "Invoice not found" });
       return sendJson(res, 200, invoiceStatusPayload(synced));
+    }
+
+    if (
+      url.pathname.startsWith("/api/btcpay/order/") &&
+      url.pathname.endsWith("/cancel") &&
+      req.method === "POST"
+    ) {
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (!allowRateLimit(`order-cancel:${auth.player.id}`, 30, 60_000)) {
+        return sendJson(res, 429, { error: "Too many cancel requests. Try again shortly." });
+      }
+      let orderId = "";
+      try {
+        const raw = url.pathname.slice(
+          "/api/btcpay/order/".length,
+          url.pathname.length - "/cancel".length
+        );
+        orderId = decodeURIComponent(raw);
+      } catch {
+        return sendJson(res, 400, { error: "Invalid order id" });
+      }
+      const existing = getBtcpayInvoiceStmt.get(orderId) as BtcpayInvoiceRow | null;
+      if (!existing || existing.player_id !== auth.player.id) {
+        return sendJson(res, 404, { error: "Invoice not found" });
+      }
+      const synced = await syncBtcpayInvoice(orderId);
+      if (!synced) return sendJson(res, 404, { error: "Invoice not found" });
+      if (synced.credited_at) {
+        return sendJson(res, 409, { error: "Order is already paid and credited" });
+      }
+      if (synced.status === "Invalid") {
+        return sendJson(res, 200, {
+          ok: true,
+          orderId: synced.order_id,
+          status: "Invalid",
+          credited: false,
+          message: "BTCPay invoice cancelled. No payment will be credited.",
+        });
+      }
+      if (synced.status !== "New") {
+        return sendJson(res, 409, {
+          error: "This BTCPay invoice can no longer be cancelled",
+        });
+      }
+      if (!BTCPAY_API_KEY || !synced.btcpay_invoice_id) {
+        return sendJson(res, 503, { error: "BTCPay is not configured" });
+      }
+      let updated: BtcpayInvoiceApi;
+      try {
+        updated = await markBtcpayInvoiceInvalid(synced.btcpay_invoice_id);
+      } catch (err) {
+        console.error(
+          "BTCPay cancel invoice failed:",
+          err instanceof Error ? err.message : String(err)
+        );
+        return sendJson(res, 502, { error: "Could not cancel BTCPay invoice" });
+      }
+      const nextStatus =
+        typeof updated?.status === "string" && updated.status ? updated.status : "Invalid";
+      updateBtcpayInvoiceStateStmt.run(
+        nextStatus,
+        synced.expires_at,
+        synced.monitoring_expires_at,
+        synced.order_id
+      );
+      return sendJson(res, 200, {
+        ok: true,
+        orderId: synced.order_id,
+        status: nextStatus,
+        credited: false,
+        message: "BTCPay invoice cancelled. No payment will be credited.",
+      });
+    }
+
+    if (url.pathname === "/api/paypal/create-order" && req.method === "POST") {
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (
+        !allowRateLimit(`paypal-order:${auth.player.id}`, 10, 60_000) ||
+        !allowRateLimit(`paypal-order-ip:${requestIp(req)}`, 30, 60_000)
+      ) {
+        return sendJson(res, 429, { error: "Too many checkout requests. Try again shortly." });
+      }
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = await parseJsonRequest(req, 8 * 1024);
+      } catch (err) {
+        if (err instanceof Error && err.message === "invalid-json") {
+          return sendJson(res, 400, { error: "Invalid JSON" });
+        }
+        throw err;
+      }
+      const pack = CRYSTAL_PACKS[String(parsed.packId || "")];
+      if (!pack) return sendJson(res, 400, { error: "Unknown crystal pack" });
+      const player = players.get(auth.player.id);
+      if (!player) return sendJson(res, 400, { error: "Player not connected" });
+      const person = people.get(player.id);
+      if (!person || person.stationId !== CLUBHOUSE_ID || person.aboard) {
+        return sendJson(res, 403, {
+          error: "You must be at the Crystal Clubhouse to buy crystals",
+        });
+      }
+      if (!paypalConfigured()) {
+        return sendJson(res, 503, { error: "PayPal is not configured" });
+      }
+      const orderId = randomUUID();
+      const origin = requestOrigin(req);
+      const returnURL = `${origin}/?paypal_order=${encodeURIComponent(orderId)}`;
+      const cancelURL = `${origin}/?paypal_cancel=${encodeURIComponent(orderId)}`;
+      let created: PaypalOrderApi;
+      try {
+        created = await createPaypalOrderApi({ pack, orderId, returnURL, cancelURL });
+      } catch (err) {
+        console.error(
+          "PayPal create order failed:",
+          err instanceof Error ? err.message : String(err)
+        );
+        return sendJson(res, 502, { error: "Could not create PayPal order" });
+      }
+      const paypalOrderId = typeof created?.id === "string" ? created.id : "";
+      const checkoutLink = paypalApprovalLink(created);
+      if (!paypalOrderId || !checkoutLink) {
+        console.error("PayPal create order returned an invalid order");
+        return sendJson(res, 502, { error: "PayPal returned an invalid order" });
+      }
+      const now = Date.now();
+      const initialStatus =
+        typeof created?.status === "string" && created.status ? created.status : "CREATED";
+      try {
+        insertPaypalOrderStmt.run(
+          orderId,
+          paypalOrderId,
+          player.id,
+          pack.id,
+          pack.crystals,
+          pack.amount,
+          pack.currency,
+          initialStatus,
+          checkoutLink,
+          now,
+          now + PAYPAL_ORDER_TTL_MS
+        );
+      } catch (err) {
+        console.error(
+          "Failed to persist PayPal order:",
+          err instanceof Error ? err.message : String(err)
+        );
+        return sendJson(res, 500, { error: "Could not record PayPal order" });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        orderId,
+        paypalOrderId,
+        checkoutLink,
+        packId: pack.id,
+        crystals: pack.crystals,
+        amount: pack.amount,
+        currency: pack.currency,
+        status: initialStatus,
+      });
+    }
+
+    if (url.pathname === "/api/paypal/orders" && req.method === "GET") {
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (!allowRateLimit(`paypal-history:${auth.player.id}`, 60, 60_000)) {
+        return sendJson(res, 429, { error: "Too many requests. Try again shortly." });
+      }
+      const playerId = auth.player.id;
+      let rows = listPaypalOrdersByPlayerStmt.all(playerId) as PaypalOrderRow[];
+      const now = Date.now();
+      const toSync = rows
+        .filter(
+          (row) =>
+            !row.credited_at &&
+            row.paypal_order_id &&
+            row.status !== "VOIDED" &&
+            row.status !== "EXPIRED" &&
+            row.status !== "CANCELLED" &&
+            (!row.expires_at || row.expires_at > now)
+        )
+        .slice(0, 5);
+      if (toSync.length > 0 && paypalConfigured()) {
+        await Promise.allSettled(toSync.map((row) => syncPaypalOrder(row.order_id)));
+        rows = listPaypalOrdersByPlayerStmt.all(playerId) as PaypalOrderRow[];
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        orders: rows.map((row) => ({
+          provider: "paypal",
+          orderId: row.order_id,
+          paypalOrderId: row.paypal_order_id,
+          packId: row.pack_id,
+          packName: CRYSTAL_PACKS[row.pack_id]?.label || row.pack_id,
+          crystals: row.crystals,
+          amount: row.amount,
+          currency: row.currency,
+          status: row.status,
+          credited: !!row.credited_at,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+          settledAt: row.settled_at,
+          creditedAt: row.credited_at,
+          checkoutLink: row.approve_link,
+        })),
+      });
+    }
+
+    if (url.pathname.startsWith("/api/paypal/order/") && req.method === "GET") {
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (!allowRateLimit(`paypal-order-status:${auth.player.id}`, 180, 60_000)) {
+        return sendJson(res, 429, { error: "Too many status requests. Try again shortly." });
+      }
+      let orderId = "";
+      try {
+        orderId = decodeURIComponent(url.pathname.slice("/api/paypal/order/".length));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid order id" });
+      }
+      const existing = getPaypalOrderStmt.get(orderId) as PaypalOrderRow | null;
+      if (!existing || existing.player_id !== auth.player.id) {
+        return sendJson(res, 404, { error: "PayPal order not found" });
+      }
+      const synced = await syncPaypalOrder(orderId);
+      if (!synced) return sendJson(res, 404, { error: "PayPal order not found" });
+      return sendJson(res, 200, paypalStatusPayload(synced));
+    }
+
+    if (
+      url.pathname.startsWith("/api/paypal/order/") &&
+      url.pathname.endsWith("/cancel") &&
+      req.method === "POST"
+    ) {
+      const auth = resolveRequestAuth(req);
+      if (!auth) return sendJson(res, 401, { error: "Authentication required" });
+      if (!allowRateLimit(`paypal-cancel:${auth.player.id}`, 30, 60_000)) {
+        return sendJson(res, 429, { error: "Too many cancel requests. Try again shortly." });
+      }
+      let orderId = "";
+      try {
+        const raw = url.pathname.slice(
+          "/api/paypal/order/".length,
+          url.pathname.length - "/cancel".length
+        );
+        orderId = decodeURIComponent(raw);
+      } catch {
+        return sendJson(res, 400, { error: "Invalid order id" });
+      }
+      const existing = getPaypalOrderStmt.get(orderId) as PaypalOrderRow | null;
+      if (!existing || existing.player_id !== auth.player.id) {
+        return sendJson(res, 404, { error: "PayPal order not found" });
+      }
+      if (existing.credited_at) {
+        return sendJson(res, 409, { error: "Order is already paid and credited" });
+      }
+      if (existing.status === "CANCELLED") {
+        return sendJson(res, 200, {
+          ok: true,
+          orderId: existing.order_id,
+          status: "CANCELLED",
+          credited: false,
+          message: "PayPal order cancelled. No payment will be captured.",
+        });
+      }
+      if (
+        existing.status === "COMPLETED" ||
+        existing.status === "VOIDED" ||
+        existing.status === "EXPIRED"
+      ) {
+        return sendJson(res, 409, { error: "This PayPal order can no longer be cancelled" });
+      }
+      updatePaypalOrderStateStmt.run("CANCELLED", existing.approve_link, existing.order_id);
+      return sendJson(res, 200, {
+        ok: true,
+        orderId: existing.order_id,
+        status: "CANCELLED",
+        credited: false,
+        message: "PayPal order cancelled. No payment will be captured.",
+      });
     }
 
     if (url.pathname === "/api/passkey/register/options" && req.method === "POST") {
@@ -10059,8 +10715,12 @@ updateStationFires();
 setInterval(() => {
   void pollPendingBtcpayInvoices();
 }, BTCPAY_POLL_MS);
+setInterval(() => {
+  void pollPendingPaypalOrders();
+}, PAYPAL_POLL_MS);
 httpServer.listen(PORT, () => {
   console.log(`Crystal Express: Postcard Pals running on http://localhost:${PORT}`);
   void pollPendingBtcpayInvoices();
+  void pollPendingPaypalOrders();
   maybePurgeBunnyOnDeploy();
 });
